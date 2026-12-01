@@ -380,6 +380,7 @@ describe("project notes on the suite's project database", () => {
     expect([
       "project_list", "project_link", "project_unlink", "project_add", "project_update", "project_files", "project_read",
       "project_overview", "project_search", "project_file", "project_entity", "project_timeline", "project_locate", "project_checks", "project_changes",
+      "project_lessons", "project_lesson_read", "project_lesson_write",
     ].map(risk).every((value) => value === false)).toBe(true);
     expect(risk("project_remove")).toBe(true);
     const tool = SCRIPTING_DOMAIN_DEFINITION.exposures.find((exposure) => exposure.toolName === "civil3d_project_notes")!;

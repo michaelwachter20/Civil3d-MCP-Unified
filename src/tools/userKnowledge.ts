@@ -75,7 +75,7 @@ const toStoredPath = (relative: string) => relative.split(/[\\/]+/).join("\\");
  * Files under `dir` (subfolders included), sorted by path; `skipTop` names top-level folders to leave out. Long paths
  * are read in their \\?\ form; a file or folder that can't be read is left out and named in `skipped` with why.
  */
-export function listFolder(dir: string, options: { limit?: number; skipTop?: string } = {}): {
+export function listFolder(dir: string, options: { limit?: number; skipTop?: string | string[] } = {}): {
   files: FolderEntry[]; truncated: boolean; skipped: Array<{ path: string; reason: string }>;
 } {
   const limit = options.limit ?? 500;
@@ -83,6 +83,7 @@ export function listFolder(dir: string, options: { limit?: number; skipTop?: str
   const skipped: Array<{ path: string; reason: string }> = [];
   let truncated = false;
   const relative = (full: string) => toStoredPath(path.relative(dir, full));
+  const skip = new Set((Array.isArray(options.skipTop) ? options.skipTop : options.skipTop ? [options.skipTop] : []).map((name) => name.toLowerCase()));
   const walk = (current: string, top: boolean) => {
     let entries;
     try {
@@ -95,7 +96,7 @@ export function listFolder(dir: string, options: { limit?: number; skipTop?: str
       if (files.length >= limit) { truncated = true; return; }
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        if (!(top && options.skipTop && entry.name.toLowerCase() === options.skipTop.toLowerCase())) walk(full, false);
+        if (!(top && skip.has(entry.name.toLowerCase()))) walk(full, false);
         continue;
       }
       if (!entry.isFile() || isLitter(entry.name)) continue;
@@ -112,8 +113,11 @@ export function listFolder(dir: string, options: { limit?: number; skipTop?: str
   return { files, truncated, skipped };
 }
 
-/** Files put directly in <slug>\ by versions before User Knowledge existed (they aren't read any more). */
-export const legacyFiles = (databaseFile: string) => listFolder(jobDirectoryOf(databaseFile), { limit: 200, skipTop: USER_KNOWLEDGE });
+/**
+ * Files put directly in <slug>\ by versions before User Knowledge existed (they aren't read any more). The Job Lessons
+ * folder next to User Knowledge (jobLessons.ts) is the job's own lessons, not a leftover, so it is left out too.
+ */
+export const legacyFiles = (databaseFile: string) => listFolder(jobDirectoryOf(databaseFile), { limit: 200, skipTop: [USER_KNOWLEDGE, "Job Lessons"] });
 
 // ---------------------------------------------------------------- what Project Analyzer read
 

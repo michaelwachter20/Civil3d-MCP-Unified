@@ -1,11 +1,14 @@
 // civil3d_project_notes: what the suite knows about ONE job, read from its project database, plus Civil 3D MCP's own
 // notes and linked folders in it. Used by scriptingDomain.ts (the tool and the briefing on code results) and
 // openDrawing.ts (projectLatest, seriesKey). Uses projectDb.ts (SQLite), userKnowledge.ts (the job's User Knowledge
-// folder), practices.ts (overview) and the plugin only to learn the active drawing (listOpenDrawings, getDrawingInfo).
+// folder), jobLessons.ts (the job's Job Lessons folder), practices.ts (overview) and the plugin only to learn the active
+// drawing (listOpenDrawings, getDrawingInfo).
 // Rules (project-analyzer's docs/suite-knowledge.md): read actions open the database read-only; only link, unlink and
 // the note actions write, in short transactions, and only rows with tool = 'civil3d'; notes are retired, never
 // deleted; every read answer carries REFERENCE_ONLY (the database is for finding things, never data for edits); the
-// User Knowledge folder is only ever created, never written into; nothing is written to a job folder.
+// User Knowledge folder is only ever created, never written into; lesson_write writes one document in the job's Job
+// Lessons folder (a lesson for this job only, kept as Markdown instead of short notes in the database); nothing is
+// written to a job folder.
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -21,6 +24,7 @@ import {
   analyzerDocuments, ensureUserKnowledgeDirectory, extractText, insideFolder, jobDirectoryOf, joinParts, legacyFiles, listFolder, longPath, MAX_DIRECT_BYTES,
   readableHere, readByAnalyzer, USER_KNOWLEDGE_PREFIX, USER_KNOWLEDGE_RANGE, userKnowledgeDirectoryOf, type AnalyzerDocument, type FolderEntry, type TextPart,
 } from "./userKnowledge.js";
+import { ensureJobLessonsDirectory, JOB_LESSONS_PREFIX, listJobLessons, readJobLesson, writeJobLesson } from "./jobLessons.js";
 
 export { projectsDirectory } from "./projectDb.js";
 
@@ -79,6 +83,61 @@ const USE_USER_KNOWLEDGE =
   "when it conflicts with a fact, a practice or the drawings, tell the user rather than choose.";
 
 const analyzerCommand = (job: Job) => `python analyze.py knowledge --project "${job.name}"`;
+
+const USE_JOB_LESSONS =
+  "Job lessons are this job's own lessons (how this job does a deliverable, the user's method and decisions): before working on " +
+  "something a lesson covers, read it with action=lesson_read and follow it; when it conflicts with what the user says now, ask. " +
+  "Keep a lesson for this job with action=lesson_write (ask the user first; update the topic's document rather than adding short notes), " +
+  "and don't also make a general lesson or skill from it unless the user asks.";
+
+/** A refusal from jobLessons.ts (bad name, empty or too long, not found) as the tool's error; anything else as is. */
+function lessonError(error: unknown): unknown {
+  const code = (error as { code?: string }).code;
+  return code === "CIVIL3D.INVALID_INPUT" || code === "CIVIL3D.OBJECT_NOT_FOUND" ? knowledgeError(code, (error as Error).message) : error;
+}
+
+/** The job's lessons for answers: file and title each. */
+const lessonSummary = (folder: string) => listJobLessons(folder).map((lesson) => ({ file: lesson.file, title: lesson.title, modified: lesson.modified }));
+
+/** action=lessons: the job's Job Lessons folder (created when missing) and the lessons in it. */
+export async function listProjectLessons(name?: string) {
+  const { job } = await resolveProject(name);
+  const folder = ensureJobLessonsDirectory(job.file);
+  const lessons = lessonSummary(folder);
+  return {
+    project: job.name, jobLessonsFolder: folder, lessons,
+    hint: lessons.length ? USE_JOB_LESSONS
+      : `No job lessons yet. When the user wants something kept for this job only, write it with action=lesson_write (file, content). ${USE_JOB_LESSONS}`,
+  };
+}
+
+/** action=lesson_read: one job lesson's text (file: its name; long text in pieces with offset, maxChars). */
+export async function readProjectLesson(file: string, name?: string, options: { maxChars?: number; offset?: number } = {}) {
+  const { job } = await resolveProject(name);
+  try {
+    return { project: job.name, ...readJobLesson(ensureJobLessonsDirectory(job.file), file, options), hint: USE_JOB_LESSONS };
+  } catch (error) {
+    throw lessonError(error);
+  }
+}
+
+/**
+ * action=lesson_write: creates or replaces one job lesson document (Markdown) in the job's Job Lessons folder; the
+ * previous version is kept in its backups folder. Job data is allowed (it is about this job); ask the user first.
+ */
+export async function writeProjectLesson(file: string, content: string, name?: string) {
+  const { job } = await resolveProject(name);
+  try {
+    const written = await writeJobLesson(ensureJobLessonsDirectory(job.file), file, content);
+    return {
+      success: true, project: job.name, ...written,
+      hint: "Saved as this job's lesson. Retire job-database notes it replaces (action=remove) so the job has one place for each lesson. " +
+        "Don't also make a general lesson or skill from it unless the user asks.",
+    };
+  } catch (error) {
+    throw lessonError(error);
+  }
+}
 
 /** The User Knowledge folder (created when missing) and, for each document, whether the database has it as it is now. */
 function userKnowledgeStatus(db: DatabaseSync, job: Job) {
@@ -201,6 +260,7 @@ const facts = (db: DatabaseSync, where: string, ...params: Array<string | number
 async function describe(job: Job) {
   const userKnowledgeFolder = ensureUserKnowledgeDirectory(job.file);
   const { files } = listFolder(userKnowledgeFolder);
+  const lessonsFolder = ensureJobLessonsDirectory(job.file);
   return withProjectDb(job.file, ({ db }) => {
     const others = db.prepare(`SELECT tool, COUNT(*) AS n FROM facts f WHERE ${CURRENT} AND tool <> ? GROUP BY tool`).all(TOOL) as Array<{ tool: string; n: number }>;
     return {
@@ -211,8 +271,10 @@ async function describe(job: Job) {
       otherFacts: Object.fromEntries(others.map((row) => [row.tool, row.n])),
       userKnowledgeFolder,
       userKnowledge: files.length,
+      jobLessonsFolder: lessonsFolder,
+      jobLessons: lessonSummary(lessonsFolder),
       hint: "notes are this tool's own facts. action=overview shows what the whole suite knows about the job; search, file, entity, timeline and locate read more; " +
-        "files and read show the user's own documents for the job (user knowledge).",
+        "files and read show the user's own documents for the job (user knowledge); lessons, lesson_read and lesson_write are this job's own lessons.",
     };
   });
 }
@@ -557,6 +619,8 @@ export async function projectOverview(name?: string) {
         + "COUNT(*) AS n FROM files WHERE NOT (path >= ? AND path < ?) GROUP BY 1 ORDER BY n DESC", ...USER_KNOWLEDGE_RANGE);
     const knowledge = userKnowledgeStatus(db, job);
     const legacy = legacyFiles(job.file).files.length;
+    const lessonsFolder = ensureJobLessonsDirectory(job.file);
+    const lessons = lessonSummary(lessonsFolder);
     const lastRun = metaValue(db, "last_run_finished");
     return {
       project: job.name, referenceOnly: referenceOnly(db),
@@ -583,6 +647,7 @@ export async function projectOverview(name?: string) {
           `action=files lists them, read (file) reads one, search covers them. ${USE_USER_KNOWLEDGE}` +
           (legacy ? " Files kept next to the folder by older versions aren't read: action=files lists them (elsewhere)." : ""),
       },
+      jobLessons: { folder: lessonsFolder, lessons, hint: USE_JOB_LESSONS },
       hint: "search (query), file (file id or path), entity (name), timeline (from, to), checks (what Project Analyzer found to look at), " +
         "changes (requirement and file changes, the last 30 days by default) and locate (path) read more. " +
         "Paths in the job's files point at the original location when the job folder is a copy: translate them with action=locate.",
@@ -599,7 +664,21 @@ function safePractices() {
   }
 }
 
-interface SearchHit { file: string | null; path?: string; part: string | null; snippet: string; userKnowledge?: true; readDirectly?: true }
+interface SearchHit { file: string | null; path?: string; part: string | null; snippet: string; userKnowledge?: true; readDirectly?: true; jobLesson?: true }
+
+/** The job lessons that have every word (case-insensitive), with a snippet around the first one. */
+function searchJobLessons(folder: string, words: string[], limit: number): SearchHit[] {
+  const hits: SearchHit[] = [];
+  for (const lesson of listJobLessons(folder)) {
+    if (hits.length >= limit) break;
+    let text: string;
+    try { text = readJobLesson(folder, lesson.file, { maxChars: Number.MAX_SAFE_INTEGER }).text; } catch { continue; }
+    const lower = text.toLowerCase();
+    if (!words.every((word) => lower.includes(word))) continue;
+    hits.push({ file: null, path: `${JOB_LESSONS_PREFIX}${lesson.file}`, part: lesson.title, snippet: snippetOf(text, words), jobLesson: true });
+  }
+  return hits;
+}
 
 // Documents read straight from the folder by one search: each at most 20 MB, 200 MB in all.
 const SEARCH_DIRECT_MAX_BYTES = 20 * 1024 * 1024;
@@ -661,11 +740,13 @@ export async function searchProject(query: string, name?: string, limit = 20) {
       note = `Text search failed: ${(error as Error).message}`;
     }
     const direct = searchUnreadDocuments(userKnowledgeStatus(db, job).entries, tokens, max);
+    const lessonHits = searchJobLessons(ensureJobLessonsDirectory(job.file), tokens, max);
     const like = tokens.map(() => "lower(f.fact || ' ' || f.topics) LIKE ?").join(" AND ");
     const matching = markSuperseded(db, `${CURRENT} AND ${like} ORDER BY f.key DESC, f.added DESC LIMIT 50`, ...tokens.map((token) => `%${token}%`));
     const anyKnowledge = direct.hits.length > 0 || hits.some((hit) => hit.userKnowledge);
     return {
-      project: job.name, referenceOnly: referenceOnly(db), query, facts: matching, hits: [...hits, ...direct.hits],
+      project: job.name, referenceOnly: referenceOnly(db), query, facts: matching, hits: [...lessonHits, ...hits, ...direct.hits],
+      ...(lessonHits.length ? { jobLessonsHint: `Hits marked jobLesson are this job's own lessons: read one with action=lesson_read (file = its name). ${USE_JOB_LESSONS}` } : {}),
       ...(direct.notSearched.length ? {
         userKnowledgeNotSearched: direct.notSearched.slice(0, 30),
         userKnowledgeNotSearchedHint: "Project Analyzer hasn't read these user-knowledge documents as they are now, and Civil 3D MCP couldn't " +
@@ -1125,6 +1206,7 @@ export interface ProjectBriefing {
   highChecks: string[];
   missingFiles: number;
   userKnowledge: { documents: number; names?: string[] };
+  jobLessons: { count: number; lessons?: Array<{ file: string; title: string }> };
   referenceOnly: string;
   hint: string;
 }
@@ -1140,6 +1222,7 @@ export async function projectNotesOnce(): Promise<ProjectBriefing | undefined> {
     if (!job || announced.has(job.file)) return undefined;
     const briefing = await withProjectDb(job.file, ({ db }): ProjectBriefing => {
       const knowledge = listFolder(ensureUserKnowledgeDirectory(job.file)).files;
+      const lessons = listJobLessons(ensureJobLessonsDirectory(job.file));
       return {
         project: job.name, referenceOnly: referenceOnly(db),
         keyFacts: facts(db, `${CURRENT} AND f.key = 1 AND ${NOT_SUPERSEDED} ORDER BY f.added, f.id LIMIT 15`).map((fact) => `[${fact.id}] ${fact.fact}`),
@@ -1147,7 +1230,9 @@ export async function projectNotesOnce(): Promise<ProjectBriefing | undefined> {
         highChecks: all<{ title: string }>(db, "SELECT title FROM intel_checks WHERE severity = 'high' ORDER BY id LIMIT 10").map((row) => row.title),
         missingFiles: Number(all<{ n: number }>(db, "SELECT COUNT(DISTINCT normalized COLLATE NOCASE) AS n FROM refs WHERE status = 'missing'")[0]?.n ?? 0),
         userKnowledge: { documents: knowledge.length, ...(knowledge.length ? { names: knowledge.slice(0, 10).map((entry) => entry.path) } : {}) },
+        jobLessons: { count: lessons.length, ...(lessons.length ? { lessons: lessons.slice(0, 30).map((lesson) => ({ file: lesson.file, title: lesson.title })) } : {}) },
         hint: "civil3d_project_notes action=overview for everything known about this job (facts, questions, rules, checks, people, practices). " +
+          (lessons.length ? `jobLessons are this job's own lessons: read the ones that apply to the task with action=lesson_read before starting. ${USE_JOB_LESSONS} ` : "") +
           (knowledge.length
             ? `userKnowledge lists the user's own documents for this job (guidelines, requirements, standards): read them with action=read. ${USE_USER_KNOWLEDGE}`
             : "The user can add their own documents for this job (guidelines, requirements, standards) to its User Knowledge folder (action=files)."),

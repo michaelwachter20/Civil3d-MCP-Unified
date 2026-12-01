@@ -22,7 +22,7 @@ import {
 import {
   addProjectNote, linkProjectFolder, listProjectFiles, listProjectNotes, locatePath, projectChanges, projectChecks, projectEntity, projectFileDetails,
   projectNotesOnce, projectLatest, projectOverview, projectTimeline, readUserKnowledge, removeProjectNote, searchProject, unlinkProjectFolder,
-  updateProjectNote,
+  updateProjectNote, listProjectLessons, readProjectLesson, writeProjectLesson,
 } from "../projectNotes.js";
 import { checkGeneral } from "../generalKnowledge.js";
 import { addPractice, describePractices, removePractice, searchPractices, updatePractice } from "../practices.js";
@@ -107,6 +107,14 @@ const ProjectFilesArgs = z.object({ action: z.literal("project_files"), project:
 const ProjectReadArgs = z.object({
   action: z.literal("project_read"), file: z.string().min(1).max(1_000), project: ProjectNameSchema.optional(),
   maxChars: z.number().int().min(1).max(200_000).optional(), offset: z.number().int().min(0).optional(),
+});
+const ProjectLessonsArgs = z.object({ action: z.literal("project_lessons"), project: ProjectNameSchema.optional() });
+const ProjectLessonReadArgs = z.object({
+  action: z.literal("project_lesson_read"), file: z.string().min(1).max(200), project: ProjectNameSchema.optional(),
+  maxChars: z.number().int().min(1).max(200_000).optional(), offset: z.number().int().min(0).optional(),
+});
+const ProjectLessonWriteArgs = z.object({
+  action: z.literal("project_lesson_write"), file: z.string().min(1).max(200), content: z.string().min(1).max(200_000), project: ProjectNameSchema.optional(),
 });
 const ProjectOverviewArgs = z.object({ action: z.literal("project_overview"), project: ProjectNameSchema.optional() });
 const ProjectSearchArgs = z.object({ action: z.literal("project_search"), query: z.string().min(1).max(500), project: ProjectNameSchema.optional(), limit: z.number().int().min(1).max(50).optional() });
@@ -318,7 +326,8 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     // civil3d_project_notes (projectNotes.ts over projectDb.ts, userKnowledge.ts): the suite's job database. Reads
     // (overview, search, file, entity, timeline, locate, latest, checks, changes, list, files, read) open it read-only
     // and answer with a reference-only note. Writes (link, unlink, add, update, remove) touch only this tool's own
-    // facts/folders rows (tool = 'civil3d'); remove retires a note instead of deleting it.
+    // facts/folders rows (tool = 'civil3d'); remove retires a note instead of deleting it. lessons, lesson_read and
+    // lesson_write are the job's Job Lessons folder (jobLessons.ts), not the database.
     project_list: {
       action: "project_list", inputSchema: ProjectListArgs, responseSchema: GenericResponseSchema,
       capabilities: ["query"], requiresActiveDrawing: false, safeForRetry: true,
@@ -364,6 +373,25 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => readUserKnowledge(args.file as string, args.project as string | undefined, {
         maxChars: args.maxChars as number | undefined, offset: args.offset as number | undefined,
       }),
+    },
+    // Job lessons (jobLessons.ts): Markdown documents in <shared folder>\projects\<job>\Job Lessons\, lessons for this
+    // job only. lesson_write replaces a whole document (previous version backed up); it is "register" like add.
+    project_lessons: {
+      action: "project_lessons", inputSchema: ProjectLessonsArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["query"], requiresActiveDrawing: false, safeForRetry: true,
+      execute: async (args) => listProjectLessons(args.project as string | undefined),
+    },
+    project_lesson_read: {
+      action: "project_lesson_read", inputSchema: ProjectLessonReadArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["query"], requiresActiveDrawing: false, safeForRetry: true,
+      execute: async (args) => readProjectLesson(args.file as string, args.project as string | undefined, {
+        maxChars: args.maxChars as number | undefined, offset: args.offset as number | undefined,
+      }),
+    },
+    project_lesson_write: {
+      action: "project_lesson_write", inputSchema: ProjectLessonWriteArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["register"], requiresActiveDrawing: false, safeForRetry: true,
+      execute: async (args) => writeProjectLesson(args.file as string, args.content as string, args.project as string | undefined),
     },
     project_overview: {
       action: "project_overview", inputSchema: ProjectOverviewArgs, responseSchema: GenericResponseSchema,
@@ -619,7 +647,13 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "(proposal guidelines, building-type requirements, standards, code books) in <shared folder>\\projects\\<job>\\User Knowledge\\: files " +
         "lists them (readByAnalyzer, readableHere); read (file: its path there; optional maxChars, default 20000, and offset) returns its " +
         "text; search and overview cover them too. Follow a document that applies to the task and name it; when it conflicts with a fact, " +
-        "a practice or the drawings, tell the user. Write (only this tool's own notes and folders): link (project, optional folder; default the " +
+        "a practice or the drawings, tell the user. Job lessons, this job's own lessons (how this job does a deliverable, the user's " +
+        "method and decisions for it), are Markdown documents in <shared folder>\\projects\\<job>\\Job Lessons\\: lessons lists them; " +
+        "lesson_read (file: its name; optional maxChars, offset) returns one; lesson_write (file: a plain name such as 'Daily field " +
+        "import.md'; content: the whole document in Markdown) creates or replaces one (the old version is kept). Read the lessons that " +
+        "apply before working on the job. When the user wants a lesson or method kept for this job only, write a job lesson (one " +
+        "document per topic, updated rather than added to in pieces), not database notes and not the User Knowledge folder, and don't " +
+        "also make a general lesson or skill unless the user asks. Write (only this tool's own notes and folders): link (project, optional folder; default the " +
         "active drawing's folder) creates the job or adds a folder; unlink (project, folder); add (note: one line, one statement; optional " +
         "topics, source drawing|user, supersedes = the id of another tool's fact it corrects); update (id, note, optional topics); remove (id) " +
         "retires a note (kept, hidden). All take an optional project (default: the active drawing's job). Ask the user before adding or " +
@@ -633,8 +667,9 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         action: z.enum([
           "overview", "search", "file", "entity", "timeline", "locate", "latest", "checks", "changes", "list", "link", "unlink", "add", "update", "remove",
-          "files", "read",
+          "files", "read", "lessons", "lesson_read", "lesson_write",
         ]),
+        content: z.string().optional(),
         near: z.string().optional(),
         severity: z.string().optional(),
         kind: z.string().optional(),
@@ -659,7 +694,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       supportedActions: [
         "project_overview", "project_search", "project_file", "project_entity", "project_timeline", "project_locate", "project_latest",
         "project_checks", "project_changes", "project_list", "project_link", "project_unlink", "project_add", "project_update", "project_remove", "project_files",
-        "project_read",
+        "project_read", "project_lessons", "project_lesson_read", "project_lesson_write",
       ],
       resolveAction: (rawArgs) => {
         const action = `project_${String(rawArgs.action ?? "")}`;

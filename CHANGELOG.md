@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Job lessons.** Lessons for one job only (how its deliverable is built, the user's method and corrections) now
+  live as Markdown documents in the job's `Job Lessons` folder, `<shared folder>\projects\<job>\Job Lessons\`,
+  instead of one-line notes in the job database or the User Knowledge folder. `civil3d_project_notes` gains
+  `lessons`, `lesson_read` and `lesson_write` (the previous version of a replaced lesson is kept in
+  `<name>.backups\`); `overview`, `list`, `search` and the first-result briefing list them. The server instructions
+  and `working_safely_in_civil3d` tell the assistant to read the ones that apply, to save a job-only lesson there, and
+  not to also make a general lesson or skill from it unless the user asks.
+
 ## v2.5.0 — 2026-11-12
 
 v2.4.1 (below) was never released on its own; this release includes it.

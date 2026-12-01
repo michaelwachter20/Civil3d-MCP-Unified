@@ -38,6 +38,11 @@ export const SERVER_INSTRUCTIONS = [
     "Each job also has a User Knowledge folder where the user puts their own documents for it (proposal guidelines, building-type " +
     "requirements, standards, code books): overview lists them, files and read open them, search covers them. When one applies to " +
     "the task, follow it and name the document; when it conflicts with a fact, a practice or the drawings, tell the user rather than choose. " +
+    "Lessons for ONE job (how this job does a deliverable, the user's method and decisions for it) are job lessons: Markdown documents " +
+    "in the job's Job Lessons folder (civil3d_project_notes action=lessons, lesson_read, lesson_write; one document per topic, updated " +
+    "rather than added to in pieces). Read the ones that apply before working on the job. Save a lesson the user wants kept for this " +
+    "job there, not as one-line notes in the job database and not in User Knowledge (the user's own documents), and don't also make a " +
+    "general lesson or skill from it unless the user asks. " +
     "(3) Engineering practice true on every job and in every program (minimum slopes, structure naming, the survey datum) goes in " +
     "civil3d_practices, shared with the other suite tools.",
   "REFERENCE ONLY: the job database (civil3d_project_notes) is a snapshot of the job's files, for finding and understanding things: " +

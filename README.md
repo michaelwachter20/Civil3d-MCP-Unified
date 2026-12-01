@@ -173,6 +173,7 @@ three kinds, and each has its place:
 | **Saved scripts**: ready-to-run programs | `civil3d\scripts\` | `civil3d_script action=save`; also runnable in Civil 3D with `MCPRUN` |
 | **Project knowledge**: everything about one job: what Project Analyzer read from the job folder, and notes the tools add (what its point groups are for, which drawing is the go-by, decisions made), matched to the job by folder | `projects\<job>.db` | `civil3d_project_notes action=overview / search / file / entity / timeline / locate` to read; `link / add / update / remove` for Civil 3D MCP's own notes |
 | **User knowledge**: your own documents for one job (proposal guidelines, building-type requirements, a client's standards, design manuals, code books; subfolders are fine) | `projects\<job>\User Knowledge\` | Drop files in; `civil3d_project_notes action=files / read`, and `search` and `overview` include them. See [below](#user-knowledge-your-documents-for-a-job) |
+| **Job lessons**: lessons for one job only (how its deliverable is built, the method and your corrections), one Markdown document per topic | `projects\<job>\Job Lessons\` | `civil3d_project_notes action=lessons / lesson_read / lesson_write`. See [below](#job-lessons-lessons-for-one-job) |
 | **Good practices**: engineering and company practice for every job ("storm pipe minimum slope is 0.5%", "label structures MH-n") | `practices.json` | `civil3d_practices action=add / update / remove` |
 
 - **Know-how stays general.** Every preference, lesson, skill, script and practice is checked before it's saved, and
@@ -268,6 +269,21 @@ design manuals, code books. Subfolders are fine. They aren't the job's files (th
   Civil 3D MCP can read itself; `overview` and the first code result of a session list them.
 - The assistant follows a document that applies to the task and names it. When one conflicts with a fact, a
   practice or the drawings, it tells you rather than choosing.
+
+#### Job lessons: lessons for one job
+
+Some lessons hold for one job only: how this job's deliverable is built, the method you settled on, your
+corrections to it. They are too long for one-line notes in the job database, they aren't your documents (User
+Knowledge), and you don't want them as general lessons or skills. They go in the job's **Job Lessons** folder,
+`<shared folder>\projects\<job>\Job Lessons\`, one Markdown document per topic that you can open and edit.
+
+- `civil3d_project_notes action=lessons` lists them (file and title), `lesson_read` (file, optional `maxChars`,
+  `offset`) returns one, and `lesson_write` (file: a plain name such as `Daily field import.md`; content: the whole
+  document) creates or replaces one. Replacing keeps the previous version in `<name>.backups\` (the newest 10).
+- `overview`, `list`, `search` (hits marked `jobLesson`) and the first code result of a session list them, and the
+  assistant reads the ones that apply before working on the job. When one conflicts with what you say now, it asks.
+- The assistant asks before writing one, updates the topic's document instead of adding pieces, and doesn't also make
+  a general lesson or skill from it unless you ask. Job data is allowed here; it never goes in lessons or skills.
 
 ### Saved scripts for repetitive tasks
 

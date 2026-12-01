@@ -148,7 +148,8 @@ describe("user knowledge (the job's User Knowledge folder)", () => {
       await open();
       expect(existsSync(knowledge())).toBe(true);
       expect(readdirSync(knowledge())).toEqual([]);
-      expect(readdirSync(jobDir())).toEqual(["User Knowledge"]);
+      // list and overview also create the (empty) Job Lessons folder (job_lessons.test.ts).
+      expect(readdirSync(jobDir()).filter((name) => name !== "Job Lessons")).toEqual(["User Knowledge"]);
     }
     expect((await listProjectNotes(ELM)).userKnowledgeFolder).toBe(knowledge());
     expect((await listProjectFiles(ELM)).hint).toMatch(/proposal guidelines/);

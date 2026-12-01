@@ -31,6 +31,9 @@ parameters: []
 - The overview also lists the job's **user knowledge**: the user's own documents for this job (proposal guidelines,
   building-type requirements, standards, code books). Read the ones that apply with `action=read`, follow them and
   name the document; when one conflicts with a fact, a practice or the drawings, tell the user rather than choose.
+- It also lists the job's **job lessons**: lessons for this job only (how this job does a deliverable, the user's
+  method and decisions for it), Markdown documents in the job's Job Lessons folder. Read the ones that apply to the
+  task with `action=lesson_read` before starting and follow them; when one conflicts with what the user says now, ask.
 
 ## Finding the right way to do something
 
@@ -75,7 +78,8 @@ Knowledge comes in three kinds. Decide which one it is before saving:
 
 - **How to drive Civil 3D** (true for this program on any job): preferences, lessons, skills, scripts.
 - **This job** (true only here): project notes, in the suite's project database shared with Project Analyzer and
-  TBC MCP.
+  TBC MCP, for single facts; job lessons, Markdown documents in the job's Job Lessons folder, for how this job does
+  something (a method, the user's decisions and corrections for a deliverable).
 - **Engineering practice** (true on every job, in any program): good practices, shared by the suite.
 
 | You found | Save it as |
@@ -86,6 +90,7 @@ Knowledge comes in three kinds. Decide which one it is before saving:
 | Something the user will re-run | also `civil3d_script action=save` (runnable with `MCPRUN`) |
 | A fact about this job (what a point group or survey date is for, which drawing is the go-by, a decision, where an xref is in the copy) | `civil3d_project_notes action=add` (one line, one statement; this computer only) |
 | A correction of a fact another tool recorded | `civil3d_project_notes action=add` with `supersedes` = that fact's id |
+| A lesson or method the user wants kept for this job only (how this job's deliverable is built, their corrections to it) | `civil3d_project_notes action=lesson_write` (one Markdown document per topic in the job's Job Lessons folder; read it first and replace it whole). Not database notes, not the User Knowledge folder, and no general lesson or skill as well unless the user asks |
 | Engineering or company practice that holds on every job (minimum slopes, structure naming, the survey datum) | `civil3d_practices action=add` |
 
 You can change or remove only what Civil 3D MCP recorded; facts from Project Analyzer or TBC MCP and their
