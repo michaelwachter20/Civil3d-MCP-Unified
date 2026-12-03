@@ -13,7 +13,7 @@ const MAX_REMEMBERED = 500;
 /** Normal flow, not failures to advise on. */
 const NO_ADVICE = new Set(["CIVIL3D.APPROVAL_REQUIRED", "CIVIL3D.APPROVAL_INVALID", "CIVIL3D.PERMISSION_DENIED", "CIVIL3D.PAUSED"]);
 /** Failures that say nothing about the call itself: trying again later can work. */
-const TRANSIENT = new Set(["CIVIL3D.HOST_BUSY", "CIVIL3D.CANCELLED", "CIVIL3D.TIMEOUT", "CIVIL3D.CONNECTION_FAILED"]);
+const TRANSIENT = new Set(["CIVIL3D.HOST_BUSY", "CIVIL3D.CANCELLED", "CIVIL3D.TIMEOUT", "CIVIL3D.CONNECTION_FAILED", "CIVIL3D.NO_DRAWING"]);
 
 const failures = new Map<string, { count: number; last: number }>();
 
