@@ -23,6 +23,16 @@
   (copy the saved DWG to `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first, never next to the drawing; an unchanged file
   isn't copied again; newest 5 copies per drawing kept, `CIVIL3D_BACKUP_KEEP`). The answer's `safety` block names the
   backup. A write's `description` is shown on the Civil 3D command line (`[AI] ...`) before it runs.
+- **What a write changed**: `civil3d_execute` and saved write-script runs return `changes`: the objects added,
+  modified and erased, counted by type and the first ones named (handle, type, layer, name; `changeItems` 0-100,
+  default 10), read back from the drawing after the commit, so a script that says "done" but changed nothing shows.
+  Tables, dictionaries, layout blocks and draw-order lists are counted apart as bookkeeping.
+- **Preview**: `civil3d_execute` with `preview: true` runs the code with write access and rolls everything back; no
+  approval needed. `changes` lists what it would add, modify and erase. Commands, saves, file writes, opening drawings
+  and system variables are refused in a preview, as in `civil3d_query`.
+- **The AI can look at the drawing**: `civil3d_drawing action=view_image` returns a PNG of the current tab (what the
+  view shows, the extents, or a window), plotted through `PublishToWeb PNG.pc3` with the PDF publisher's safeguards,
+  sent as an MCP image. It changes nothing and adds no undo step.
 - **API lookup**: `civil3d_script action=api` lists the Autodesk types and members a script can call, from the script
   engine's own compiler symbols (`query="Alignment StationOffset"`, `type`, `inherited`, `limit`), so the AI can check a
   member without trial compiles; scripts can't use reflection to find this out.

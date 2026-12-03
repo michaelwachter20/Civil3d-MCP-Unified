@@ -9,7 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { outcomeOfExecuteError, outcomeAdvice, withOutcome } from "../src/utils/callOutcome.js";
 import { Civil3DRpcError, commandTimeoutMs, SCRIPT_REPLY_MARGIN_MS } from "../src/utils/SocketClient.js";
-import { captureDomainToolHandlers, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { approvalTargetFor, captureDomainToolHandlers, takeImages, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { isApprovalRequired } from "../src/tools/approvalPolicy.js";
+import { DRAWING_RUNTIME_DOMAIN_DEFINITION } from "../src/tools/domains/drawingRuntimeDomain.js";
 import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
 import { SCRIPTING_DOMAIN_DEFINITION } from "../src/tools/domains/scriptingDomain.js";
 
@@ -40,10 +42,10 @@ describe("a write never commits past its deadline", () => {
   it("uses the call's own limit for the run and accepts 1 to 1800 seconds", () => {
     const engine = plugin("ScriptEngine.cs");
     expect(engine).toContain("public const int MaxTimeoutSeconds = 1_800;");
-    expect(engine).toContain("var limit = timeLimit ?? Timeout;");
+    expect(engine).toContain("var limit = settings?.TimeLimit ?? Timeout;");
     const commands = plugin("ScriptCommands.cs");
-    expect(commands.match(/ScriptEngine\.ReadTimeLimit\(parameters\)/g)?.length).toBe(2);
-    expect(commands).toContain("RunFromRequestAsync(compiled, args, write, description, timeLimit,");
+    expect(commands).toContain("ScriptEngine.ReadTimeLimit(parameters)");
+    expect(commands.match(/ReadRunSettings\(parameters,/g)?.length).toBe(2);
   });
 });
 
@@ -181,7 +183,7 @@ describe("health says what a running call is doing", () => {
 describe("a write can ask for a saved drawing and a backup first", () => {
   it("checks before the undo group, so a refusal changes nothing", () => {
     const code = plugin("ScriptEngine.cs");
-    const apply = code.indexOf("WriteSafety.Apply(document, safety)");
+    const apply = code.indexOf("WriteSafety.Apply(document, settings.Safety)");
     expect(apply).toBeGreaterThan(0);
     expect(apply).toBeLessThan(code.indexOf('TryRunUndoAsync(document, "_BEGIN")'));
   });
@@ -218,6 +220,97 @@ describe("the API lookup", () => {
 
   it("uses Roslyn symbols, not reflection", () => {
     expect(plugin("ScriptApiLookup.cs")).not.toMatch(/System\.Reflection|GetAssemblies/);
+  });
+});
+
+describe("a write reports what it changed", () => {
+  it("reads the change list back after the commit, and describes a preview before the abort", () => {
+    const code = plugin("ScriptEngine.cs");
+    const finish = code.slice(code.indexOf("ScriptRunResult RunAndFinish("));
+    expect(finish.indexOf("changeList?.ReadBack(changeItems)")).toBeGreaterThan(finish.indexOf("transaction.Commit()"));
+    expect(finish.indexOf("changeList?.DescribeOpenTransaction(transaction, changeItems)")).toBeLessThan(finish.indexOf("transaction.Abort()"));
+    expect(code.indexOf("ScriptChangeList.Start(database)")).toBeLessThan(code.indexOf("database.TransactionManager.StartTransaction()"));
+  });
+
+  it("finds added objects by handle and keeps containers apart, without reflection", () => {
+    const list = plugin("ScriptChangeList.cs");
+    expect(list).toContain("_database.Handseed.Value");
+    expect(list).toContain("IsBookkeeping(objectClass)");
+    expect(list).not.toMatch(/System\.Reflection|GetProperty\(/);
+  });
+
+  it("takes changeItems 0..100 on execute and saved-script runs", () => {
+    const actions = SCRIPTING_DOMAIN_DEFINITION.actions;
+    expect(() => (actions.execute.inputSchema as z.ZodTypeAny).parse({ action: "execute", code: "x", changeItems: 101 })).toThrow();
+    expect((actions.script_run.inputSchema as z.ZodTypeAny).parse({ action: "script_run", name: "x", changeItems: 0 })).toMatchObject({ changeItems: 0 });
+  });
+});
+
+describe("a preview keeps nothing and needs no approval", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("declares a preview call read-only, and a real call still needs approval", () => {
+    vi.stubEnv("CIVIL3D_APPROVAL_MODE", "required");
+    const execute = SCRIPTING_DOMAIN_DEFINITION.actions.execute;
+    const preview = approvalTargetFor("civil3d_execute", execute, { action: "execute", code: "x", preview: true });
+    const real = approvalTargetFor("civil3d_execute", execute, { action: "execute", code: "x" });
+    expect(isApprovalRequired(preview)).toBe(false);
+    expect(isApprovalRequired(real)).toBe(true);
+  });
+
+  it("runs a preview on the read path, rolled back, under the read-only rules except adding entities", () => {
+    const engine = plugin("ScriptEngine.cs");
+    expect(engine).toContain("var commits = write && !preview;");
+    expect(engine).toMatch(/host = commits\s*\?\s*CivilExecution\.ExecuteInCommandContextAsync\s*:\s*CivilExecution\.ExecuteReadOnlyAsync/);
+    const sandbox = plugin("ScriptSandbox.cs");
+    expect(sandbox).toContain('ReadOnlyRules.Where(rule => rule.Reason != "adding entities")');
+    const commands = plugin("ScriptCommands.cs");
+    expect(commands).toContain("var pointAction = write && !preview ? PointCreationGate.ScriptPointAction(code) : null;");
+  });
+});
+
+describe("the AI can look at the drawing", () => {
+  it("offers civil3d_drawing view_image as a read", () => {
+    const action = DRAWING_RUNTIME_DOMAIN_DEFINITION.actions.view_image;
+    expect(action.capabilities).toEqual(["query", "inspect"]);
+    expect(action.pluginMethods).toEqual(["getViewImage"]);
+    expect(() => (action.inputSchema as z.ZodTypeAny).parse({ action: "view_image", area: "window" })).toThrow();
+    expect((action.inputSchema as z.ZodTypeAny).parse({ action: "view_image" })).toMatchObject({ action: "view_image" });
+  });
+
+  it("moves images out of the JSON into image blocks", async () => {
+    const taken = takeImages({ ok: 1, mcpImages: [{ mimeType: "image/png", data: "iVBORw0KGgo=" }, { mimeType: "text/html", data: "x" }] });
+    expect(taken.images).toEqual([{ mimeType: "image/png", data: "iVBORw0KGgo=" }]);
+    expect(taken.result).toEqual({ ok: 1, imageCount: 1 });
+    expect(takeImages([1, 2]).result).toEqual([1, 2]);
+
+    const definition: DomainToolDefinition = {
+      domain: "drawing",
+      actions: {
+        look: {
+          action: "look", inputSchema: z.object({ action: z.literal("look") }), capabilities: ["query"],
+          requiresActiveDrawing: false, safeForRetry: true,
+          execute: async () => ({ image: { width: 2 }, mcpImages: [{ mimeType: "image/png", data: "AAAA" }] }),
+        },
+      },
+      exposures: [{
+        toolName: "test_view_image_blocks", displayName: "t", description: "t", inputShape: {}, supportedActions: ["look"],
+        resolveAction: () => ({ action: "look", args: { action: "look" } }),
+      }],
+    };
+    captureDomainToolHandlers(definition);
+    const result = await getToolHandler("test_view_image_blocks")!({}) as { content: { type: string; text?: string; data?: string }[] };
+    expect(result.content.map((block) => block.type)).toEqual(["text", "image"]);
+    expect(result.content[0].text).not.toContain("AAAA");
+    expect(result.content[1].data).toBe("AAAA");
+  });
+
+  it("plots with the safeguards and cleans up its temporary file", () => {
+    const code = plugin("ViewImageCommands.cs");
+    expect(code).toContain("PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting");
+    expect(code).toContain('App.SetSystemVariable("BACKGROUNDPLOT", previousBackground);');
+    expect(code).toContain("FileBoundary.DeleteTemporaryFile(path);");
+    expect(code).toContain("CivilExecution.ReadAsync");
   });
 });
 

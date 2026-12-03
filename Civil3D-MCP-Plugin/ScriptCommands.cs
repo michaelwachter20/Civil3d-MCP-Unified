@@ -68,8 +68,10 @@ public static class ScriptCommands
     var code = PluginRuntime.GetRequiredString(parameters, "code");
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? (write ? "execute" : "query");
     var args = parameters?["args"] as JsonObject;
-    var timeLimit = ScriptEngine.ReadTimeLimit(parameters);
-    var pointAction = write ? PointCreationGate.ScriptPointAction(code) : null;
+    var preview = write && (PluginRuntime.GetOptionalBool(parameters, "preview") ?? false);
+    var settings = ReadRunSettings(parameters, write, preview);
+    // A preview keeps nothing, so it creates no points and needn't ask.
+    var pointAction = write && !preview ? PointCreationGate.ScriptPointAction(code) : null;
     if (pointAction != null)
     {
       await PointCreationGate.RequireAsync($"C# run by the AI ({description}) that will {pointAction} COGO points.",
@@ -77,10 +79,30 @@ public static class ScriptCommands
     }
 
     // Compile on the request thread so AutoCAD is not blocked by Roslyn.
-    var compiled = await Task.Run(() => ScriptEngine.Compile(code, write));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, timeLimit,
-      write ? WriteSafety.Read(parameters) : null);
-    return Describe(run, write ? "execute" : "query", null);
+    var mode = preview ? ScriptMode.Preview : write ? ScriptMode.Write : ScriptMode.Read;
+    var compiled = await Task.Run(() => ScriptEngine.Compile(code, mode));
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, settings);
+    return Describe(run, preview ? "preview" : write ? "execute" : "query", null);
+  }
+
+  /// <summary>
+  /// A request's run settings: <c>timeoutSeconds</c>, and for a write the WriteSafety switches (not for a preview,
+  /// which keeps nothing), <c>preview</c> and <c>changeItems</c> (0-100, how many changed objects each group of the
+  /// change list names). CIVIL3D.INVALID_INPUT for a bad value, before anything runs.
+  /// </summary>
+  internal static ScriptRunSettings ReadRunSettings(JsonObject? parameters, bool write, bool preview)
+  {
+    var changeItems = PluginRuntime.GetOptionalInt(parameters, "changeItems") ?? ScriptChangeList.DefaultItems;
+    if (changeItems is < 0 or > ScriptChangeList.MaxItems)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"changeItems must be 0 to {ScriptChangeList.MaxItems}. Nothing was run.");
+    }
+
+    return new ScriptRunSettings(
+      ScriptEngine.ReadTimeLimit(parameters),
+      write && !preview ? WriteSafety.Read(parameters) : null,
+      preview,
+      changeItems);
   }
 
   /// <summary>
@@ -306,7 +328,7 @@ public static class ScriptCommands
   {
     var script = ScriptLibrary.Get(PluginRuntime.GetRequiredString(parameters, "name"));
     var args = ScriptLibrary.BuildArguments(script, parameters?["args"] as JsonObject);
-    var timeLimit = ScriptEngine.ReadTimeLimit(parameters);
+    var settings = ReadRunSettings(parameters, script.IsWrite, preview: false);
     var pointAction = script.IsWrite ? PointCreationGate.ScriptPointAction(script.Code) : null;
     if (pointAction != null)
     {
@@ -316,8 +338,8 @@ public static class ScriptCommands
     }
 
     var compiled = await Task.Run(() => ScriptEngine.Compile(script.Code, script.IsWrite));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}", timeLimit,
-      script.IsWrite ? WriteSafety.Read(parameters) with { Description = $"Running saved script {script.Name}" } : null);
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}",
+      settings with { Safety = settings.Safety is { } safety ? safety with { Description = $"Running saved script {script.Name}" } : null });
     return Describe(run, script.IsWrite ? "execute" : "query", script.Name);
   }
 
@@ -360,6 +382,8 @@ public static class ScriptCommands
 
     if (scriptName != null) result["script"] = scriptName;
     if (run.Safety != null) result["safety"] = run.Safety.ToJson();
+    if (run.Changes != null) result["changes"] = run.Changes;
+    if (run.Preview) result["preview"] = "Nothing was kept: the transaction was rolled back. Run the same call without preview (it needs approval) to make the change.";
     if (run.Warnings.Count > 0) result["warnings"] = run.Warnings;
     if (run.Committed && run.UndoGrouped) result["undo"] = "All changes from this run form one undo step (UNDO 1 reverts them).";
     return result;

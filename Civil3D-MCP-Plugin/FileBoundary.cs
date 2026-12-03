@@ -313,7 +313,22 @@ internal static class FileBoundary
   }
 
   /// <summary>
-  /// Removes a file <see cref="WriteTemporaryFile"/> made. Only files directly in <see cref="TemporaryDirectory"/> are
+  /// A new, not yet existing, uniquely named path in <see cref="TemporaryDirectory"/> (created if needed) for a file that
+  /// Civil 3D itself writes, such as the PNG a plot makes (ViewImageCommands); the caller removes it with
+  /// <see cref="DeleteTemporaryFile"/>. CIVIL3D.INVALID_INPUT for an extension that isn't a short alphanumeric one.
+  /// </summary>
+  public static string NewTemporaryPath(string extension)
+  {
+    if (extension.Length is < 2 or > 10 || extension[0] != '.' || !extension.Skip(1).All(char.IsAsciiLetterOrDigit))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{extension}' can't be a temporary file's extension.");
+    }
+
+    return ResolveFileWithinDirectory(TemporaryDirectory, $"copy-{Guid.NewGuid():N}{extension}", createDirectory: true);
+  }
+
+  /// <summary>
+  /// Removes a file <see cref="WriteTemporaryFile"/> (or a writer given <see cref="NewTemporaryPath"/>) made. Only files directly in <see cref="TemporaryDirectory"/> are
   /// touched (anything else is CIVIL3D.INVALID_INPUT). Best effort: called from <c>finally</c> blocks, so a file that
   /// can't be deleted is logged and left (false) rather than hiding the caller's own error; true when it was deleted.
   /// </summary>

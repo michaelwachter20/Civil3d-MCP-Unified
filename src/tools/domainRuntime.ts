@@ -175,6 +175,29 @@ function markExecuteFailure(error: unknown, actionDefinition: DomainActionDefini
   return Object.assign(marked, { changesDrawing });
 }
 
+/** An image an action returned: base64 data and its type (image/png or image/jpeg). */
+interface ResultImage { data: string; mimeType: string }
+
+/**
+ * Takes the pictures out of an action's answer: an object answer's `mcpImages` array (ViewImageCommands.cs on the
+ * plugin side) is removed from the JSON and returned as image blocks, so megabytes of base64 never end up in the text,
+ * the report store or the size check. Only PNG and JPEG with non-empty data are kept; anything else is left out.
+ */
+export function takeImages(response: unknown): { result: unknown; images: ResultImage[] } {
+  if (!response || typeof response !== "object" || Array.isArray(response) || !("mcpImages" in response)) {
+    return { result: response, images: [] };
+  }
+
+  const { mcpImages, ...rest } = response as Record<string, unknown>;
+  const images = Array.isArray(mcpImages)
+    ? mcpImages.filter((image): image is ResultImage =>
+      Boolean(image) && typeof image === "object"
+      && typeof (image as ResultImage).data === "string" && (image as ResultImage).data.length > 0
+      && ((image as ResultImage).mimeType === "image/png" || (image as ResultImage).mimeType === "image/jpeg"))
+    : [];
+  return { result: { ...rest, imageCount: images.length }, images };
+}
+
 /** Capabilities of an action that can change the drawing or write files from it (for the outcome advice). */
 const DRAWING_CHANGING_CAPABILITIES = new Set<ToolCapability>([
   "create", "edit", "delete", "manage", "generate", "export", "import",
@@ -315,13 +338,16 @@ async function executeExposure(
       // The action ran and answered, but not in the declared shape: what it did is not known from here.
       throw markExecuteFailure(withOutcome(error, "unknown"), actionDefinition);
     }
-    const serializedResponse = JSON.stringify(validatedResponse, null, 2);
+    // Pictures (civil3d_drawing view_image) travel as MCP image blocks, never inside the JSON text.
+    const { result: textResponse, images } = takeImages(validatedResponse);
+    const serializedResponse = JSON.stringify(textResponse, null, 2);
     const reportResource = maybeStoreReportResource(actionName, serializedResponse);
-    const answer = fitAnswer(validatedResponse, serializedResponse, reportResource?.uri);
+    const answer = fitAnswer(textResponse, serializedResponse, reportResource?.uri);
 
     return {
       content: [
         { type: "text" as const, text: answer.text },
+        ...images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
         ...(reportResource ? [{
           type: "resource_link" as const,
           uri: reportResource.uri,

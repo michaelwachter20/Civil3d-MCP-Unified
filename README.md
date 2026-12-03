@@ -341,6 +341,10 @@ command line:
   changes, so a freeze can't cost unsaved work) and `backup: true` (the saved DWG is copied to
   `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first; the newest 5 copies per drawing are kept). The AI's one-line
   description of a write appears on the command line as `[AI] ...` before it runs.
+- **Every write says what it changed** (`changes`: added, modified, erased, read back from the drawing), and
+  `preview: true` runs a write and rolls it back to show what it *would* change, with no approval needed.
+- **The AI can see the drawing**: `civil3d_drawing action=view_image` sends it a picture of the current tab (the view,
+  the extents or a window), for checking label overlaps and where things landed. Nothing in the drawing changes.
 - **`civil3d_script action=api`** looks up the real Autodesk types and members (`query="Alignment StationOffset"`), so
   the AI doesn't have to guess an API name.
 

@@ -73,6 +73,16 @@ const BackupSchema = z.boolean().optional().describe(
   "(%LOCALAPPDATA%\\Civil3DMcpPlugin\\backups, newest 5 copies per drawing kept); the answer's safety.backupPath names " +
   "it. An unchanged file isn't copied again. Brings requireSaved along unless requireSaved is set to false.");
 
+/** How many changed objects each group (added, modified, erased) of the answer's `changes` names (ScriptChangeList.cs). */
+const ChangeItemsSchema = z.number().int().min(0).max(100).optional().describe(
+  "How many objects the answer's changes block names in each of added, modified and erased (default 10; 0 leaves " +
+  "only the counts by type).");
+const PreviewSchema = z.boolean().optional().describe(
+  "When true, run the code with write access but roll everything back: nothing is kept and no approval is needed. " +
+  "The answer's changes block lists what the code would add, modify and erase (handles of new objects won't exist " +
+  "afterwards). Commands, saves, file writes, opening drawings and system variables are refused, as in civil3d_query. " +
+  "Use it before a large or unfamiliar change, then run the same call without preview.");
+
 const ExecuteArgs = z.object({
   action: z.literal("execute"),
   code: z.string().min(1).max(200_000),
@@ -81,6 +91,8 @@ const ExecuteArgs = z.object({
   timeoutSeconds: TimeoutSecondsSchema,
   requireSaved: RequireSavedSchema,
   backup: BackupSchema,
+  preview: PreviewSchema,
+  changeItems: ChangeItemsSchema,
 });
 const QueryArgs = z.object({
   action: z.literal("query"),
@@ -187,7 +199,7 @@ const ScriptListArgs = z.object({ action: z.literal("script_list"), query: z.str
 const ScriptGetArgs = z.object({ action: z.literal("script_get"), name: ScriptNameSchema });
 const ScriptRunArgs = z.object({
   action: z.literal("script_run"), name: ScriptNameSchema, args: ScriptArgsSchema.optional(), timeoutSeconds: TimeoutSecondsSchema,
-  requireSaved: RequireSavedSchema, backup: BackupSchema,
+  requireSaved: RequireSavedSchema, backup: BackupSchema, changeItems: ChangeItemsSchema,
 });
 const ScriptDeleteArgs = z.object({ action: z.literal("script_delete"), name: ScriptNameSchema });
 
@@ -218,6 +230,10 @@ const writeSafety = (args: Record<string, unknown>) => ({
   ...(typeof args.requireSaved === "boolean" ? { requireSaved: args.requireSaved } : {}),
   ...(typeof args.backup === "boolean" ? { backup: args.backup } : {}),
 });
+
+/** `{ changeItems }` when the call set it, else nothing (the plugin names 10 per group). */
+const changeItems = (args: Record<string, unknown>) =>
+  typeof args.changeItems === "number" ? { changeItems: args.changeItems } : {};
 
 /** One plugin call on its own connection (the shorthand every plugin-backed action here uses). */
 const sendCommand = (method: string, params: Record<string, unknown>) =>
@@ -266,8 +282,12 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     execute: {
       action: "execute", inputSchema: ExecuteArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["executeCode"],
+      // A preview's transaction is always aborted and it runs under the read-only sandbox rules (except adding
+      // entities), so it changes nothing and needs no approval (ScriptEngine.RunFromRequestAsync, ScriptSandbox).
+      readOnlyWhen: (args) => args.preview === true,
       execute: async (args) => withLessons(args.code as string, await sendCommand("executeCode", {
         code: args.code, args: args.args ?? {}, description: args.description ?? null, ...timeLimit(args), ...writeSafety(args),
+        ...(args.preview === true ? { preview: true } : {}), ...changeItems(args),
       })),
     },
     query: {
@@ -559,7 +579,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     script_run: {
       action: "script_run", inputSchema: ScriptRunArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["scriptRun"],
-      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {}, ...timeLimit(args), ...writeSafety(args) }),
+      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {}, ...timeLimit(args), ...writeSafety(args), ...changeItems(args) }),
     },
     script_delete: {
       action: "script_delete", inputSchema: ScriptDeleteArgs, responseSchema: GenericResponseSchema,
@@ -574,7 +594,9 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       description:
         "Runs C# code inside Civil 3D with WRITE access to the full AutoCAD and Civil 3D .NET API (Roslyn). " +
         "Use it for anything the dedicated civil3d_* tools do not cover. " + CHECK_EXISTING_FIRST + " The transaction commits on success and all changes form one undo step. " +
-        "Protected action: call civil3d_preview_action, then civil3d_request_approval, then retry with approvalToken. " +
+        "Protected action: call civil3d_preview_action, then civil3d_request_approval, then retry with approvalToken " +
+        "(not needed with preview: true, which runs the code and rolls it all back). The answer's changes block lists what the " +
+        "run added, modified and erased, read back from the drawing, so check it instead of trusting the script's own report. " +
         "Inspect first with civil3d_query, and validate tricky code with civil3d_script action=compile. " +
         "If the task will repeat, save it with civil3d_script action=save. " + SCRIPT_GLOBALS_HELP,
       inputShape: {
@@ -584,6 +606,8 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         timeoutSeconds: TimeoutSecondsSchema,
         requireSaved: RequireSavedSchema,
         backup: BackupSchema,
+        preview: PreviewSchema,
+        changeItems: ChangeItemsSchema,
       },
       supportedActions: ["execute"],
       resolveAction: (rawArgs) => ({ action: "execute", args: { ...rawArgs, action: "execute" } }),
@@ -820,6 +844,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         timeoutSeconds: TimeoutSecondsSchema,
         requireSaved: RequireSavedSchema,
         backup: BackupSchema,
+        changeItems: ChangeItemsSchema,
       },
       supportedActions: ["script_save", "script_list", "script_get", "script_run", "script_delete", "compile", "status", "api"],
       resolveAction: (rawArgs) => {

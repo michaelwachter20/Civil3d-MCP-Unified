@@ -35,7 +35,24 @@ internal sealed record ScriptRunResult(
   long ElapsedMs,
   IReadOnlyList<string> Warnings,
   bool UndoGrouped,
-  WriteSafetyReport? Safety = null);
+  WriteSafetyReport? Safety = null,
+  Dictionary<string, object?>? Changes = null,
+  bool Preview = false);
+
+/// <summary>What a script may do: write (civil3d_execute, committed), read (civil3d_query, rolled back, read-only
+/// sandbox rules), or preview (civil3d_execute preview: true: write access, rolled back, the read-only rules except
+/// adding entities).</summary>
+internal enum ScriptMode { Write, Read, Preview }
+
+/// <summary>
+/// Per-call settings of a run from an MCP request: its own time limit (null: <see cref="ScriptEngine.Timeout"/>), the
+/// write's safety switches, whether it is a preview, and how many changed objects the change list names per group.
+/// </summary>
+internal sealed record ScriptRunSettings(
+  TimeSpan? TimeLimit = null,
+  WriteSafetyOptions? Safety = null,
+  bool Preview = false,
+  int ChangeItems = ScriptChangeList.DefaultItems);
 
 /// <summary>
 /// Compiles and runs C# scripts with Roslyn inside Civil 3D.
@@ -130,9 +147,14 @@ internal static class ScriptEngine
   /// Throws CIVIL3D.INVALID_INPUT (empty or over 200,000 characters), CIVIL3D.SANDBOX_VIOLATION and
   /// CIVIL3D.COMPILATION_ERROR (up to 25 errors with line and column). Doesn't touch the drawing.
   /// </summary>
-  public static CompiledScript Compile(string code, bool writeMode)
+  public static CompiledScript Compile(string code, bool writeMode) => Compile(code, writeMode ? ScriptMode.Write : ScriptMode.Read);
+
+  /// <summary>As <see cref="Compile(string, bool)"/>, for a <see cref="ScriptMode"/>: a preview is checked with the
+  /// read-only rules except adding entities, since its transaction is always rolled back.</summary>
+  public static CompiledScript Compile(string code, ScriptMode mode)
   {
-    ScriptSandbox.Validate(code, writeMode);
+    var writeMode = mode == ScriptMode.Write;
+    ScriptSandbox.Validate(code, mode);
     // A script runs on Civil 3D's main thread; an await there can wait forever for a continuation queued to that same
     // thread, and no loop check can stop it. Refused before compiling (idea from nezolder/civil3d-mcp-roslyn, MIT).
     ScriptLoopGuard.ThrowIfAwait(code);
@@ -173,11 +195,14 @@ internal static class ScriptEngine
   /// while queued), CIVIL3D.HOST_BUSY, and the run errors of <see cref="RunInDocumentAsync"/>.
   /// </summary>
   public static Task<ScriptRunResult> RunFromRequestAsync(
-    CompiledScript compiled, JsonObject? args, bool write, string description, TimeSpan? timeLimit = null,
-    WriteSafetyOptions? safety = null)
+    CompiledScript compiled, JsonObject? args, bool write, string description, ScriptRunSettings? settings = null)
   {
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
-    Func<Func<Task<ScriptRunResult>>, Task<ScriptRunResult>> host = write
+    // A preview writes inside a transaction that is always aborted: it takes the read path (main thread, no command
+    // context, so no undo step) but locks the document, which writing to objects needs.
+    var preview = write && settings?.Preview == true;
+    var commits = write && !preview;
+    Func<Func<Task<ScriptRunResult>>, Task<ScriptRunResult>> host = commits
       ? CivilExecution.ExecuteInCommandContextAsync
       : CivilExecution.ExecuteReadOnlyAsync;
     return host(async () =>
@@ -185,12 +210,12 @@ internal static class ScriptEngine
       var (document, civilDocument) = CivilExecution.GetVerifiedActiveDocuments();
       // requireSaved / backup / description echo (WriteSafety): before the undo group, so a refusal changes nothing.
       PluginRuntime.SetOperationStage("checking the drawing before the write");
-      var safetyReport = write && safety != null ? WriteSafety.Apply(document, safety) : null;
-      var undoGrouped = write && UndoGroupingEnabled && await TryRunUndoAsync(document, "_BEGIN");
+      var safetyReport = commits && settings?.Safety != null ? WriteSafety.Apply(document, settings.Safety) : null;
+      var undoGrouped = commits && UndoGroupingEnabled && await TryRunUndoAsync(document, "_BEGIN");
       try
       {
-        var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write, timeLimit);
-        PluginLog.Info("Script", $"{(write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
+        var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write, settings);
+        PluginLog.Info("Script", $"{(preview ? "preview" : write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
         return result with { UndoGrouped = undoGrouped, Safety = safetyReport };
       }
       finally
@@ -228,16 +253,20 @@ internal static class ScriptEngine
     bool write,
     CancellationToken externalToken,
     bool lockDocument,
-    TimeSpan? timeLimit = null)
+    ScriptRunSettings? settings = null)
   {
-    var limit = timeLimit ?? Timeout;
+    var limit = settings?.TimeLimit ?? Timeout;
+    var preview = write && settings?.Preview == true;
+    var changeItems = Math.Clamp(settings?.ChangeItems ?? ScriptChangeList.DefaultItems, 0, ScriptChangeList.MaxItems);
     using var timeout = new CancellationTokenSource(limit);
     using var linked = CancellationTokenSource.CreateLinkedTokenSource(externalToken, timeout.Token);
     var stopwatch = Stopwatch.StartNew();
     var database = document.Database;
 
     using DocumentLock? documentLock = lockDocument ? document.LockDocument() : null;
-    using var changes = ViewFollower.Track(database);
+    using var viewChanges = ViewFollower.Track(database);
+    // What the write (or preview) did, read from the drawing (ScriptChangeList); started before the transaction.
+    using var changeList = write ? ScriptChangeList.Start(database) : null;
     using var transaction = database.TransactionManager.StartTransaction();
     var context = new ScriptContext(document, civilDocument, database, transaction, args, write, linked.Token);
     try
@@ -257,22 +286,28 @@ internal static class ScriptEngine
       PluginRuntime.SetOperationStage("reading the script's result");
       var json = ScriptResultSerializer.ToJson(returnValue);
 
-      if (write)
+      Dictionary<string, object?>? changes = null;
+      if (write && !preview)
       {
         // Checked after serializing (a lazy result runs script code too) and right before the commit.
         ThrowIfPastDeadline(timeout, externalToken, limit);
         PluginRuntime.SetOperationStage("committing");
         transaction.Commit();
         transaction.Dispose();
+        PluginRuntime.SetOperationStage("reading back what changed");
+        changes = changeList?.ReadBack(changeItems);
         PluginRuntime.SetOperationStage("updating the view");
-        ViewFollower.Follow(document, changes, context.Focus);
+        ViewFollower.Follow(document, viewChanges, context.Focus);
       }
       else
       {
+        // A preview's new objects exist only in the open transaction: describe them before it is aborted.
+        if (preview) changes = changeList?.DescribeOpenTransaction(transaction, changeItems);
         transaction.Abort();
       }
 
-      return new ScriptRunResult(json, context.Output.ToList(), write, stopwatch.ElapsedMilliseconds, compiled.Warnings, false);
+      return new ScriptRunResult(json, context.Output.ToList(), write && !preview, stopwatch.ElapsedMilliseconds, compiled.Warnings, false,
+        Changes: changes, Preview: preview);
     }
   }
 

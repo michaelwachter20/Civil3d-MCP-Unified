@@ -65,7 +65,12 @@ public static class ScriptSandbox
 
   /// <summary>Throws CIVIL3D.SANDBOX_VIOLATION when the code matches a blocked pattern (naming the script line, the
   /// match and why), CIVIL3D.INVALID_INPUT when the code is empty or longer than 200,000 characters.</summary>
-  public static void Validate(string code, bool writeMode)
+  public static void Validate(string code, bool writeMode) => Validate(code, writeMode ? ScriptMode.Write : ScriptMode.Read);
+
+  /// <summary>As <see cref="Validate(string, bool)"/> for a <see cref="ScriptMode"/>: a preview gets the read-only rules
+  /// except "adding entities" (its transaction is always rolled back, but commands, saves, file writes, opening drawings
+  /// and system variables would act outside it).</summary>
+  internal static void Validate(string code, ScriptMode mode)
   {
     if (string.IsNullOrWhiteSpace(code))
     {
@@ -85,9 +90,14 @@ public static class ScriptSandbox
       Check(scanned, HostProtectionRules, "is blocked by the script sandbox");
     }
 
-    if (!writeMode)
+    if (mode == ScriptMode.Read)
     {
       Check(scanned, ReadOnlyRules, "is not allowed in read-only mode; use civil3d_execute (approval-gated) instead");
+    }
+    else if (mode == ScriptMode.Preview)
+    {
+      Check(scanned, ReadOnlyRules.Where(rule => rule.Reason != "adding entities").ToArray(),
+        "is not allowed in a preview, which must keep nothing; run it for real with civil3d_execute (approval-gated)");
     }
   }
 
