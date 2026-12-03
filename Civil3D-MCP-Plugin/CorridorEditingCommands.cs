@@ -1,6 +1,6 @@
 // Corridor creation, and region and target editing on one baseline at a time.
-// JSON-RPC methods (CommandDispatcher): createCorridor, getCorridorTargetMappings, setCorridorTargetMappings,
-// addCorridorRegion, deleteCorridorRegion. Called by src/tools/domains/corridorDomain.ts (civil3d_corridor).
+// JSON-RPC methods (CommandDispatcher): createCorridor, corridorAddSurface, getCorridorTargetMappings,
+// setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion. Called by src/tools/domains/corridorDomain.ts (civil3d_corridor).
 // createCorridor is a WriteAsync that makes the corridor, then starts CorridorCommands' rebuild job after the commit
 // (two undo steps): a rebuild inside the creating transaction leaves a new corridor out of date.
 // getCorridorTargetMappings is a CivilExecution.ReadAsync. The three edits are CivilExecution.WriteAsync (one undo
@@ -157,6 +157,92 @@ public static class CorridorEditingCommands
     created["rebuild"] = rebuild;
     created["note"] = "The corridor is rebuilding in the background (civil3d_job status with rebuild.jobId); it reads out of date until that ends.";
     return created;
+  }
+
+  // -------------------------------------------------------------------------
+  // corridorAddSurface
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// corridorAddSurface: adds corridor surface <c>surfaceName</c> to corridor <c>corridorName</c> from the link codes
+  /// <c>linkCodes</c> (all required; idea from Jjo37/new-acad), each added as breaklines unless <c>asBreaklines</c> is
+  /// false, with <c>overhangCorrection</c> none (default), top_links or bottom_links, then rebuilds the corridor. The
+  /// codes must be ones the built corridor has (Corridor.GetLinkCodes; a never-built corridor has none, so it must be
+  /// rebuilt first). Choosing every code is allowed but warned about: such a surface mixes top, datum and side links,
+  /// so its area and volumes mean nothing (their test: 12.7% too much area). CIVIL3D.CONFLICT for a surface name the
+  /// corridor already has, CIVIL3D.INVALID_INPUT for an unknown code (the message lists the corridor's codes).
+  /// </summary>
+  public static Task<object?> CorridorAddSurfaceAsync(JsonObject? parameters)
+  {
+    var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
+    var surfaceName = PluginRuntime.GetRequiredString(parameters, "surfaceName");
+    var asBreaklines = PluginRuntime.GetOptionalBool(parameters, "asBreaklines") ?? true;
+    var overhang = (PluginRuntime.GetOptionalString(parameters, "overhangCorrection") ?? "none").ToLowerInvariant() switch
+    {
+      "none" => OverhangCorrectionType.None,
+      "top_links" => OverhangCorrectionType.TopLinks,
+      "bottom_links" => OverhangCorrectionType.BottomLinks,
+      var other => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"overhangCorrection must be none, top_links or bottom_links, not {other}."),
+    };
+    var codes = (PluginRuntime.GetParameter(parameters, "linkCodes") as JsonArray)?
+      .Select(node => node?.GetValue<string>()?.Trim())
+      .Where(code => !string.IsNullOrWhiteSpace(code))
+      .Select(code => code!)
+      .Distinct(StringComparer.OrdinalIgnoreCase)
+      .ToList() ?? new List<string>();
+    if (codes.Count == 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "linkCodes is required: the link codes the surface is made from (Top for finished grade, Datum for subgrade).");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForWrite);
+      if (corridor.CorridorSurfaces.SurfaceNames().Contains(surfaceName, StringComparer.OrdinalIgnoreCase))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Corridor '{corridor.Name}' already has a surface named '{surfaceName}'.");
+      }
+
+      var available = corridor.GetLinkCodes() ?? Array.Empty<string>();
+      if (available.Length == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Corridor '{corridor.Name}' has no link codes yet: link codes exist only once it is built. Rebuild it (action=rebuild), then add the surface.");
+      }
+
+      var unknown = codes.Where(code => !available.Contains(code, StringComparer.OrdinalIgnoreCase)).ToList();
+      if (unknown.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Corridor '{corridor.Name}' has no link code {string.Join(", ", unknown)}. Its link codes: {string.Join(", ", available)}.");
+      }
+
+      var surface = corridor.CorridorSurfaces.Add(surfaceName);
+      foreach (var code in codes)
+      {
+        // The corridor's own spelling: codes are matched ignoring case above.
+        surface.AddLinkCode(available.First(name => string.Equals(name, code, StringComparison.OrdinalIgnoreCase)), asBreaklines);
+      }
+
+      surface.OverhangCorrection = overhang;
+      corridor.Rebuild();
+      var allCodes = available.All(code => codes.Contains(code, StringComparer.OrdinalIgnoreCase));
+      PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"corridor surface {surfaceName} with {codes.Count} link code(s)",
+        c => c.CorridorSurfaces.SurfaceNames().Contains(surfaceName, StringComparer.OrdinalIgnoreCase));
+
+      return new Dictionary<string, object?>
+      {
+        ["corridorName"] = corridor.Name,
+        ["surfaceName"] = surface.Name,
+        ["linkCodes"] = surface.LinkCodes(),
+        ["asBreaklines"] = asBreaklines,
+        ["overhangCorrection"] = overhang.ToString(),
+        ["corridorLinkCodes"] = available,
+        ["warning"] = allCodes && available.Length > 1
+          ? "This surface uses every link code, so it mixes top, datum and side links: its area and volumes mean nothing. Use Top for finished grade or Datum for subgrade."
+          : null,
+      };
+    });
   }
 
   /// <summary>The assembly named <paramref name="assemblyName"/> (ignoring case), or CIVIL3D.OBJECT_NOT_FOUND.</summary>

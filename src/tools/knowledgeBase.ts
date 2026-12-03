@@ -223,6 +223,12 @@ export async function currentRelease(): Promise<string> {
   return fallback;
 }
 
+/** The release as last detected, without asking the plugin (CIVIL3D_RELEASE or 2027 until one was): for advice on a
+ * failed call, which must not call Civil 3D again. */
+export function cachedRelease(): string {
+  return releaseCache?.value ?? (process.env.CIVIL3D_RELEASE?.trim() || "2027");
+}
+
 /** For tests. */
 export function setReleaseForTesting(release: string | undefined) {
   releaseCache = release ? { value: release, detected: true, at: Date.now() } : undefined;

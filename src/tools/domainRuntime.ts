@@ -17,6 +17,7 @@ import { z, type ZodRawShape, type ZodTypeAny } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { approvalPolicy, getActiveDrawingFingerprint, hasApprovalRisk, type ApprovalTarget } from "./approvalPolicy.js";
 import { captureToolHandler } from "./toolHandlerRegistry.js";
+import { adviseOnFailure } from "./failureAdvice.js";
 import { fitAnswer } from "./largeAnswer.js";
 import { maybeStoreReportResource } from "./reportResourceStore.js";
 import { idempotencyStore } from "./idempotencyStore.js";
@@ -544,7 +545,14 @@ function createExposureHandler(
           durationMs: Math.round(performance.now() - startedAt),
           error: error instanceof Error ? error.message : String(error),
         });
-        return { ...buildToolErrorResult(exposure.toolName, actionName, error), _meta: { requestId } };
+        const failed = buildToolErrorResult(exposure.toolName, actionName, error);
+        const actionDefinition = actionName ? definition.actions[actionName] : undefined;
+        const advice = await adviseOnFailure(exposure.toolName, actionName, rawArgs, failed.errorCode,
+          error instanceof Error ? error.message : String(error), actionDefinition?.pluginMethods ?? []);
+        if (advice.note || advice.relatedLessons) {
+          failed.content.push({ type: "text" as const, text: JSON.stringify(advice, null, 2) });
+        }
+        return { ...failed, ...(advice.repeatCount ? { repeatCount: advice.repeatCount } : {}), _meta: { requestId } };
       }
     }, progressExtra?.signal);
   };

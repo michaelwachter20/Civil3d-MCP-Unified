@@ -247,12 +247,14 @@ const canonicalSurfaceInputShape = {
     "drainage_workflow",
     "deviation_check",
     "add_breaklines_from_objects",
+    "add_contours_from_objects",
     "add_boundary_from_object",
     "paste",
     "set_analysis",
   ]),
   name: z.string().optional(),
-  handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs"),
+  handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs; add_contours_from_objects: handles of contour polylines"),
+  includeZero: z.boolean().optional().describe("add_contours_from_objects: also use objects at elevation 0 (left out by default: contours never given an elevation)"),
   handle: z.string().optional().describe("add_boundary_from_object: handle of a closed polyline, 3D polyline or feature line"),
   kind: z.string().optional().describe("add_breaklines_from_objects: standard | proximity | non_destructive; set_analysis: elevations | slopes"),
   midOrdinate: z.number().positive().optional(),
@@ -320,6 +322,17 @@ const SurfaceBreaklinesFromObjectsArgsSchema = z.object({
   weedingAngle: z.number().nonnegative().optional(),
 });
 
+/** `add_contours_from_objects`: contour polylines (by handle) as surface data; objects at elevation 0 left out. */
+const SurfaceContoursFromObjectsArgsSchema = z.object({
+  action: z.literal("add_contours_from_objects"),
+  name: z.string().min(1),
+  handles: z.array(z.string().regex(/^[0-9A-Fa-f]{1,16}$/)).min(1).max(5000),
+  midOrdinate: z.number().positive().optional(),
+  maxDistance: z.number().positive().optional(),
+  weedingDistance: z.number().nonnegative().optional(),
+  weedingAngle: z.number().nonnegative().optional(),
+  includeZero: z.boolean().optional(),
+}).refine((value) => (value.maxDistance ?? 50) > (value.weedingDistance ?? 0), { message: "maxDistance must be greater than weedingDistance." });
 /** `add_boundary_from_object`: a closed drawing object (by handle) as a boundary; a copy of its shape, not linked. */
 const SurfaceBoundaryFromObjectArgsSchema = z.object({
   action: z.literal("add_boundary_from_object"),
@@ -909,6 +922,26 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("surfaceAddBreaklinesFromObjects", { ...args }),
       ),
     },
+    add_contours_from_objects: {
+      action: "add_contours_from_objects",
+      inputSchema: SurfaceContoursFromObjectsArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceAddContoursFromObjects"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceAddContoursFromObjects", {
+          name: args.name,
+          handles: args.handles,
+          midOrdinate: args.midOrdinate,
+          maxDistance: args.maxDistance,
+          weedingDistance: args.weedingDistance,
+          weedingAngle: args.weedingAngle,
+          includeZero: args.includeZero,
+        }),
+      ),
+    },
     add_boundary_from_object: {
       action: "add_boundary_from_object",
       inputSchema: SurfaceBoundaryFromObjectArgsSchema,
@@ -1151,6 +1184,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       supportedActions: [
         "deviation_check",
         "add_breaklines_from_objects",
+        "add_contours_from_objects",
         "add_boundary_from_object",
         "paste",
         "set_analysis",

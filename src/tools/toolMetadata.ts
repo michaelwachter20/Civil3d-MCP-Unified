@@ -41,6 +41,7 @@ export type ToolDomain =
   | "catchment"
   | "stm"
   | "plugin"
+  | "report"
   | "scripting";
 
 /**

@@ -84,8 +84,11 @@ HTTP client --HTTP 127.0.0.1:3000-> src/httpBridge.ts
    any) validates it, a result over 32 KB or from a report/export/summary/capabilities action is also kept for an
    hour as an MCP resource (`civil3d://reports/{id}`, `reportResourceStore.ts`, in memory only), and the MCP result
    carries the JSON as text, as `structuredContent: { action, result }`, and the request id in `_meta`. An answer over
-   2 MiB is replaced by its shape (first list items, cut strings) and a pointer to the resource (`largeAnswer.ts`),
-   because an MCP client drops the whole connection when one message is too big.
+   the inline budget (`CIVIL3D_MAX_INLINE_KB`, default 256 KB) keeps its shape but its longest lists are cut to a
+   prefix, `cutLists` says what each kept and had, and `civil3d_report action=page` reads the rest from the kept
+   resource (`largeAnswer.ts`, `domains/reportDomain.ts`): a few hundred KB of rows would fill the AI's context, and an
+   MCP client drops the whole connection when one message is too big. A failed call gets the lessons its message
+   mentions and, when the same call keeps failing the same way, a note saying so (`failureAdvice.ts`).
 
 The HTTP bridge (`src/httpBridge.ts`) doesn't have its own path: `POST /execute` looks the tool up in
 `toolHandlerRegistry.ts`, which captured every handler during registration (aliases too, even when they aren't

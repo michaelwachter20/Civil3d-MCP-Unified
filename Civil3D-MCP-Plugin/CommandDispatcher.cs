@@ -272,6 +272,10 @@ public static class CommandDispatcher
       // QC checks
       "qcAuditDrawing" => QcCommands.QcAuditDrawingAsync(parameters),
       "surfaceDeviationCheck" => SurfaceDeviationCommands.SurfaceDeviationCheckAsync(parameters),
+      "summarizeDrawing" => DrawingCommands.SummarizeDrawingAsync(parameters),
+      "corridorAddSurface" => CorridorEditingCommands.CorridorAddSurfaceAsync(parameters),
+      "profileAddPvis" => ProfileEditCommands.AddPvisAsync(parameters),
+      "surfaceAddContoursFromObjects" => SurfaceDataCommands.SurfaceAddContoursFromObjectsAsync(parameters),
       "surfaceAddBreaklinesFromObjects" => SurfaceDataCommands.SurfaceAddBreaklinesFromObjectsAsync(parameters),
       "surfaceAddBoundaryFromObject" => SurfaceDataCommands.SurfaceAddBoundaryFromObjectAsync(parameters),
       "surfacePaste" => SurfaceDataCommands.SurfacePasteAsync(parameters),

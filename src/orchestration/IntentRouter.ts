@@ -169,6 +169,7 @@ function extractPoint3D(request: string, fieldLabel: string): Point3D | undefine
 /**
  * An object's name from phrasing such as "surface named EG", "rebuild corridor Main Road" or "for alignment CL-1";
  * the name stops at the next keyword (alignment, profile, spacing, file, layer, ...), so "on alignment" isn't swallowed.
+ * The words are whole words ("comparison surface" is not "on surface"), and a labelled `surface: X` is left to the labels.
  */
 function extractObjectName(request: string, objectType: string): string | undefined {
   const stopPattern = String.raw`(?=\s+(?:(?:on|for|using|with|from)\s+)?(?:alignment|profile|surface|corridor|design\s*speed|grid\s*spacing|spacing|file(?:path)?|output(?:path)?|inflow|outflow|bottom(?:\s+elevation)?|top(?:\s+elevation)?|style|layer|labelset)\b|$)`;
@@ -177,13 +178,13 @@ function extractObjectName(request: string, objectType: string): string | undefi
     return directMatch;
   }
 
-  const verbMatch = new RegExp(`(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create)\\s+(?:the\\s+)?${objectType}\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i")
+  const verbMatch = new RegExp(`\\b(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i")
     .exec(request)?.[1]?.trim();
   if (verbMatch) {
     return verbMatch;
   }
 
-  const forMatch = new RegExp(`(?:for|on|using)\\s+(?:the\\s+)?${objectType}\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
+  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
   return forMatch;
 }
 

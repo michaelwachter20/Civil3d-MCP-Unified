@@ -888,7 +888,7 @@ It includes both canonical tools and specialized aliases. Canonical rows list
 one or more operations; alias rows show an em dash in the **Operations** column.
 
 <details>
-<summary><strong>Drawing Info & Context (7 tools)</strong></summary>
+<summary><strong>Drawing Info & Context (8 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
@@ -896,7 +896,8 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `list_civil_object_types` | Lists major Civil 3D object types present in the current drawing |
 | `get_selected_civil_objects_info` | Gets properties of currently selected Civil 3D objects |
 | `civil3d_health` | Reports Civil 3D connection and plugin status |
-| `civil3d_drawing` | Manages drawing state, document info, save/undo operations |
+| `civil3d_drawing` | Manages drawing state, document info, save/undo operations; `summary` gives a whole-drawing picture within a byte budget |
+| `civil3d_report` | Reads back answers too big to send whole: lists the kept answers and pages through one of their lists |
 | `civil3d_job` | Checks status of long-running async operations or requests cancellation |
 | `list_tool_capabilities` | Lists domain and capability metadata for the full MCP tool catalog |
 
@@ -938,7 +939,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_profile` | Reads profiles, create/delete |
+| `civil3d_profile` | Reads profiles, create/delete; PVIs one at a time or in a checked batch with vertical curves (`add_pvis`) |
 | `civil3d_profile_report` | Builds structured profile report with station/elevation sampling |
 | `civil3d_profile_get_elevation` | Samples elevation and grade at a given station |
 | `civil3d_profile_add_pvi` | Adds a PVI to a layout profile |
@@ -968,7 +969,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Reads surface data, create/delete; breaklines and boundaries from drawing objects, paste, elevation/slope analysis bands, as-built deviation check |
+| `civil3d_surface` | Reads surface data, create/delete; contours, breaklines and boundaries from drawing objects, paste, elevation/slope analysis bands, as-built deviation check |
 | `civil3d_surface_edit` | Modifies surface data: points, breaklines, boundaries, contours |
 | `civil3d_surface_statistics_get` | Comprehensive statistics: elevation range, area, point/triangle count |
 | `civil3d_surface_contour_interval_set` | Set minor and major contour display intervals |
@@ -991,7 +992,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads corridor data, rebuild, volume operations |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads corridor data, rebuild, volume operations, corridor surfaces from chosen link codes (`surface_add`) |
 | `civil3d_corridor_summary` | Builds corridor summary with surfaces and volume analysis |
 | `civil3d_corridor_target_mapping_get` | Retrieve subassembly target mappings for a corridor |
 | `civil3d_corridor_target_mapping_set` | Set/update subassembly target mappings (surfaces, alignments, profiles, feature lines, polylines; by name, subassembly or index) |

@@ -131,6 +131,143 @@ public static class DrawingCommands
       BuildDrawingInfo(doc, civilDoc, database, transaction));
   }
 
+  /// <summary>Above this many model-space objects the summary counts types only: opening each for its layer takes too long.</summary>
+  private const int SummaryLayerScanLimit = 200_000;
+
+  /// <summary>
+  /// summarizeDrawing: a picture of the whole drawing in about <c>budgetBytes</c> (default 4000, 1000-50000) of JSON,
+  /// for a first look at a big drawing without listing it (idea from Jjo37/new-acad's summarizeDrawing, written for this
+  /// plugin): units, coordinate system, extents; model-space object counts by type and by layer; the layer table's
+  /// frozen/off/locked counts; Civil 3D objects (counts and the first names); xrefs and their status; layouts. When it
+  /// doesn't fit, the longest lists are cut (layers first) and <c>trimmed</c> says what was cut, kept and total;
+  /// <c>withinBudget</c> says whether it fits after that. Types are read from the object ids (cheap); layers need each
+  /// object opened, so above 200,000 objects they're left out and the answer says so. Read only.
+  /// </summary>
+  public static Task<object?> SummarizeDrawingAsync(JsonObject? parameters)
+  {
+    var budget = Math.Clamp(PluginRuntime.GetOptionalInt(parameters, "budgetBytes") ?? 4000, 1000, 50_000);
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, CivilObjectUtils.GetModelSpaceBlockId(database, transaction), OpenMode.ForRead);
+      var ids = modelSpace.Cast<ObjectId>().ToList();
+      var byType = ids.GroupBy(id => id.ObjectClass.DxfName).OrderByDescending(group => group.Count())
+        .Select(group => new Dictionary<string, object?> { ["type"] = group.Key, ["count"] = group.Count() }).ToList();
+      List<Dictionary<string, object?>>? byLayer = null;
+      if (ids.Count <= SummaryLayerScanLimit)
+      {
+        byLayer = ids.Select(id => (transaction.GetObject(id, OpenMode.ForRead) as Autodesk.AutoCAD.DatabaseServices.Entity)?.Layer ?? "?")
+          .GroupBy(layer => layer, StringComparer.OrdinalIgnoreCase).OrderByDescending(group => group.Count())
+          .Select(group => new Dictionary<string, object?> { ["layer"] = group.Key, ["count"] = group.Count() }).ToList();
+      }
+
+      var layerTable = CivilObjectUtils.GetRequiredObject<LayerTable>(transaction, database.LayerTableId, OpenMode.ForRead);
+      int layers = 0, frozen = 0, off = 0, locked = 0;
+      foreach (ObjectId layerId in layerTable)
+      {
+        var layer = CivilObjectUtils.GetRequiredObject<LayerTableRecord>(transaction, layerId, OpenMode.ForRead);
+        layers++;
+        if (layer.IsFrozen) frozen++;
+        if (layer.IsOff) off++;
+        if (layer.IsLocked) locked++;
+      }
+
+      List<string> Names(IEnumerable<ObjectId> objectIds) => objectIds
+        .Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead)) ?? id.Handle.ToString()).ToList();
+      var civil = new Dictionary<string, List<string>>
+      {
+        ["surfaces"] = Names(civilDoc.GetSurfaceIds().Cast<ObjectId>()),
+        ["alignments"] = Names(civilDoc.GetAlignmentIds().Cast<ObjectId>()),
+        ["corridors"] = Names(civilDoc.CorridorCollection.Cast<ObjectId>()),
+        ["pipeNetworks"] = Names(civilDoc.GetPipeNetworkIds().Cast<ObjectId>()),
+        ["pressureNetworks"] = Names(PressureNetworkCommands.GetPressureNetworkIds(civilDoc)),
+        ["sites"] = Names(civilDoc.GetSiteIds().Cast<ObjectId>()),
+        ["pointGroups"] = Names(civilDoc.PointGroups.Cast<ObjectId>()),
+        ["assemblies"] = Names(civilDoc.AssemblyCollection.Cast<ObjectId>()),
+      };
+
+      var xrefs = new List<Dictionary<string, object?>>();
+      try
+      {
+        using var graph = database.GetHostDwgXrefGraph(true);
+        for (var index = 1; index < graph.NumNodes; index++)
+        {
+          var node = graph.GetXrefNode(index);
+          xrefs.Add(new Dictionary<string, object?> { ["name"] = node.Name, ["status"] = node.XrefStatus.ToString() });
+        }
+      }
+      catch (Autodesk.AutoCAD.Runtime.Exception)
+      {
+        // An xref graph that can't be read leaves the list empty; the audit (qc audit_drawing) says why.
+      }
+
+      var layouts = new List<string>();
+      foreach (System.Collections.DictionaryEntry entry in CivilObjectUtils.GetRequiredObject<DBDictionary>(transaction, database.LayoutDictionaryId, OpenMode.ForRead))
+      {
+        if (!string.Equals((string)entry.Key, "Model", StringComparison.OrdinalIgnoreCase)) layouts.Add((string)entry.Key);
+      }
+
+      var trimmed = new List<Dictionary<string, object?>>();
+      Dictionary<string, object?> Build() => new()
+      {
+        ["drawing"] = Path.GetFileName(doc.Name),
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["coordinateSystem"] = CoordinateSystemCommands.DrawingCode(civilDoc),
+        ["extents"] = new Dictionary<string, object?>
+        {
+          ["min"] = new[] { Math.Round(database.Extmin.X, 3), Math.Round(database.Extmin.Y, 3) },
+          ["max"] = new[] { Math.Round(database.Extmax.X, 3), Math.Round(database.Extmax.Y, 3) },
+        },
+        ["modelSpaceObjects"] = ids.Count,
+        ["byType"] = byType,
+        ["byLayer"] = byLayer,
+        ["layerNote"] = byLayer == null ? $"{ids.Count} objects: per-layer counts left out (over {SummaryLayerScanLimit})." : null,
+        ["layerTable"] = new Dictionary<string, object?> { ["layers"] = layers, ["frozen"] = frozen, ["off"] = off, ["locked"] = locked },
+        ["civil"] = civil.ToDictionary(pair => pair.Key, pair => (object?)new Dictionary<string, object?> { ["count"] = pair.Value.Count, ["names"] = pair.Value }),
+        ["xrefs"] = xrefs,
+        ["layouts"] = layouts,
+        ["trimmed"] = trimmed,
+      };
+
+      int Size(object value) => System.Text.Json.JsonSerializer.Serialize(value).Length;
+      var totals = new Dictionary<string, int>();
+      void Halve<T>(string what, List<T>? list)
+      {
+        if (list == null || list.Count <= 1) return;
+        if (!totals.ContainsKey(what)) totals[what] = list.Count;
+        list.RemoveRange(Math.Max(1, list.Count / 2), list.Count - Math.Max(1, list.Count / 2));
+      }
+
+      var result = Build();
+      for (var round = 0; round < 60 && Size(result) > budget; round++)
+      {
+        // Layers go first, then the longest list of names, then xrefs, layouts and types.
+        var longestNames = civil.OrderByDescending(pair => pair.Value.Count).First();
+        if (byLayer is { Count: > 5 }) Halve("byLayer", byLayer);
+        else if (longestNames.Value.Count > 3) Halve($"civil.{longestNames.Key}.names", longestNames.Value);
+        else if (xrefs.Count > 3) Halve("xrefs", xrefs);
+        else if (layouts.Count > 3) Halve("layouts", layouts);
+        else if (byType.Count > 5) Halve("byType", byType);
+        else break;
+        result = Build();
+      }
+
+      trimmed.Clear();
+      var current = new Dictionary<string, int>
+      {
+        ["byLayer"] = byLayer?.Count ?? 0, ["xrefs"] = xrefs.Count, ["layouts"] = layouts.Count, ["byType"] = byType.Count,
+      };
+      foreach (var pair in civil) current[$"civil.{pair.Key}.names"] = pair.Value.Count;
+      foreach (var (what, total) in totals)
+      {
+        trimmed.Add(new Dictionary<string, object?> { ["what"] = what, ["kept"] = current[what], ["total"] = total });
+      }
+
+      result["withinBudget"] = Size(result) <= budget;
+      result["budgetBytes"] = budget;
+      return result;
+    });
+  }
+
   /// <summary>
   /// Everything civil3d_orchestrate needs in one round trip: the drawing info, the object type list and the objects
   /// the user has selected (at most <c>selectedObjectLimit</c>, default 25, clamped to 1-100). Read only.

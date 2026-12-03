@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- **From the review of Jjo37/new-acad (MIT): bugs it showed in our code, fixed.**
+  - Time of concentration: `tr55_sheet` and `nrcs_lag` were 60 times too small (the formulas give hours; they were
+    reported as minutes and divided by 60 again).
+  - Label sets never applied: Civil 3D 2027 has no `LabelSetId` on alignments or profiles. An alignment's label set is
+    now imported; a profile's is built item by item as label groups in each of its profile views. `label_add
+    labelType=station_labels` adds major (and minor) station labels every `increment`. The QC "no label set" check
+    flagged every alignment; `label_list` now also finds profile and surface labels.
+  - Parcel perimeters and corners were always empty (no `Perimeter`/`BaseCurve` on 2027): the perimeter is now the
+    parcel's own curve length, arcs included.
+  - The pipe minimum-slope check failed every pipe drawn against the flow (it compared the signed slope).
+  - Arguments accepted and silently ignored: an offset alignment's `labelSet` is now applied; the earthwork summary
+    refuses `stationInterval` with its other station options; sight distance refuses standards other than AASHTO
+    (only AASHTO values are built in); detention basin `surfaceName` and data shortcut `description` are reported as
+    ignored. A new test checks that every argument sent to the plugin is read there.
+  - The README named 12 tools that don't exist; a new test keeps its tool names and section counts honest.
+  - Opening or starting a drawing with none open waited 30 s and then said a command was running; it now works, and
+    other requests with no drawing open fail at once with `CIVIL3D.NO_DRAWING`.
+  - Smaller: duplicate assembly and pressure network names refused with `CIVIL3D.CONFLICT`; a rim on a non-junction
+    structure explained; pressure network parts no longer double counted; the plain-language router no longer reads
+    labels inside other words ("alignmentName:", "stop", "comparison surface"); an error answer Civil 3D couldn't tie
+    to a request no longer waits out the timeout; a read for a caller that has gone is skipped; answers keep "°", "<"
+    and accented names instead of `\u` escapes; the generic property reader never reads `IsEditable` (it crashes
+    Civil 3D on a profile).
+- **From the same review: features worth having, written for this repository.**
+  - `civil3d_surface add_contours_from_objects`: contour polylines (by handle) as surface data; objects at elevation 0
+    are left out and listed.
+  - `civil3d_profile add_pvis`: several PVIs with vertical curves in one undo step, every row checked first.
+  - `civil3d_corridor surface_add`: a corridor surface from chosen link codes (with a warning for "every code", whose
+    area means nothing).
+  - `civil3d_drawing summary`: a whole-drawing picture (types, layers, Civil 3D objects, xrefs, layouts) within a byte
+    budget, listing what was trimmed.
+  - Big answers: at most about 256 KB inline (`CIVIL3D_MAX_INLINE_KB`; it was 2 MiB); longer lists are cut to a
+    prefix and `cutLists` says what each kept and had. The new `civil3d_report` lists kept answers and pages through
+    them.
+  - A failed call carries the lessons its message mentions, and a note when the same call keeps failing the same way.
+
 - **Second pass over HorizunGroup/horizun-civil3d-mcp: our own bugs it showed, fixed.**
   - Geometry edits of a data-shortcut reference (surface points, breaklines, boundaries; alignment tangents, curves,
     spirals, station equations; profile PVIs) are refused with `CIVIL3D.READ_ONLY_OBJECT` and a plain reason: the

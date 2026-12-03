@@ -1,5 +1,5 @@
 // SurfaceDataCommands.cs - surface edits from drawing objects and the surface analysis bands, for civil3d_surface
-// (src/tools/domains/surfaceDomain.ts). JSON-RPC methods: surfaceAddBreaklinesFromObjects,
+// (src/tools/domains/surfaceDomain.ts). JSON-RPC methods: surfaceAddBreaklinesFromObjects, surfaceAddContoursFromObjects,
 // surfaceAddBoundaryFromObject, surfacePaste, surfaceSetAnalysis; each a CivilExecution.WriteAsync (command context,
 // document lock, one transaction, one undo step), verified after the commit (PostCommitVerification). Ideas from
 // HorizunGroup/horizun-civil3d-mcp (Apache-2.0, SurfaceCommand.Geometry.cs and SurfaceCommand.Analysis.cs), written
@@ -83,6 +83,116 @@ public static class SurfaceDataCommands
         ["warnings"] = warnings,
       };
     });
+  }
+
+  /// <summary>
+  /// surfaceAddContoursFromObjects: adds the drawing objects <c>handles</c> (polylines, 2D or 3D polylines) as contour
+  /// data of TIN surface <c>name</c>, Civil 3D's ContoursDefinition.AddContours (idea from Jjo37/new-acad): the usual
+  /// way to build existing ground from a topo's contour lines. Each contour is tessellated at <c>midOrdinate</c>
+  /// (default 0.1), supplemented every <c>maxDistance</c> (default 50) and weeded at <c>weedingDistance</c> /
+  /// <c>weedingAngle</c> (default 0 = keep every vertex); maxDistance must exceed weedingDistance, or Civil 3D throws.
+  /// Objects at elevation 0 are left out and listed (almost always contours never given an elevation) unless
+  /// <c>includeZero</c>. Rebuilds the surface. Warns when the surface already has a boundary. Refuses an unknown handle
+  /// or another kind of object (CIVIL3D.INVALID_INPUT), an unknown surface, a data-shortcut reference.
+  /// </summary>
+  public static Task<object?> SurfaceAddContoursFromObjectsAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var handles = ReadHandles(parameters, "handles");
+    var midOrdinate = PluginRuntime.GetOptionalDouble(parameters, "midOrdinate") ?? 0.1;
+    var maxDistance = PluginRuntime.GetOptionalDouble(parameters, "maxDistance") ?? 50;
+    var weedingDistance = PluginRuntime.GetOptionalDouble(parameters, "weedingDistance") ?? 0;
+    var weedingAngle = PluginRuntime.GetOptionalDouble(parameters, "weedingAngle") ?? 0;
+    var includeZero = PluginRuntime.GetOptionalBool(parameters, "includeZero") ?? false;
+    if (!(maxDistance > weedingDistance))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"maxDistance ({maxDistance}) must be greater than weedingDistance ({weedingDistance}): Civil 3D refuses contours otherwise.");
+    }
+
+    if (!(midOrdinate > 0))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"midOrdinate must be positive, not {midOrdinate}.");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var surface = Tin(civilDoc, transaction, name);
+      var ids = ResolveEntities(database, transaction, handles, entity => entity is Polyline or Polyline2d or Polyline3d,
+        "a polyline, 2D polyline or 3D polyline");
+      var used = new List<ObjectId>();
+      var skipped = new List<string>();
+      var notLevel = new List<string>();
+      foreach (var id in ids)
+      {
+        var curve = (Curve)transaction.GetObject(id, OpenMode.ForRead);
+        var (low, high) = ElevationRange(curve, transaction);
+        if (!includeZero && Math.Abs(low) < 1e-9 && Math.Abs(high) < 1e-9)
+        {
+          skipped.Add(curve.Handle.ToString());
+          continue;
+        }
+
+        if (high - low > 1e-6) notLevel.Add(curve.Handle.ToString());
+        used.Add(id);
+      }
+
+      if (used.Count == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Every object given is at elevation 0 ({string.Join(", ", skipped)}), so nothing was added. Give the contours their elevations first, or send includeZero: true if 0 is real.");
+      }
+
+      var warnings = new List<string>();
+      if (surface.BoundariesDefinition.Count > 0)
+      {
+        warnings.Add("The surface already has a boundary: these contours are added after it. Keep the outer boundary as the last operation (re-add it last if needed).");
+      }
+
+      if (notLevel.Count > 0)
+      {
+        warnings.Add($"{notLevel.Count} object(s) aren't level ({string.Join(", ", notLevel.Take(10))}): a contour has one elevation; check these are contours and not breaklines.");
+      }
+
+      var pointsBefore = PointCount(surface);
+      var before = surface.ContoursDefinition.Count;
+      surface.ContoursDefinition.AddContours(new ObjectIdCollection(used.ToArray()), midOrdinate, maxDistance, weedingDistance, weedingAngle);
+      surface.Rebuild();
+      PostCommitVerification.ExpectNumber<TinSurface>(surface.ObjectId, "contour operations", before + 1, s => s.ContoursDefinition.Count, 0);
+      return new Dictionary<string, object?>
+      {
+        ["surfaceName"] = surface.Name,
+        ["contours"] = used.Count,
+        ["skippedAtZero"] = skipped,
+        ["contourOperations"] = before + 1,
+        ["pointsBefore"] = pointsBefore,
+        ["pointsAfter"] = PointCount(surface),
+        ["warnings"] = warnings,
+      };
+    });
+  }
+
+  /// <summary>The lowest and highest elevation of a contour object: a light polyline's Elevation, else its vertices'.</summary>
+  private static (double Low, double High) ElevationRange(Curve curve, Transaction transaction)
+  {
+    if (curve is Polyline light) return (light.Elevation, light.Elevation);
+    var low = double.MaxValue;
+    var high = double.MinValue;
+    if (curve is Polyline3d polyline3d)
+    {
+      foreach (ObjectId vertexId in polyline3d)
+      {
+        var z = ((PolylineVertex3d)transaction.GetObject(vertexId, OpenMode.ForRead)).Position.Z;
+        low = Math.Min(low, z);
+        high = Math.Max(high, z);
+      }
+    }
+    else if (curve is Polyline2d polyline2d)
+    {
+      return (polyline2d.Elevation, polyline2d.Elevation);
+    }
+
+    return low <= high ? (low, high) : (0, 0);
   }
 
   /// <summary>

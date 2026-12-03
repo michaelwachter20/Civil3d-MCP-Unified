@@ -28,6 +28,8 @@ export const SEARCH_MODE_CORE_TOOLS = new Set([
   "civil3d_execute",
   "civil3d_skills",
   "civil3d_script",
+  // Truncated answers point here for the rest, so it must be reachable without a search.
+  "civil3d_report",
 ]);
 
 /** The tool mode: "search" when CIVIL3D_TOOL_MODE=search, else "full" (the compact list, as before). */

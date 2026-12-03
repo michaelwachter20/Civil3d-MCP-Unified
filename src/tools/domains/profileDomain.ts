@@ -186,6 +186,20 @@ const ProfileAddPviArgsSchema = z.object({
   elevation: z.number(),
 });
 
+/** Several PVIs (with optional vertical curves) in one undo step; every row is checked before any is added. */
+const ProfilePviRowSchema = z.object({
+  station: z.number(),
+  elevation: z.number(),
+  curveLength: z.number().positive().optional().describe("A symmetric vertical curve of this length at the PVI (interior PVIs only)."),
+});
+
+const ProfileAddPvisArgsSchema = z.object({
+  action: z.literal("add_pvis"),
+  alignmentName: z.string(),
+  profileName: z.string(),
+  pvis: z.array(ProfilePviRowSchema).min(1).max(500),
+});
+
 const ProfileDeletePviArgsSchema = z.object({
   action: z.literal("delete_pvi"),
   alignmentName: z.string(),
@@ -251,6 +265,7 @@ const canonicalProfileInputShape = {
     "delete",
     "report",
     "add_pvi",
+    "add_pvis",
     "delete_pvi",
     "add_curve",
     "set_grade",
@@ -263,6 +278,7 @@ const canonicalProfileInputShape = {
   profileViewName: z.string().optional(),
   station: z.number().optional(),
   elevation: z.number().optional(),
+  pvis: z.array(ProfilePviRowSchema).optional().describe("add_pvis: [{station, elevation, curveLength?}], all checked before any is added, one undo step"),
   startStation: z.number().optional(),
   endStation: z.number().optional(),
   interval: z.number().optional(),
@@ -537,6 +553,22 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    add_pvis: {
+      action: "add_pvis",
+      inputSchema: ProfileAddPvisArgsSchema,
+      responseSchema: GenericProfileResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["profileAddPvis"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("profileAddPvis", {
+          alignmentName: args.alignmentName,
+          profileName: args.profileName,
+          pvis: args.pvis,
+        }),
+      ),
+    },
     delete_pvi: {
       action: "delete_pvi",
       inputSchema: ProfileDeletePviArgsSchema,
@@ -657,6 +689,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "delete",
         "report",
         "add_pvi",
+        "add_pvis",
         "delete_pvi",
         "add_curve",
         "set_grade",

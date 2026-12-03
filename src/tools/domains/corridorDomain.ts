@@ -253,6 +253,19 @@ const CorridorRegionDeleteArgsSchema = z.object({
   regionIndex: z.number().int().nonnegative(),
 });
 
+/**
+ * A corridor surface from chosen link codes (Top for finished grade, Datum for subgrade); the codes must be ones the
+ * built corridor has. Every code at once is allowed but warned about: its area and volumes mean nothing.
+ */
+const CorridorSurfaceAddArgsSchema = z.object({
+  action: z.literal("surface_add"),
+  name: z.string(),
+  surfaceName: z.string().min(1),
+  linkCodes: z.array(z.string().min(1)).min(1),
+  asBreaklines: z.boolean().optional(),
+  overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional(),
+});
+
 // ─── Canonical input shape ────────────────────────────────────────────────────
 
 /**
@@ -273,6 +286,7 @@ const canonicalCorridorInputShape = {
     "target_mapping_set",
     "region_add",
     "region_delete",
+    "surface_add",
   ]),
   name: z.string().optional(),
   corridorSurface: z.string().optional(),
@@ -292,6 +306,10 @@ const canonicalCorridorInputShape = {
   targetSurface: z.string().optional(),
   surfaceLinkCode: z.string().optional(),
   layer: z.string().optional(),
+  surfaceName: z.string().optional().describe("surface_add: the new corridor surface's name"),
+  linkCodes: z.array(z.string()).optional().describe("surface_add: link codes the surface is made from (Top for finished grade, Datum for subgrade)"),
+  asBreaklines: z.boolean().optional().describe("surface_add: add the links as breaklines (default true)"),
+  overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional().describe("surface_add: overhang correction (default none)"),
 };
 
 // ─── Domain definition ────────────────────────────────────────────────────────
@@ -519,8 +537,25 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    region_add: {
-      action: "region_add",
+    surface_add: {
+      action: "surface_add",
+      inputSchema: CorridorSurfaceAddArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["corridorAddSurface"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("corridorAddSurface", {
+          corridorName: args.name,
+          surfaceName: args.surfaceName,
+          linkCodes: args.linkCodes,
+          asBreaklines: args.asBreaklines,
+          overhangCorrection: args.overhangCorrection,
+        }),
+      ),
+    },
+    region_add: {      action: "region_add",
       inputSchema: CorridorRegionAddArgsSchema,
       responseSchema: GenericCorridorResponseSchema,
       capabilities: ["create", "edit"],
@@ -579,6 +614,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "target_mapping_set",
         "region_add",
         "region_delete",
+        "surface_add",
       ],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),

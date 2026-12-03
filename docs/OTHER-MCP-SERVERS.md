@@ -73,7 +73,7 @@ approves, test, commit, then delete the clone.
   C# channel (ours richer), LandXML writer (lines/curves only; maybe later, carefully), geometric grading engine
   (later), editable COGO CSV (edits points), Revit terrain, ChatGPT tunnel.
 
-### Jjo37/new-acad - reviewed 2026-12-03 (waiting for the user's choice)
+### Jjo37/new-acad - built 2026-12-03
 
 - <https://github.com/Jjo37/new-acad>, MIT, reviewed at commit 2139fcc (2026-11-30, v1.18.3, Civil 3D/AutoCAD
   2025-2027). An in-app AI palette with its own LLM agent, plus an MCP server (274 tools); server and plugin are both
@@ -82,9 +82,13 @@ approves, test, commit, then delete the clone.
   set through a `LabelSetId` that Alignment and Profile don't have on 2027; parcel perimeter and vertices always empty
   (no `Perimeter`/`BaseCurve` on 2027); signed pipe minimum-slope check; arguments accepted but never read by the
   plugin; 12 README tool names that don't exist; open/new drawing with no drawing open (to verify live).
-- **Candidates:** surface contours from drawing objects, station label groups at an interval, batch PVIs, corridor
-  surface with explicit link codes, honest truncation and paging of big answers, a budget-capped drawing summary, a
-  sent-versus-read parameter test, lessons on failed calls, App.Idle commits for regenerating writes (measure first).
+- **Built** (our own implementations): every bug above, plus surface contours from drawing objects
+  (`add_contours_from_objects`), station label groups at an increment (`station_labels`), batch PVIs (`add_pvis`,
+  `StationMath.PviBatchProblems`), corridor surfaces from link codes (`surface_add`), a byte-capped drawing summary
+  (`summarizeDrawing`), cut-to-fit answers with `cutLists` and `civil3d_report` paging, lessons and repeat notes on
+  failed calls (`failureAdvice.ts`), the sent-versus-read argument test and the README tool-name test.
+- **Later, after measuring on 2027:** committing regenerating writes from App.Idle (their corridor-surface timing),
+  earthwork mass haul with interpolated balance points, AI-written SAC subassemblies, a read-only font audit.
 - **Not better:** grading optimisation (slope checked only along grid axes, erases a same-named surface), decimal-comma
   import, their undo journal and replay, lenient parameter coercion, plain-AutoCAD support, the in-app agent.
 

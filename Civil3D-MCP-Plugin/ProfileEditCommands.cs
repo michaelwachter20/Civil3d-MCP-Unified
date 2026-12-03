@@ -1,6 +1,6 @@
 // Profile editing and profile view handlers for civil3d_profile (src/tools/domains/profileDomain.ts); pipeDomain.ts's
 // automate_profile_view also calls profileViewCreate.
-// JSON-RPC methods: profileAddPvi, profileDeletePvi, profileAddCurve, profileSetGrade, profileViewCreate,
+// JSON-RPC methods: profileAddPvi, profileAddPvis, profileDeletePvi, profileAddCurve, profileSetGrade, profileViewCreate,
 // profileViewBandSet (writes, CivilExecution.WriteAsync: command context, document lock, one transaction, one undo
 // step); profileGetElevation (same as ProfileCommands.getProfileElevation) and profileCheckKValues (reads,
 // CivilExecution.ReadAsync: main thread, no undo step). MinimumK (AASHTO K tables) and DrawingLengthUnits (the drawing's
@@ -98,6 +98,123 @@ public static class ProfileEditCommands
         ["elevation"] = elevation,
         ["success"] = true,
         ["note"] = note,
+      };
+    });
+  }
+
+  // ─── profileAddPvis ───────────────────────────────────────────────────────
+
+  /// <summary>
+  /// profileAddPvis (changes the drawing, one undo step): adds every row of <c>pvis</c> [{station, elevation,
+  /// curveLength?}] to profile <c>profileName</c> of <c>alignmentName</c>, then a symmetric parabola of
+  /// <c>curveLength</c> at each row that has one (idea from Jjo37/new-acad). Every row is checked before anything is
+  /// added (StationMath.PviBatchProblems: stations on the alignment, no two PVIs together, curves only at interior PVIs
+  /// and not overlapping), so a bad row changes nothing. Stations before the profile's start are added by prepending a
+  /// tangent, as profileAddPvi does. Returns the PVIs and curves added and the profile's new ends; verified after the
+  /// commit. CIVIL3D.INVALID_INPUT lists every problem; CIVIL3D.API_ERROR when Civil 3D still refuses a curve (an
+  /// existing curve next to it, for example), which rolls the whole batch back.
+  /// </summary>
+  public static Task<object?> AddPvisAsync(JsonObject? parameters)
+  {
+    var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
+    var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
+    if (PluginRuntime.GetParameter(parameters, "pvis") is not JsonArray rowsNode || rowsNode.Count == 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "pvis is required: an array of {station, elevation, curveLength?}.");
+    }
+
+    var rows = new List<(double Station, double Elevation, double? CurveLength)>();
+    for (var index = 0; index < rowsNode.Count; index++)
+    {
+      if (rowsNode[index] is not JsonObject row
+          || row["station"] is not JsonValue stationValue || !stationValue.TryGetValue<double>(out var station)
+          || row["elevation"] is not JsonValue elevationValue || !elevationValue.TryGetValue<double>(out var elevation))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"pvis[{index}] needs numeric station and elevation.");
+      }
+
+      double? curveLength = row["curveLength"] is JsonValue curveValue && curveValue.TryGetValue<double>(out var length) ? length : null;
+      rows.Add((station, elevation, curveLength));
+    }
+
+    rows = rows.OrderBy(row => row.Station).ToList();
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(profile);
+
+      var problems = new List<string>();
+      foreach (var row in rows)
+      {
+        if (row.Station < alignment.StartingStation - 1e-6 || row.Station > alignment.EndingStation + 1e-6)
+        {
+          problems.Add($"Station {row.Station} is off alignment '{alignment.Name}' ({alignment.StartingStation} to {alignment.EndingStation}).");
+        }
+      }
+
+      problems.AddRange(StationMath.PviBatchProblems(
+        PviPoints(profile).Select(point => point.Station).ToList(),
+        rows.Select(row => (row.Station, row.CurveLength)).ToList()));
+      if (problems.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Nothing was added: " + string.Join(" ", problems));
+      }
+
+      foreach (var (station, elevation, _) in rows)
+      {
+        try
+        {
+          if (profile.Entities.Count > 0 && station < profile.StartingStation)
+          {
+            profile.Entities.AddFixedTangent(new Point2d(station, elevation), new Point2d(profile.StartingStation, profile.ElevationAt(profile.StartingStation)));
+          }
+          else
+          {
+            profile.PVIs.AddPVI(station, elevation);
+          }
+        }
+        catch (ArgumentException exception)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Civil 3D refused the PVI at station {station}, elevation {elevation} ({exception.Message}); nothing was added.");
+        }
+      }
+
+      var curves = new List<Dictionary<string, object?>>();
+      foreach (var (station, _, curveLength) in rows)
+      {
+        if (curveLength is not { } length) continue;
+        var pvi = FindPviNearStation(profile.PVIs, station)
+          ?? throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"The PVI just added at station {station} wasn't found for its curve; nothing was added.");
+        try
+        {
+          profile.Entities.AddFreeSymmetricParabolaByPVIAndCurveLength(pvi, length);
+        }
+        catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or ArgumentException)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+            $"Civil 3D refused the {length} curve at station {station} ({exception.Message}); check curves already on the profile next to it. Nothing was added.");
+        }
+
+        curves.Add(new Dictionary<string, object?> { ["station"] = station, ["length"] = length });
+      }
+
+      foreach (var (station, elevation, _) in rows)
+      {
+        PostCommitVerification.ExpectFact<Profile>(profile.ObjectId, $"PVI at station {station}, elevation {elevation}",
+          p => PviPoints(p).Any(point => Math.Abs(point.Station - station) < 0.001 && Math.Abs(point.Elevation - elevation) < 0.001));
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["alignmentName"] = alignment.Name,
+        ["profileName"] = profile.Name,
+        ["pvisAdded"] = rows.Count,
+        ["curvesAdded"] = curves,
+        ["startStation"] = profile.Entities.Count > 0 ? profile.StartingStation : null,
+        ["endStation"] = profile.Entities.Count > 0 ? profile.EndingStation : null,
+        ["success"] = true,
       };
     });
   }

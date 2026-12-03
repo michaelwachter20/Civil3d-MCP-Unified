@@ -163,6 +163,62 @@ public static class StationMath
   }
 
   /// <summary>
+  /// Checks a batch of PVIs before any is added (profileAddPvis): <paramref name="rows"/> (station, curve length or
+  /// null) against the profile's <paramref name="existingStations"/>. Problems, one sentence each: two PVIs within
+  /// 0.001 of each other (in the batch or with an existing one), a curve length that isn't positive, a curve at the
+  /// first or last PVI of the finished profile (a vertical curve needs a tangent on each side), and curves that
+  /// overlap: each takes half its length from the tangents on either side, so two curves on one tangent must fit in it,
+  /// and a curve next to the profile's end must fit before it. Empty when the batch is fine.
+  /// </summary>
+  public static List<string> PviBatchProblems(IReadOnlyList<double> existingStations, IReadOnlyList<(double Station, double? CurveLength)> rows)
+  {
+    var problems = new List<string>();
+    var all = existingStations.Select(station => (Station: station, Curve: (double?)null, New: false))
+      .Concat(rows.Select(row => (row.Station, Curve: row.CurveLength, New: true)))
+      .OrderBy(point => point.Station)
+      .ToList();
+
+    for (var i = 1; i < all.Count; i++)
+    {
+      if (all[i].Station - all[i - 1].Station < 0.001)
+      {
+        problems.Add($"Two PVIs at station {all[i].Station}{(all[i].New && all[i - 1].New ? " in the batch" : " (one is already on the profile)")}.");
+      }
+    }
+
+    for (var i = 0; i < all.Count; i++)
+    {
+      if (all[i].Curve is not { } length) continue;
+      if (!(length > 0) || !double.IsFinite(length))
+      {
+        problems.Add($"The curve at station {all[i].Station} needs a positive length, not {length}.");
+        continue;
+      }
+
+      if (i == 0 || i == all.Count - 1)
+      {
+        problems.Add($"The PVI at station {all[i].Station} is an end of the profile, so it can't take a vertical curve.");
+        continue;
+      }
+
+      var back = all[i].Station - all[i - 1].Station;
+      var ahead = all[i + 1].Station - all[i].Station;
+      var backNeed = length / 2 + (i - 1 > 0 && all[i - 1].Curve is { } previous && previous > 0 ? previous / 2 : 0);
+      if (backNeed > back + 1e-9)
+      {
+        problems.Add($"The {length} curve at station {all[i].Station} needs {backNeed} of the {back} tangent before it{(backNeed > length / 2 + 1e-9 ? " (shared with the curve at " + all[i - 1].Station + ")" : "")}: shorten it or move the PVIs apart.");
+      }
+
+      if (i + 1 == all.Count - 1 && length / 2 > ahead + 1e-9)
+      {
+        problems.Add($"The {length} curve at station {all[i].Station} runs past the profile's end at {all[i + 1].Station}: shorten it.");
+      }
+    }
+
+    return problems;
+  }
+
+  /// <summary>
   /// A sample line's name: "SL-" and the station with up to two decimals and a dot whatever the PC's regional
   /// settings ("SL-1250", "SL-1262.5"; not "SL-1262,5" on a comma-decimal PC).
   /// </summary>

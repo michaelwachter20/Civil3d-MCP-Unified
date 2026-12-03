@@ -1,0 +1,95 @@
+/**
+ * Advice added to a failed tool call (idea from Jjo37/new-acad's project memory and block policy, written for this
+ * repo): the lessons whose topics the failure mentions (they were only attached to C# runs before), and, when the very
+ * same call has failed the same way before, how many times and that sending it unchanged again won't help. A busy or
+ * cancelled call is said to be fine to retry; the approval steps are normal flow and get no advice.
+ * Used by domainRuntime.ts's error path. Kept in memory for 30 minutes; nothing is written.
+ */
+import { createHash } from "node:crypto";
+import { cachedRelease, lessonsRelevantTo } from "./knowledgeBase.js";
+
+const REMEMBER_MS = 30 * 60 * 1000;
+const MAX_REMEMBERED = 500;
+/** Normal flow, not failures to advise on. */
+const NO_ADVICE = new Set(["CIVIL3D.APPROVAL_REQUIRED", "CIVIL3D.APPROVAL_INVALID", "CIVIL3D.PERMISSION_DENIED", "CIVIL3D.PAUSED"]);
+/** Failures that say nothing about the call itself: trying again later can work. */
+const TRANSIENT = new Set(["CIVIL3D.HOST_BUSY", "CIVIL3D.CANCELLED", "CIVIL3D.TIMEOUT", "CIVIL3D.CONNECTION_FAILED"]);
+
+const failures = new Map<string, { count: number; last: number }>();
+
+/** The same arguments in any key order, without the one-time fields, as a short hash. */
+function fingerprint(tool: string, action: string | undefined, args: unknown, code: string): string {
+  const stable = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value).sort()
+        .filter((key) => key !== "approvalToken" && key !== "idempotencyKey")
+        .map((key) => [key, stable((value as Record<string, unknown>)[key])]));
+    }
+    return value;
+  };
+  return createHash("sha256").update(JSON.stringify([tool, action ?? "", code, stable(args)])).digest("hex").slice(0, 24);
+}
+
+/** How many times this exact call has now failed this way (1 the first time). */
+export function countFailure(tool: string, action: string | undefined, args: unknown, code: string, now = Date.now()): number {
+  for (const [key, entry] of failures) {
+    if (now - entry.last > REMEMBER_MS) failures.delete(key);
+  }
+  while (failures.size >= MAX_REMEMBERED) {
+    failures.delete(failures.keys().next().value as string);
+  }
+
+  const key = fingerprint(tool, action, args, code);
+  const count = (failures.get(key)?.count ?? 0) + 1;
+  failures.delete(key);
+  failures.set(key, { count, last: now });
+  return count;
+}
+
+/** For tests. */
+export function clearFailuresForTesting(): void {
+  failures.clear();
+}
+
+export interface FailureAdvice {
+  relatedLessons?: unknown[];
+  repeatCount?: number;
+  note?: string;
+}
+
+/**
+ * The advice for one failure: matching lessons (at most three) and the repeat note. Never throws: advice is extra,
+ * and a failure to give it must not hide the real error.
+ */
+export async function adviseOnFailure(
+  tool: string,
+  action: string | undefined,
+  args: unknown,
+  code: string,
+  message: string,
+  pluginMethods: string[] = [],
+): Promise<FailureAdvice> {
+  if (NO_ADVICE.has(code)) return {};
+  if (TRANSIENT.has(code) || /failed to connect/i.test(message)) {
+    // About Civil 3D's state, not the call: no lessons.
+    return { note: "This failure is about Civil 3D's state, not the call: trying again once Civil 3D is free can work." };
+  }
+
+  const advice: FailureAdvice = {};
+  try {
+    const lessons = lessonsRelevantTo([tool, action, ...pluginMethods, code, message].join(" "), cachedRelease(), 3);
+    if (lessons.length > 0) advice.relatedLessons = lessons;
+  } catch {
+    // No lessons is fine.
+  }
+
+  const count = countFailure(tool, action, args, code);
+  if (count >= 2) {
+    advice.repeatCount = count;
+    advice.note = `This exact call has now failed ${count} times with ${code}: sending it unchanged again won't help. `
+      + "Change what the message points at, look the object up first, or ask the user.";
+  }
+
+  return advice;
+}

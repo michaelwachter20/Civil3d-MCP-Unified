@@ -27,6 +27,19 @@ internal static class ScriptToolChecks
     CurveFitIsChecked();
     GeoreferenceFactorsAreRight();
     TimeOfConcentrationIsInHours();
+    PviBatchIsChecked();
+  }
+
+  /// <summary>StationMath.PviBatchProblems: duplicates, curves at the ends, and two curves sharing a short tangent.</summary>
+  private static void PviBatchIsChecked()
+  {
+    var existing = new List<double> { 0, 400 };
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (200, 80) }).Count == 0, "An 80 curve fits between 0 and 400.");
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (400.0004, null) }).Count == 1, "A PVI on top of an existing one is refused.");
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (0, 50) }).Count == 2, "A duplicate at the start that also wants a curve: two problems.");
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (100, 120), (200, 120) }).Count == 1, "Two 120 curves need 120 of the 100 tangent between them.");
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (380, 60) }).Count == 1, "A 60 curve 20 from the end runs past it.");
+    Assert(StationMath.PviBatchProblems(existing, new (double, double?)[] { (200, -5) }).Count == 1, "A curve length must be positive.");
   }
 
   /// <summary>TR-55 sheet flow and the NRCS lag are hours (they were reported as minutes, 60 times too small).</summary>
