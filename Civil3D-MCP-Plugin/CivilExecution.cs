@@ -279,13 +279,23 @@ public static class CivilExecution
 
       started.TrySetResult(true);
       PluginRuntime.SetOperationStage("running");
+      // Every run in command context is one undo step in Civil 3D: UndoGuard keeps the AI's own steps so an AI undo
+      // never reaches the user's work.
+      var document = App.DocumentManager.MdiActiveDocument;
+      if (document != null) UndoGuard.RunStarting(document, PluginRuntime.GetCurrentRequestOperation());
+      var succeeded = false;
       try
       {
         completion.TrySetResult(await action());
+        succeeded = true;
       }
       catch (Exception ex)
       {
         completion.TrySetException(ex);
+      }
+      finally
+      {
+        if (document != null) UndoGuard.RunEnded(document, succeeded);
       }
     }
 

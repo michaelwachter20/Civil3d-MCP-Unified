@@ -1,8 +1,8 @@
 // Command-line text and a short command history for every open drawing.
 // JSON-RPC method (CommandDispatcher): getCommandLine, called by src/tools/domains/drawingRuntimeDomain.ts
 // (civil3d_drawing action=command_line). Also used inside the plugin: CivilExecution names the active command in its
-// CIVIL3D.HOST_BUSY message, and the undo guard (DrawingCommands) asks which user commands ran since the AI's last
-// change so UNDO never reverts the user's own work silently.
+// CIVIL3D.HOST_BUSY message, and UndoGuard asks whether a command is running. (The undo guard itself, which keeps the
+// AI's own undo steps, is UndoGuard.cs.)
 // It never touches the drawing and does not use the host queue: command events are recorded from document events,
 // and getCommandLine reads the main thread directly with a 3 s timeout, so it answers even while a request is stuck.
 using Autodesk.AutoCAD.ApplicationServices;
@@ -58,33 +58,6 @@ internal static class CommandLineMonitor
     document.CommandFailed += (_, e) => Record(Name(), e.GlobalCommandName, "failed", -1);
   }
 
-  // Commands that don't add work of the user's own to the undo history.
-  private static readonly HashSet<string> NotUserWork = new(StringComparer.OrdinalIgnoreCase)
-  {
-    "UNDO", "U", "REDO", "MREDO", "QSAVE", "SAVE", "SAVEAS", "COMMANDLINE", "EXECUTEFUNCTION",
-  };
-
-  /// <summary>
-  /// Commands the user finished in <paramref name="drawing"/> after the AI's last change (the last
-  /// EXECUTEFUNCTION). UNDO would undo these first, so undo must not run without asking.
-  /// </summary>
-  public static IReadOnlyList<string> UserCommandsSinceLastAiChange(string drawing)
-  {
-    lock (Sync)
-    {
-      var found = new List<string>();
-      for (var node = History.Last; node != null; node = node.Previous)
-      {
-        var e = node.Value;
-        if (!string.Equals(e.Drawing, drawing, StringComparison.OrdinalIgnoreCase)) continue;
-        if (string.Equals(e.Command, "EXECUTEFUNCTION", StringComparison.OrdinalIgnoreCase)) break;
-        if (e.Event == "ended" && !NotUserWork.Contains(e.Command)) found.Add($"{e.Command} at {e.Utc:HH:mm:ss} UTC");
-      }
-
-      found.Reverse();
-      return found;
-    }
-  }
 
   /// <summary>
   /// Appends one command event (history capped at <see cref="MaxHistory"/>) and adjusts that command's running count

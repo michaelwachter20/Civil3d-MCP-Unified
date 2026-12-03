@@ -523,12 +523,25 @@ public static class PluginRuntime
     }
   }
 
+  private static DateTime _lastOperationEndedUtc = DateTime.MinValue;
+
+  /// <summary>True while a host operation runs or ended less than <paramref name="grace"/> ago: drawing changes then
+  /// are the AI's (a query's rolled-back edits, Civil 3D's own updates after a write), not the user's (UndoGuard).</summary>
+  internal static bool AiActiveWithin(TimeSpan grace)
+  {
+    lock (Sync)
+    {
+      return _activeOperations > 0 || DateTime.UtcNow - _lastOperationEndedUtc < grace;
+    }
+  }
+
   /// <summary>Marks a running operation finished; when none is left running, clears the current operation shown by
   /// health.</summary>
   internal static void CompleteHostOperation()
   {
     lock (Sync)
     {
+      _lastOperationEndedUtc = DateTime.UtcNow;
       _activeOperations = Math.Max(0, _activeOperations - 1);
       if (_activeOperations == 0)
       {

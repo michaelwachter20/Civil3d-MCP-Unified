@@ -408,8 +408,10 @@ it on there.
   never started is cancelled so it can't run later.
 - **It can see the command line.** `civil3d_drawing action=command_line` returns the last command-line lines
   (oldest first, like F2), active commands, and recent command history, even while a request is stuck.
-- **UNDO won't eat your work.** `civil3d_drawing action=undo` refuses when you ran commands after the AI's last
-  change (UNDO would revert yours); `force=true` overrides once you agree.
+- **UNDO won't eat your work.** `civil3d_drawing action=undo` takes back only the AI's own changes (`steps` counts
+  them) and says which. It refuses when you worked in the drawing after them: a command, Ctrl+Z, or an edit made
+  without a command (the Properties palette, grips, the layer palette). It also refuses a change that ran AutoCAD
+  commands, whose undo effect isn't known. `force=true` overrides once you agree.
 - **Several drawings.** `civil3d_drawing action=list_open` lists the open drawings and `action=switch` changes the
   active tab. Scripts can read the others with `Reference(name)`, e.g. to compare against a finished go-by, while
   every change goes to the active drawing.

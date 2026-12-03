@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The AI's undo takes back only the AI's own changes** (approach from ctrlxbruce/Autocad-Civil3D-MCP, MIT,
+  `UndoGuard.cs`): every AI run in command context is recorded as one undo step per drawing. The list ends, and
+  `civil3d_drawing action=undo` refuses, when the user worked after it: a command, Ctrl+Z, or now also an edit made
+  without a command (Properties palette, grips, layer palette), which the old check missed. It also refuses a change
+  that ran AutoCAD commands (unknown undo effect) and more changes than the AI made, and it counts a failed run's
+  empty undo step. `steps` now counts the AI's changes, and the answer says which ones were undone.
+
 - **"Busy" within about 1.5 s while a dialog is open** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT): any modal
   window (Win32, WinForms or WPF) disables Civil 3D's main window, which the plugin now checks
   (`WaitingDialog.ModalBlocker`). A request waiting for Civil 3D is refused with `CIVIL3D.HOST_BUSY` naming the window

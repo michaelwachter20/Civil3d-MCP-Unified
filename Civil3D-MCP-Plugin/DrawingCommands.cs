@@ -456,10 +456,12 @@ public static class DrawingCommands
   }
 
   /// <summary>
-  /// Undoes the last <c>steps</c> (default 1) undo steps of the active drawing by sending <c>UNDO n</c> to the command
-  /// line. Refuses with CIVIL3D.CONFLICT when the user has run commands since the AI's last change (they would be
-  /// undone first), unless <c>force</c> is true because the user agreed. The command is queued, so it runs just after
-  /// this answer is sent rather than before it, outside the host queue.
+  /// Undoes the AI's last <c>steps</c> (default 1) changes in the active drawing by queuing <c>UNDO n</c>, where n
+  /// counts the Civil 3D undo steps those changes take (a failed AI run left an empty one). UndoGuard refuses with
+  /// CIVIL3D.CONFLICT when that would undo the user's work (a command, Ctrl+Z, or an edit without a command such as the
+  /// Properties palette came after the AI's change), a change whose undo effect isn't known (it ran AutoCAD commands),
+  /// or more changes than the AI made; <c>force</c> = true (the user agreed) undoes <c>steps</c> raw steps instead. The
+  /// command is queued, so it runs just after this answer, outside the host queue.
   /// </summary>
   public static Task<object?> UndoDrawingAsync(JsonObject? parameters)
   {
@@ -467,22 +469,21 @@ public static class DrawingCommands
     var force = parameters?["force"]?.GetValue<bool>() ?? false;
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      // UNDO takes back the most recent steps, whoever made them. If the user has worked in the
-      // drawing since the AI's last change, undoing would revert the user's work instead.
-      var userWork = CommandLineMonitor.UserCommandsSinceLastAiChange(Path.GetFileName(doc.Name));
-      if (userWork.Count > 0 && !force)
+      if (force)
       {
-        throw new JsonRpcDispatchException(
-          "CIVIL3D.CONFLICT",
-          $"Not undoing: the user ran {string.Join(", ", userWork)} after the AI's last change, so UNDO would undo the user's work first. " +
-          "Ask the user, or pass force=true if they agree.");
+        UndoGuard.ForcedUndo(doc, steps);
+        return new Dictionary<string, object?> { ["steps"] = steps, ["action"] = "undo", ["forced"] = true };
       }
 
-      doc.SendStringToExecute($"_.UNDO {steps} ", true, false, false);
+      var plan = UndoGuard.Plan(doc, steps);
+      UndoGuard.StartUndo(doc, plan.Groups);
       return new Dictionary<string, object?>
       {
         ["steps"] = steps,
         ["action"] = "undo",
+        ["undoSteps"] = plan.Groups,
+        ["undone"] = plan.Runs,
+        ["aiChangesLeft"] = plan.Left,
       };
     });
   }

@@ -355,6 +355,29 @@ describe("an open dialog is reported at once", () => {
   });
 });
 
+describe("an AI undo never reaches the user's work", () => {
+  it("records every AI run in command context as one undo step", () => {
+    const execution = plugin("CivilExecution.cs");
+    expect(execution).toContain("UndoGuard.RunStarting(document, PluginRuntime.GetCurrentRequestOperation());");
+    expect(execution).toContain("UndoGuard.RunEnded(document, succeeded);");
+  });
+
+  it("ends the AI's list on the user's commands and on edits made without a command, not on the AI's own reads", () => {
+    const guard = plugin("UndoGuard.cs");
+    expect(guard).toContain("database.ObjectModified += (_, e) => OnDatabaseChange(state, e.DBObject);");
+    expect(guard).toContain("if (changed is not (Entity or SymbolTableRecord)) return;");
+    expect(guard).toContain("if (PluginRuntime.AiActiveWithin(TimeSpan.FromSeconds(2))) return;");
+    expect(guard).toContain("if (!OwnOrHarmless.Contains(name) && name != \"UNDO\") state.Running.RanCommands = true;");
+  });
+
+  it("undoes only as many AI changes as there are, and plans the undo from the guard", () => {
+    const drawing = plugin("DrawingCommands.cs");
+    expect(drawing).toContain("var plan = UndoGuard.Plan(doc, steps);");
+    expect(drawing).not.toContain("UserCommandsSinceLastAiChange");
+    expect(plugin("UndoGuard.cs")).toContain("can be undone safely here");
+  });
+});
+
 describe("compile errors come with hints", () => {
   it("adds hints for missing members and namespaces without reflection", () => {
     const hints = plugin("ScriptCompileHints.cs");
