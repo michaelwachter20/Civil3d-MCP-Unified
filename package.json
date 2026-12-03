@@ -21,6 +21,7 @@
     "test:live-plugin": "npm run build && node ./scripts/verify-live-plugin.mjs",
     "test:live-host": "npm run build && node ./scripts/live-host-smoke.mjs",
     "test:live-mcp-client": "npm run build && node ./scripts/live-mcp-client-smoke.mjs",
+    "test:live-fixture": "npm run build && node ./scripts/live-fixture-check.mjs",
     "test:live-all": "npm run test:live-plugin && node ./scripts/live-mcp-client-smoke.mjs && node ./scripts/live-host-smoke.mjs",
     "test:startup": "npm run build && node ./scripts/startup-smoke.mjs",
     "version:sync": "node ./scripts/sync-version.mjs",

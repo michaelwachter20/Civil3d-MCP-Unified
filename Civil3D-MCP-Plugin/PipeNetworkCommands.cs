@@ -337,6 +337,14 @@ public static class PipeNetworkCommands
       if (!string.IsNullOrWhiteSpace(structureName))
       {
         structure.Name = structureName;
+        PostCommitVerification.ExpectText<Structure>(createdStructureId, "structure name", structureName!, s => s.Name, exactCase: true);
+      }
+
+      // Re-read after the commit: Civil 3D can move the rim afterwards (seen live, 108.99 asked, 112.26 kept).
+      PostCommitVerification.ExpectNumber<Structure>(createdStructureId, "rim elevation", rimElevation, s => s.RimElevation, 0.001);
+      if (requestedRim.HasValue)
+      {
+        PostCommitVerification.ExpectNumber<Structure>(createdStructureId, "rim to sump height", sumpDepth, s => s.RimToSumpHeight, 0.001);
       }
 
       return new Dictionary<string, object?>
@@ -386,6 +394,17 @@ public static class PipeNetworkCommands
       if (!string.IsNullOrWhiteSpace(pipeName))
       {
         pipe.Name = pipeName;
+        PostCommitVerification.ExpectText<Pipe>(createdPipeId, "pipe name", pipeName!, p => p.Name, exactCase: true);
+      }
+
+      if (!startStructureId.IsNull)
+      {
+        PostCommitVerification.ExpectFact<Pipe>(createdPipeId, $"connected at start to {startStructureName}", p => p.StartStructureId == startStructureId);
+      }
+
+      if (!endStructureId.IsNull)
+      {
+        PostCommitVerification.ExpectFact<Pipe>(createdPipeId, $"connected at end to {endStructureName}", p => p.EndStructureId == endStructureId);
       }
 
       return new Dictionary<string, object?>
@@ -431,6 +450,13 @@ public static class PipeNetworkCommands
       if (newDiameter.HasValue)
       {
         pipe.ResizeByInnerDiameterOrWidth(newDiameter.Value, useClosestSize: false);
+        // The answer echoes the request; the re-read says whether the pipe really has that size.
+        PostCommitVerification.ExpectNumber<Pipe>(pipe.ObjectId, "inner diameter", newDiameter.Value, p => p.InnerDiameterOrWidth, 1e-4);
+      }
+
+      if (!string.IsNullOrWhiteSpace(newPartName))
+      {
+        PostCommitVerification.ExpectText<Pipe>(pipe.ObjectId, "part size", newPartName!, p => p.PartSizeName);
       }
 
       return new Dictionary<string, object?>

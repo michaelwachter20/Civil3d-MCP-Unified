@@ -244,8 +244,14 @@ const canonicalSurfaceInputShape = {
     "create_from_dem",
     "comparison_workflow",
     "drainage_workflow",
+    "deviation_check",
   ]),
   name: z.string().optional(),
+  designSurface: z.string().optional(),
+  builtSurface: z.string().optional(),
+  pointGroup: z.string().optional(),
+  tolerance: z.number().nonnegative().optional(),
+  worstCount: z.number().int().min(0).max(200).optional(),
   x: z.number().optional(),
   y: z.number().optional(),
   points: z.array(Point2DOr3DSchema).optional(),
@@ -283,6 +289,32 @@ const canonicalSurfaceInputShape = {
 
 const SurfaceListArgsSchema = z.object({
   action: z.literal("list"),
+});
+
+/**
+ * `deviation_check`: as-built versus design. Deviation = built minus design (positive above design) at each sample,
+ * pass when |deviation| <= `tolerance` (drawing units). The built side is one of: `builtSurface` with `points`
+ * [{x, y}]; `pointGroup` (each COGO point's own elevation; points are only read); `points` [{x, y, z}] (shots typed
+ * in). Samples outside a surface are counted as missing with the reason, never as 0.
+ */
+const SurfaceDeviationCheckArgsSchema = z.object({
+  action: z.literal("deviation_check"),
+  designSurface: z.string().min(1),
+  builtSurface: z.string().min(1).optional(),
+  pointGroup: z.string().min(1).optional(),
+  points: z.array(Point2DOr3DSchema).min(1).max(20000).optional(),
+  tolerance: z.number().nonnegative(),
+  worstCount: z.number().int().min(0).max(200).optional(),
+}).superRefine((value, ctx) => {
+  const ways = [value.builtSurface !== undefined, value.pointGroup !== undefined,
+    value.builtSurface === undefined && value.pointGroup === undefined && value.points !== undefined].filter(Boolean).length;
+  if (ways !== 1 || (value.pointGroup !== undefined && value.points !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["builtSurface"],
+      message: "Give the built side one way: builtSurface with points [{x, y}], or pointGroup, or points [{x, y, z}]." });
+  }
+  if (value.builtSurface !== undefined && value.points === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["points"], message: "builtSurface needs points [{x, y}] to compare at." });
+  }
 });
 
 const SurfaceGetArgsSchema = z.object({
@@ -805,6 +837,25 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    deviation_check: {
+      action: "deviation_check",
+      inputSchema: SurfaceDeviationCheckArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["surfaceDeviationCheck"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceDeviationCheck", {
+          designSurface: args.designSurface,
+          builtSurface: args.builtSurface,
+          pointGroup: args.pointGroup,
+          points: args.points,
+          tolerance: args.tolerance,
+          worstCount: args.worstCount,
+        }),
+      ),
+    },
     sample_elevations: {
       action: "sample_elevations",
       inputSchema: SurfaceSampleElevationsArgsSchema,
@@ -984,9 +1035,10 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
+        "deviation_check",
         "list",
         "get",
         "get_elevation",

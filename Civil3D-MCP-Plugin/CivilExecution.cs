@@ -91,6 +91,9 @@ public static class CivilExecution
   /// </summary>
   public static async Task<T> ExecuteAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, bool write, bool followView = true)
   {
+    // The user's limit on the ribbon (AiPermissions): Read only refuses every drawing change the AI asks for.
+    if (write) AiPermissions.RequireDrawingWrite();
+
     Task<T> Run()
     {
       var (doc, civilDoc) = GetVerifiedActiveDocuments();
@@ -103,14 +106,29 @@ public static class CivilExecution
       using var changes = ViewFollower.Track(database);
       // A read uses an open-close transaction, which leaves the undo system alone: an ordinary one, aborted, emptied
       // the redo list, so redo found "Nothing to redo" after any read.
-      using (var transaction = write ? database.TransactionManager.StartTransaction() : database.TransactionManager.StartOpenCloseTransaction())
+      if (write) PostCommitVerification.Begin();
+      try
       {
-        result = action(doc, civilDoc, database, transaction);
-
-        if (write)
+        using (var transaction = write ? database.TransactionManager.StartTransaction() : database.TransactionManager.StartOpenCloseTransaction())
         {
-          transaction.Commit();
+          result = action(doc, civilDoc, database, transaction);
+
+          if (write)
+          {
+            transaction.Commit();
+          }
         }
+      }
+      catch
+      {
+        PostCommitVerification.Abandon();
+        throw;
+      }
+
+      if (write)
+      {
+        // Re-read what the write promised, in a new transaction (PostCommitVerification.cs).
+        result = PostCommitVerification.Finish(database, result);
       }
 
       if (write && followView)
@@ -478,6 +496,7 @@ public static class CivilExecution
   /// </summary>
   public static Task<T> WithDocumentLockAsync<T>(Func<Document, CivilDocument, T> action)
   {
+    AiPermissions.RequireDrawingWrite();
     Task<T> Run()
     {
       var (doc, civilDoc) = GetVerifiedActiveDocuments();

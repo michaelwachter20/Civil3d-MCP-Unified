@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **From the review of HorizunGroup/horizun-civil3d-mcp (Apache-2.0), written for this repository:**
+  - **Writes are re-read after the commit.** A write registers what it promised (`PostCommitVerification.cs`), and
+    after the commit the plugin re-reads it in a new transaction: the answer gets `verified` (match / partial /
+    mismatch, every check with requested and actual values; no checks is "unverified", never a pass) and
+    `verificationWarning` when the drawing doesn't hold what was asked (seen live: a manhole asked for rim 108.99
+    kept 112.26). Wired into structures (rim, depth, name), pipes (name, connections, size), alignments (name,
+    geometry, layer, style), PVIs, surfaces (name, point count), corridors, subassemblies and sites; any answer that
+    names a `handle` is checked to still exist.
+  - **AI Permissions on the ribbon:** Read only / Edit / Edit + C# and Pause AI, enforced in the plugin for the AI's
+    requests only (`AiPermissions.cs`). Read only refuses every drawing change; Edit refuses C# that writes, saved
+    write scripts and `acad_command` (previews and reads still run); Pause leaves only health. Default Edit + C# (as
+    before). Saved for the Windows user; a damaged settings file falls back to Read only. Health shows `aiPermissions`.
+  - **`civil3d_qc action=audit_drawing`:** units, coordinate system, unresolved xrefs, stale or broken data-shortcut
+    references and out-of-date surfaces and corridors, for every Civil 3D object kind; unreadable parts are reported as
+    unknown, never as fine.
+  - **`civil3d_surface action=deviation_check`:** as-built versus design: built minus design at each sample, pass/fail
+    against a tolerance, mean, MAE, RMSE, standard deviation and the worst samples. The built side is a built surface,
+    a COGO point group (only read) or shots typed in; samples off a surface are counted as missing with the reason.
+  - **Approval refusals say which binding broke:** already used (spent tokens are remembered), expired, issued for
+    another action, which arguments were added, left out or changed, or another drawing.
+  - **`npm run test:live-fixture`:** builds a drawing with hand-worked answers (two planar surfaces, a straight
+    alignment, its profile) through the tools, then checks every answer: statistics, elevations, cut/fill (fill 833.333,
+    cut 5833.333), the as-built check, verification, approval refusals, ignored arguments, the audit and the picture.
+
 - **Gaps the test drawing found, filled:**
   - `civil3d_corridor action=create`: a corridor along an alignment and its profile with one region of an assembly
     (default the whole alignment, every 25 units); `targetSurface` aims every daylight target at a surface,

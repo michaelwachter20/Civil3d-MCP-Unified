@@ -82,6 +82,13 @@ public static class ProfileEditCommands
           + $"The profile runs from {profile.StartingStation} to {profile.EndingStation}; a PVI may already be at that station.");
       }
 
+      if (note == null)
+      {
+        // A lone first PVI isn't listed until a second one exists, so only a profile with geometry can be checked.
+        PostCommitVerification.ExpectFact<Profile>(profile.ObjectId, $"PVI at station {station}, elevation {elevation}",
+          p => PviPoints(p).Any(point => Math.Abs(point.Station - station) < 0.001 && Math.Abs(point.Elevation - elevation) < 0.001));
+      }
+
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,

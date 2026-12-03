@@ -61,6 +61,12 @@ public static class ScriptCommands
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? (write ? "execute" : "query");
     var args = parameters?["args"] as JsonObject;
     var preview = write && (PluginRuntime.GetOptionalBool(parameters, "preview") ?? false);
+    if (write && !preview)
+    {
+      // The user's limit on the ribbon (AiPermissions); a preview keeps nothing, so it is allowed.
+      AiPermissions.RequireCodeWrite("C# that changes the drawing (civil3d_execute)");
+    }
+
     var settings = ReadRunSettings(parameters, write, preview);
     // A preview keeps nothing, so it creates no points and needn't ask.
     var pointAction = write && !preview ? PointCreationGate.ScriptPointAction(code) : null;
@@ -166,6 +172,7 @@ public static class ScriptCommands
   /// </summary>
   public static async Task<object?> RunAcadCommandAsync(JsonObject? parameters)
   {
+    AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
     var tokens = ParseCommandTokens(parameters);
     var commandName = tokens[0] as string ?? string.Empty;
     var normalized = commandName.TrimStart('_', '.', '-', '+').ToUpperInvariant();
@@ -317,6 +324,11 @@ public static class ScriptCommands
   public static async Task<object?> ScriptRunAsync(JsonObject? parameters)
   {
     var script = ScriptLibrary.Get(PluginRuntime.GetRequiredString(parameters, "name"));
+    if (script.IsWrite)
+    {
+      AiPermissions.RequireCodeWrite($"running the saved write script '{script.Name}'");
+    }
+
     var args = ScriptLibrary.BuildArguments(script, parameters?["args"] as JsonObject);
     var settings = ReadRunSettings(parameters, script.IsWrite, preview: false);
     var pointAction = script.IsWrite ? PointCreationGate.ScriptPointAction(script.Code) : null;

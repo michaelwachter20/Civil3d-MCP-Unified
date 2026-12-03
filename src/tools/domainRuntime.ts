@@ -225,6 +225,20 @@ export function withIgnoredArguments(result: unknown, ignored: string[]): unknow
   };
 }
 
+/**
+ * The plugin's post-commit verification (`verified`, `verificationWarning`; PostCommitVerification.cs) kept on an
+ * answer whose response schema doesn't list them: a strict schema would otherwise drop the one field saying the
+ * drawing doesn't hold what was asked.
+ */
+export function keepVerification(raw: unknown, validated: unknown): unknown {
+  if (!isRecord(raw) || !isRecord(validated)) return validated;
+  const kept = { ...validated };
+  for (const key of ["verified", "verificationWarning"]) {
+    if (key in raw && !(key in kept)) kept[key] = raw[key];
+  }
+  return kept;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -363,9 +377,9 @@ async function executeExposure(
       throw markExecuteFailure(error, actionDefinition);
     }
     try {
-      validatedResponse = actionDefinition.responseSchema
+      validatedResponse = keepVerification(response, actionDefinition.responseSchema
         ? actionDefinition.responseSchema.parse(response)
-        : response;
+        : response);
     } catch (error) {
       // The action ran and answered, but not in the declared shape: what it did is not known from here.
       throw markExecuteFailure(withOutcome(error, "unknown"), actionDefinition);

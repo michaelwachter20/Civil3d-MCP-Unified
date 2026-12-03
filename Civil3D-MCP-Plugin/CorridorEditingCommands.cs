@@ -127,6 +127,16 @@ public static class CorridorEditingCommands
         corridorSurfaceName = surface.Name;
       }
 
+      PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"one region from {from} to {to}",
+        c => c.Baselines.Count == 1 && c.Baselines[0].BaselineRegions.Count == 1
+          && Math.Abs(c.Baselines[0].BaselineRegions[0].StartStation - from) < 0.001
+          && Math.Abs(c.Baselines[0].BaselineRegions[0].EndStation - to) < 0.001);
+      if (corridorSurfaceName != null)
+      {
+        PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"corridor surface {corridorSurfaceName}",
+          c => c.CorridorSurfaces.Count == 1 && c.CorridorSurfaces[0].Name == corridorSurfaceName);
+      }
+
       return new Dictionary<string, object?>
       {
         ["name"] = corridor.Name,

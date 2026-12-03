@@ -629,7 +629,7 @@ public static class PressureNetworkCommands
 
   /// <summary>Pressure network ids from CivilDocument.GetPressurePipeNetworkIds. The late-bound fallbacks after it only
   /// run when <paramref name="civilDoc"/> is not a CivilDocument, which the handlers here never pass.</summary>
-  private static IEnumerable<ObjectId> GetPressureNetworkIds(object civilDoc)
+  internal static IEnumerable<ObjectId> GetPressureNetworkIds(object civilDoc)
   {
     if (civilDoc is CivilDocument typedDocument)
     {

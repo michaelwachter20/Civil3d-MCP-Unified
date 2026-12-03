@@ -123,6 +123,7 @@ public static class StmCommands
   /// </summary>
   private static Task<object?> RunDialogCommandAsync(string commandName, string failure, Func<Dictionary<string, object?>> answer)
   {
+    AiPermissions.RequireDrawingWrite();
     return CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();

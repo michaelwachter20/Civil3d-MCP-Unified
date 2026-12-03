@@ -3,7 +3,8 @@
 // C3DMCPSTART/C3DMCPSTOP, which start or stop PluginRuntime's TCP listener) and Details calls PluginEntry.ShowStatus.
 // PluginEntry calls Refresh after every change so the button and the light match PluginRuntime.GetStatus().
 // A second panel holds the optional connection password (SessionPassword): a text box (type, Enter: it is set and the
-// box empties), "Password: ****" with Show/Hide, and Clear.
+// box empties), "Password: ****" with Show/Hide, and Clear. A third, AI Permissions (AiPermissions), sets what the
+// AI may do: Read only / Edit / Edit + C# (radio-style), and Pause AI.
 // The ribbon is optional: if it can't be built the commands still work, and a warning goes to PluginLog.
 // No drawing access; runs on the main (UI) thread only.
 using System.Windows.Input;
@@ -34,6 +35,11 @@ internal static class McpRibbon
   private static RibbonTextBox? _passwordBox;
   private static RibbonLabel? _passwordLabel;
   private static RibbonButton? _showButton;
+  private static RibbonToggleButton? _readOnlyButton;
+  private static RibbonToggleButton? _editButton;
+  private static RibbonToggleButton? _fullButton;
+  private static RibbonToggleButton? _pauseButton;
+  private static RibbonLabel? _permissionLabel;
   private static bool _passwordShown;
   private static bool _subscribed;
 
@@ -86,7 +92,44 @@ internal static class McpRibbon
       _showButton.Text = _passwordShown ? "Hide" : "Show";
       _showButton.IsEnabled = password != null;
     }
+
+    if (_readOnlyButton != null && _editButton != null && _fullButton != null && _pauseButton != null && _permissionLabel != null)
+    {
+      var level = AiPermissions.Level;
+      var paused = AiPermissions.Paused;
+      _readOnlyButton.IsChecked = level == AiPermissionLevel.ReadOnly;
+      _editButton.IsChecked = level == AiPermissionLevel.Edit;
+      _fullButton.IsChecked = level == AiPermissionLevel.Full;
+      _pauseButton.IsChecked = paused;
+      _pauseButton.Text = paused ? "Resume AI" : "Pause AI";
+      _permissionLabel.Text = paused ? "AI: paused" : "AI may: " + AiPermissions.LevelName(level);
+      _permissionLabel.Image = paused || level == AiPermissionLevel.ReadOnly ? OffDot.Value : OnDot.Value;
+    }
   }
+
+  /// <summary>One of the three level buttons: sets the level (radio-style) and says so on the command line.</summary>
+  private static void SetPermissionLevel(AiPermissionLevel level)
+  {
+    PluginEntry.Say(AiPermissions.SetLevel(level));
+    Refresh();
+  }
+
+  /// <summary>Pause / Resume: stops or restarts everything the AI asks for except its health check.</summary>
+  private static void TogglePause()
+  {
+    PluginEntry.Say(AiPermissions.SetPaused(!AiPermissions.Paused));
+    Refresh();
+  }
+
+  private static RibbonToggleButton LevelButton(string text, string tip, AiPermissionLevel level) => new()
+  {
+    Text = text,
+    ShowText = true,
+    ShowImage = false,
+    Size = RibbonItemSize.Standard,
+    ToolTip = tip,
+    CommandHandler = new ActionCommand(() => SetPermissionLevel(level)),
+  };
 
   /// <summary>The password box's Enter: sets the typed password (blank clears it), empties the box at once so the
   /// password doesn't stay on the ribbon, and says on the command line what happened.</summary>
@@ -194,9 +237,32 @@ internal static class McpRibbon
       passwordSource.Items.Add(new RibbonRowBreak());
       passwordSource.Items.Add(clearButton);
 
+      // Permissions panel: AI may: <level> / [Read only] [Edit] [Edit + C#] / [Pause AI]
+      var permissionSource = new RibbonPanelSource { Title = "AI Permissions" };
+      _permissionLabel = new RibbonLabel { ShowText = true, ShowImage = true };
+      _readOnlyButton = LevelButton("Read only", "The AI may read drawings but change nothing, whatever it asks for.", AiPermissionLevel.ReadOnly);
+      _editButton = LevelButton("Edit", "The AI may change drawings with its dedicated tools, but may not run C# that writes or AutoCAD commands.", AiPermissionLevel.Edit);
+      _fullButton = LevelButton("Edit + C#", "The AI may change drawings with its tools, C# code and AutoCAD commands (each change still needs its approval).", AiPermissionLevel.Full);
+      _pauseButton = new RibbonToggleButton
+      {
+        ShowText = true,
+        ShowImage = false,
+        Size = RibbonItemSize.Standard,
+        ToolTip = "Pause the AI: nothing it asks for runs (only its health check answers) until you resume it.",
+        CommandHandler = new ActionCommand(TogglePause),
+      };
+      permissionSource.Items.Add(_permissionLabel);
+      permissionSource.Items.Add(new RibbonRowBreak());
+      permissionSource.Items.Add(_readOnlyButton);
+      permissionSource.Items.Add(_editButton);
+      permissionSource.Items.Add(_fullButton);
+      permissionSource.Items.Add(new RibbonRowBreak());
+      permissionSource.Items.Add(_pauseButton);
+
       var tab = new RibbonTab { Title = "Civil 3D MCP", Id = TabId };
       tab.Panels.Add(new RibbonPanel { Source = source });
       tab.Panels.Add(new RibbonPanel { Source = passwordSource });
+      tab.Panels.Add(new RibbonPanel { Source = permissionSource });
       ribbon.Tabs.Add(tab);
       Refresh();
     }

@@ -259,6 +259,12 @@ public static class PluginRuntime
       return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(refusal.Code), refusal.Code, refusal.Message);
     }
 
+    // The user's Pause on the ribbon (AiPermissions): only health and unlock answer.
+    if (AiPermissions.RequestRefusal(method) is { } paused)
+    {
+      return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(paused.Code), paused.Code, paused.Message);
+    }
+
     var previousOperation = CurrentRequestOperation.Value;
     var previousRequestId = CurrentRequestId.Value;
     var previousCancellation = CurrentRequestCancellation.Value;
@@ -378,6 +384,9 @@ public static class PluginRuntime
 
   /// <summary>The current request's JSON-RPC id as JSON text, or null.</summary>
   internal static string? GetCurrentRequestId() => CurrentRequestId.Value;
+
+  /// <summary>True while serving an AI's request (or a job it started); false for the user's own commands, e.g. MCPRUN.</summary>
+  internal static bool InAiRequest => CurrentRequestOperation.Value != null;
 
   /// <summary>The identity (see <see cref="GetDrawingIdentity"/>) of the active drawing, or null when none is open.
   /// Must be called on the main thread.</summary>

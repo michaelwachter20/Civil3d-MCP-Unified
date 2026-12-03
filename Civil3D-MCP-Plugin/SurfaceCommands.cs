@@ -313,6 +313,8 @@ public static class SurfaceCommands
         surface.Description = description;
       }
 
+      PostCommitVerification.ExpectText<CivilSurface>(surfaceId, "surface name", name, s => s.Name, exactCase: true);
+
       return new Dictionary<string, object?>
       {
         ["name"] = surface.Name,
@@ -371,6 +373,9 @@ public static class SurfaceCommands
 
       // A point on the XY of an existing vertex isn't added, and Civil 3D doesn't say so.
       var added = surface.GetGeneralProperties().NumberOfPoints - pointsBefore;
+      var pointsAfter = pointsBefore + added;
+      PostCommitVerification.ExpectNumber<CivilSurface>(surface.ObjectId, "surface point count", pointsAfter,
+        s => s.GetGeneralProperties().NumberOfPoints, 0);
       return new Dictionary<string, object?>
       {
         ["surfaceName"] = surface.Name,

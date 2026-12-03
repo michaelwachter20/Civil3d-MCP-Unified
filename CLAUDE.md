@@ -90,9 +90,10 @@ It only compiles against the Civil 3D 2027 reference DLLs (found in the default 
 loaded, the DLL is locked: build into a new folder with `-o`. `npm run test:p2-boundaries` builds and runs the .NET
 file-boundary harness.
 
-The live suites (`npm run test:live-plugin`, `test:live-host`, `test:live-mcp-client`) need Civil 3D open with the AI
-connection on, and `test:live-host` changes disposable drawings only when `CIVIL3D_LIVE_SMOKE_CONFIRM=DISPOSABLE_DRAWING`
-is set. They are for a person sitting at Civil 3D: an automated session must not start Civil 3D, AutoCAD or
+The live suites (`npm run test:live-plugin`, `test:live-host`, `test:live-mcp-client`, `test:live-fixture`) need Civil
+3D open with the AI connection on, and `test:live-host` and `test:live-fixture` change disposable drawings only when
+`CIVIL3D_LIVE_SMOKE_CONFIRM=DISPOSABLE_DRAWING` is set. `test:live-fixture` builds a drawing with hand-worked answers
+(planar surfaces, a straight alignment) through the tools and checks every answer against them. They are for a person sitting at Civil 3D: an automated session must not start Civil 3D, AutoCAD or
 `accoreconsole`.
 
 Job paths are Windows paths on purpose (`path.win32`), so `npm test` needs Windows: on Linux a backslash in

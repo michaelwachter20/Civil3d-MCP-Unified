@@ -344,6 +344,10 @@ command line:
   changes, so a freeze can't cost unsaved work) and `backup: true` (the saved DWG is copied to
   `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first; the newest 5 copies per drawing are kept). The AI's one-line
   description of a write appears on the command line as `[AI] ...` before it runs.
+- **Writes are checked after the commit**: the dedicated tools re-read what they promised (a structure's rim, an
+  alignment's style and layer, a pipe's connections) and say `verified: match`, or warn when the drawing differs.
+- **You decide what the AI may do**: the ribbon's AI Permissions panel sets Read only, Edit (dedicated tools, no C#
+  writes or AutoCAD commands) or Edit + C#, and Pause AI stops everything but its health check.
 - **Every write says what it changed** (`changes`: added, modified, erased, read back from the drawing), and
   `preview: true` runs a write and rolls it back to show what it *would* change, with no approval needed.
 - **The AI can see the drawing**: `civil3d_drawing action=view_image` sends it a picture of the current tab (the view,

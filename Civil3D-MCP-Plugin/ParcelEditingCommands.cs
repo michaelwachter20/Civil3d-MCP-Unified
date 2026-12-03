@@ -75,6 +75,7 @@ public static class ParcelEditingCommands
       }
 
       var site = CivilObjectUtils.GetRequiredObject<Site>(transaction, Site.Create(civilDoc, siteName), OpenMode.ForRead);
+      PostCommitVerification.ExpectText<Site>(site.ObjectId, "site name", siteName, s => s.Name, exactCase: true);
       return new Dictionary<string, object?>
       {
         ["siteName"] = site.Name,

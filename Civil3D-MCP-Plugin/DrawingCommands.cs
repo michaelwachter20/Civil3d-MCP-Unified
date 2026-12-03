@@ -68,6 +68,8 @@ public static class DrawingCommands
       ["port"] = PluginRuntime.Port,
       ["protocol"] = SessionAccess.ProtocolVersion,
       ["passwordRequired"] = SessionPassword.IsSet,
+      // What the user lets the AI do (ribbon; AiPermissions): read only, edit, or edit + C#, and whether paused.
+      ["aiPermissions"] = AiPermissions.ToHealth(),
       ["mainThreadResponsive"] = responsive,
       ["note"] = responsive ? null : HealthNote(status),
       ["civil3dVersion"] = _lastVersion,
@@ -267,6 +269,7 @@ public static class DrawingCommands
       templatePath = IsProgramTemplate(templatePath) ? Path.GetFullPath(templatePath) : FileBoundary.ResolveReferencePath(templatePath, ".dwt", ".dwg");
     }
 
+    AiPermissions.RequireDrawingWrite();
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
     {
       var template = string.IsNullOrWhiteSpace(templatePath) ? DefaultTemplate() : templatePath;
@@ -296,6 +299,12 @@ public static class DrawingCommands
     var path = readOnly
       ? FileBoundary.ResolveReferencePath(rawPath, ".dwg", ".dxf", ".dwt")
       : FileBoundary.ResolveImportPath(rawPath, ".dwg", ".dxf", ".dwt");
+    if (!readOnly)
+    {
+      // An editable open is the start of changing a drawing; read-only opens stay allowed.
+      AiPermissions.RequireDrawingWrite();
+    }
+
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
     {
       var manager = App.DocumentManager;
@@ -465,6 +474,7 @@ public static class DrawingCommands
   /// </summary>
   public static Task<object?> UndoDrawingAsync(JsonObject? parameters)
   {
+    AiPermissions.RequireDrawingWrite();
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
     var force = parameters?["force"]?.GetValue<bool>() ?? false;
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -491,6 +501,7 @@ public static class DrawingCommands
   /// <summary>Redoes <c>steps</c> (default 1) undone steps by queuing <c>MREDO n</c> on the command line, like undo: REDO itself takes no count.</summary>
   public static Task<object?> RedoDrawingAsync(JsonObject? parameters)
   {
+    AiPermissions.RequireDrawingWrite();
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
     return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
@@ -636,7 +647,7 @@ public static class DrawingCommands
   }
 
   // Single-field coordinate system code (for getDrawingInfo).
-  private static string? ReadCoordinateSystemCode(CivilDocument civilDoc)
+  internal static string? ReadCoordinateSystemCode(CivilDocument civilDoc)
   {
     return ReadCoordinateSystemFields(civilDoc).code;
   }

@@ -28,6 +28,8 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptCompileHints.cs" Link="ScriptCompileHints.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptApiLookup.cs" Link="ScriptApiLookup.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\AcadCommandGuard.cs" Link="AcadCommandGuard.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\DeviationMath.cs" Link="DeviationMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\VerificationChecks.cs" Link="VerificationChecks.cs" />
   </ItemGroup>
 
   <ItemGroup>

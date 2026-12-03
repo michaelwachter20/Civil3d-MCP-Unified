@@ -4,7 +4,9 @@
  * token, approvalTool.ts), then the real call with `approvalToken`; domainRuntime.ts calls `enforce` before every
  * action. A token is kept in memory only, used once, expires (5 minutes by default) and is bound to the tool, the
  * action, a hash of the exact parameters and a fingerprint of the active drawing, so it can't be reused for a
- * different change or another drawing. CIVIL3D_APPROVAL_MODE=disabled switches the policy off (test setups only).
+ * different change or another drawing. A refusal says which binding broke (already used, expired, another action,
+ * which arguments differ, another drawing); tokens are remembered 30 minutes past expiry to say so (idea from
+ * HorizunGroup/horizun-civil3d-mcp, Apache-2.0, Confirmation.cs). CIVIL3D_APPROVAL_MODE=disabled switches the policy off (test setups only).
  * The decision comes only from what an action declares (capabilities, name, safeForRetry), so a write declared as a
  * query would skip approval (CLAUDE.md rule 4). One exception, also declared by the action: `readOnlyCall`, set by
  * domainRuntime.ts when the call's own validated arguments make it change nothing (a dryRun, applyChanges off, no
@@ -32,13 +34,20 @@ export interface ApprovalTarget {
   readOnlyCall?: boolean;
 }
 
-/** One issued token's binding, kept in memory until used or the server stops. */
+/**
+ * One issued token's binding, kept in memory until it expires or the server stops. A used token stays (with
+ * `usedAt`) until it expires, so a replay is told "already used" rather than "unknown", which could make an AI think
+ * the first call never ran.
+ */
 interface ApprovalGrant {
   toolName: string;
   action: string;
   parametersHash: string;
+  /** One hash per argument, so a mismatch can name the arguments that differ. */
+  argumentHashes: Record<string, string>;
   drawingFingerprint: string;
   expiresAt: number;
+  usedAt?: number;
 }
 
 /** What civil3d_request_approval returns: the token, its expiry (ISO time) and the drawing it is bound to. */
@@ -75,6 +84,8 @@ export class ApprovalValidationError extends Error {
 export type DrawingFingerprintProvider = () => Promise<string>;
 
 const APPROVAL_TOKEN_TTL_MS = 5 * 60 * 1000;
+/** How long a token is remembered after it expires, to answer a late call precisely. */
+const APPROVAL_TOKEN_MEMORY_MS = 30 * 60 * 1000;
 const NO_ACTIVE_DRAWING_FINGERPRINT = "no-active-drawing";
 const MUTATING_CAPABILITIES = new Set<ToolCapability>([
   "create",
@@ -112,6 +123,32 @@ function hashParameters(parameters: JsonObject): string {
   const normalized = { ...parameters };
   delete normalized.approvalToken;
   return createHash("sha256").update(stableJson(normalized)).digest("hex");
+}
+
+/** A hash of each argument except `approvalToken` (undefined values left out, as JSON leaves them out). */
+function hashArguments(parameters: JsonObject): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parameters)) {
+    if (key === "approvalToken" || value === undefined) continue;
+    hashes[key] = createHash("sha256").update(stableJson(value)).digest("hex");
+  }
+  return hashes;
+}
+
+/**
+ * What differs between the approved arguments and the call's: added, missing and changed argument names (values are
+ * never echoed). Exported for tests.
+ */
+export function describeArgumentDifference(approved: Record<string, string>, sent: Record<string, string>): string {
+  const added = Object.keys(sent).filter((key) => !(key in approved)).sort();
+  const missing = Object.keys(approved).filter((key) => !(key in sent)).sort();
+  const changed = Object.keys(sent).filter((key) => key in approved && approved[key] !== sent[key]).sort();
+  const parts = [
+    added.length > 0 ? `added ${added.join(", ")}` : "",
+    missing.length > 0 ? `left out ${missing.join(", ")}` : "",
+    changed.length > 0 ? `changed ${changed.join(", ")}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join("; ") : "the arguments differ";
 }
 
 /**
@@ -201,10 +238,12 @@ export class ApprovalPolicyService {
     const drawingFingerprint = await this.fingerprintFor(target);
     const expiresAt = this.now() + ttlMs;
     const approvalToken = randomUUID();
+    this.prune();
     this.grants.set(approvalToken, {
       toolName: target.toolName,
       action: target.action,
       parametersHash: hashParameters(parameters),
+      argumentHashes: hashArguments(parameters),
       drawingFingerprint,
       expiresAt,
     });
@@ -235,33 +274,57 @@ export class ApprovalPolicyService {
       );
     }
 
+    this.prune();
     const grant = this.grants.get(approvalToken);
     if (!grant) {
-      throw new ApprovalValidationError("Approval token is missing, expired, or has already been used.");
-    }
-
-    this.grants.delete(approvalToken);
-
-    if (grant.expiresAt <= this.now()) {
-      throw new ApprovalValidationError("Approval token has expired. Request a new approval.");
-    }
-
-    if (
-      grant.toolName !== target.toolName ||
-      grant.action !== target.action ||
-      grant.parametersHash !== hashParameters(parameters)
-    ) {
-      // The token was already taken out above, so it can't be probed with other parameters: say so, and that every
-      // argument counts (a live retry that added changeItems was refused, and the bare retry then found the token gone).
       throw new ApprovalValidationError(
-        "Approval token does not match this tool action and its parameters, and is now used up. Nothing was run. " +
-        "Request a new approval with exactly the arguments you will send (every argument counts, e.g. changeItems or timeoutSeconds).",
+        "No such approval token: tokens are single-use, expire after a few minutes and don't survive a restart of the " +
+        "MCP server. Nothing was run. Request a new approval.",
+      );
+    }
+
+    if (grant.usedAt !== undefined) {
+      throw new ApprovalValidationError(
+        `This approval token was already used (${new Date(grant.usedAt).toISOString()}): one approval allows one run. ` +
+        "Nothing was run now. If the earlier call's answer was lost, check the drawing before requesting a new approval, " +
+        "so the change isn't made twice.",
+      );
+    }
+
+    // Spent before any check, so a token can't be probed with other arguments.
+    grant.usedAt = this.now();
+
+    if (grant.expiresAt <= grant.usedAt) {
+      throw new ApprovalValidationError("Approval token has expired. Nothing was run. Request a new approval.");
+    }
+
+    if (grant.toolName !== target.toolName || grant.action !== target.action) {
+      throw new ApprovalValidationError(
+        `This approval token was issued for '${grant.toolName}' action '${grant.action}', not '${target.toolName}' ` +
+        `action '${target.action}', and is now used up. Nothing was run. Request a new approval for this action.`,
+      );
+    }
+
+    if (grant.parametersHash !== hashParameters(parameters)) {
+      // A live retry that added changeItems was refused, and the bare retry then found the token gone: name what differs.
+      throw new ApprovalValidationError(
+        `This call's arguments are not the approved ones (${describeArgumentDifference(grant.argumentHashes, hashArguments(parameters))}), ` +
+        "and the token is now used up. Nothing was run. Request a new approval with exactly the arguments you will send.",
       );
     }
 
     const activeDrawingFingerprint = await this.fingerprintFor(target);
     if (grant.drawingFingerprint !== activeDrawingFingerprint) {
       throw new ApprovalValidationError("The active drawing or Civil 3D session changed after approval (another drawing, an edit in this one, or another session chosen with civil3d_session). Nothing was run; request approval again for the current drawing and session.");
+    }
+  }
+
+  /** Drops tokens 30 minutes past their expiry (used or not); until then a late call is told "expired" or "already
+   * used" rather than "no such token". */
+  private prune(): void {
+    const forgetBefore = this.now() - APPROVAL_TOKEN_MEMORY_MS;
+    for (const [token, grant] of this.grants) {
+      if (grant.expiresAt <= forgetBefore) this.grants.delete(token);
     }
   }
 }

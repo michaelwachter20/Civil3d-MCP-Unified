@@ -414,7 +414,7 @@ public static class PointCommands
   }
 
   /// <summary>Opens every COGO point of the drawing for read, lazily.</summary>
-  private static IEnumerable<CogoPoint> EnumeratePoints(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction)
+  internal static IEnumerable<CogoPoint> EnumeratePoints(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction)
   {
     foreach (Autodesk.AutoCAD.DatabaseServices.ObjectId objectId in civilDoc.CogoPoints)
     {
@@ -440,7 +440,7 @@ public static class PointCommands
 
   /// <summary>The point numbers in the group named <paramref name="groupName"/> (ignoring case); never null: an
   /// unknown group throws CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  private static HashSet<uint> GetPointNumbersForGroup(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction, string groupName)
+  internal static HashSet<uint> GetPointNumbersForGroup(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction, string groupName)
   {
     foreach (Autodesk.AutoCAD.DatabaseServices.ObjectId objectId in civilDoc.PointGroups)
     {

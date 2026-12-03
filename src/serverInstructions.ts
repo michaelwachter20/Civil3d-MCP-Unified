@@ -18,6 +18,7 @@ export const SERVER_INSTRUCTIONS = [
   "Civil 3D MCP drives a live Autodesk Civil 3D drawing.",
   "At the start of each chat, read the skill 'working_safely_in_civil3d' (civil3d_skills action=read).",
   "Each Civil 3D window with the AI connection on is a numbered session (shown on its Civil 3D MCP ribbon tab). With one it is used automatically; when calls say several are on, ask the user which session number to work in and call civil3d_session action=use.",
+  "The user sets what you may do on that ribbon tab (AI Permissions: Read only, Edit, Edit + C#, or Pause; civil3d_health shows aiPermissions). A refusal coded CIVIL3D.PERMISSION_DENIED or CIVIL3D.PAUSED is the user's decision: don't work around it with another tool; say what you would do and ask them to change the setting. A write's answer can carry `verified` (the drawing re-read after the commit); when it has `verificationWarning`, tell the user what differs before building on it.",
   "Before writing new C# for civil3d_execute or civil3d_query, check for an existing solution first: " +
     "civil3d_script action=list for ready-to-run saved scripts, and civil3d_skills action=search for proven, documented templates " +
     "(they include rules and Civil 3D pitfalls learned on real drawings). Adapt a matching one instead of starting from scratch.",

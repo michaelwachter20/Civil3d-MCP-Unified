@@ -58,6 +58,31 @@ describe("approval policy", () => {
       .rejects.toBeInstanceOf(ApprovalValidationError);
   });
 
+  it("says which binding broke: already used, expired, another action, which arguments differ, unknown", async () => {
+    let now = 10_000;
+    const policy = new ApprovalPolicyService(async () => "drawing-a", () => now);
+    const parameters = { action: "save", saveAs: "C:/work/design.dwg" };
+
+    const used = await policy.requestApproval(saveTarget, parameters, 30_000);
+    await policy.enforce(saveTarget, { ...parameters, approvalToken: used.approvalToken });
+    await expect(policy.enforce(saveTarget, { ...parameters, approvalToken: used.approvalToken }))
+      .rejects.toThrow(/already used/);
+
+    const differing = await policy.requestApproval(saveTarget, parameters, 30_000);
+    await expect(policy.enforce(saveTarget, { action: "save", saveAs: "C:/work/other.dwg", changeItems: 0, approvalToken: differing.approvalToken }))
+      .rejects.toThrow(/added changeItems; changed saveAs/);
+
+    const otherAction = await policy.requestApproval(saveTarget, parameters, 30_000);
+    await expect(policy.enforce({ ...saveTarget, action: "new" }, { ...parameters, approvalToken: otherAction.approvalToken }))
+      .rejects.toThrow(/issued for 'civil3d_drawing' action 'save'/);
+
+    const expired = await policy.requestApproval(saveTarget, parameters, 30_000);
+    now += 31_000;
+    await expect(policy.enforce(saveTarget, { ...parameters, approvalToken: expired.approvalToken })).rejects.toThrow(/expired/);
+
+    await expect(policy.enforce(saveTarget, { ...parameters, approvalToken: "made-up" })).rejects.toThrow(/No such approval token/);
+  });
+
   it("rejects protected execution that has no approval token", async () => {
     const policy = new ApprovalPolicyService(async () => "drawing-a");
     await expect(policy.enforce(saveTarget, { action: "save" })).rejects.toBeInstanceOf(ApprovalRequiredError);

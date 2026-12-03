@@ -9,7 +9,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { captureDomainToolHandlers, ignoredArgumentNames, withIgnoredArguments, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { captureDomainToolHandlers, ignoredArgumentNames, keepVerification, withIgnoredArguments, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { QC_DOMAIN_DEFINITION } from "../src/tools/domains/qcDomain.js";
+import { SURFACE_DOMAIN_DEFINITION } from "../src/tools/domains/surfaceDomain.js";
 import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
 import { PIPE_DOMAIN_DEFINITION } from "../src/tools/domains/pipeDomain.js";
 import { ASSEMBLY_DOMAIN_DEFINITION } from "../src/tools/domains/assemblyDomain.js";
@@ -132,6 +134,53 @@ describe("gaps the test drawing found are filled", () => {
 
   it("catalog_list also lists the pressure parts lists", () => {
     expect(plugin("PipeNetworkCommands.cs")).toContain('["pressurePartsLists"] = pressureLists');
+  });
+});
+
+describe("ideas from HorizunGroup/horizun-civil3d-mcp", () => {
+  it("civil3d_qc audits the whole drawing", () => {
+    const audit = QC_DOMAIN_DEFINITION.actions.audit_drawing;
+    expect(audit.pluginMethods).toEqual(["qcAuditDrawing"]);
+    expect(audit.capabilities).toEqual(["query", "analyze"]);
+    const code = plugin("QcCommands.cs");
+    expect(code).toContain("IsReferenceStale");
+    expect(code).toContain("GetHostDwgXrefGraph");
+  });
+
+  it("civil3d_surface deviation_check takes the built side exactly one way", () => {
+    const schema = SURFACE_DOMAIN_DEFINITION.actions.deviation_check.inputSchema as z.ZodTypeAny;
+    expect(schema.parse({ action: "deviation_check", designSurface: "FG", pointGroup: "SHOTS", tolerance: 0.1 })).toMatchObject({ pointGroup: "SHOTS" });
+    expect(schema.parse({ action: "deviation_check", designSurface: "FG", points: [{ x: 1, y: 2, z: 3 }], tolerance: 0.1 })).toBeTruthy();
+    expect(() => schema.parse({ action: "deviation_check", designSurface: "FG", builtSurface: "AB", tolerance: 0.1 })).toThrow();
+    expect(() => schema.parse({ action: "deviation_check", designSurface: "FG", pointGroup: "S", points: [{ x: 1, y: 2, z: 3 }], tolerance: 0.1 })).toThrow();
+    expect(() => schema.parse({ action: "deviation_check", designSurface: "FG", pointGroup: "S" })).toThrow();
+  });
+
+  it("keeps the plugin's post-commit verification through a strict response schema", () => {
+    expect(keepVerification({ a: 1, verified: { status: "partial" }, verificationWarning: "w" }, { a: 1 }))
+      .toEqual({ a: 1, verified: { status: "partial" }, verificationWarning: "w" });
+    expect(keepVerification({ a: 1 }, { a: 1 })).toEqual({ a: 1 });
+    const execution = plugin("CivilExecution.cs");
+    expect(execution).toContain("PostCommitVerification.Begin();");
+    expect(execution.indexOf("transaction.Commit();")).toBeLessThan(execution.indexOf("PostCommitVerification.Finish(database, result)"));
+    expect(plugin("PipeNetworkCommands.cs")).toContain("\"rim elevation\"");
+  });
+
+  it("enforces the user's ribbon permission level in the plugin, for AI requests only", () => {
+    const permissions = plugin("AiPermissions.cs");
+    expect(permissions).toContain("if (!PluginRuntime.InAiRequest) return;");
+    // A damaged settings file must never widen access.
+    expect(permissions).toContain("_level = AiPermissionLevel.ReadOnly;");
+    expect(plugin("CivilExecution.cs")).toContain("if (write) AiPermissions.RequireDrawingWrite();");
+    expect(plugin("ScriptCommands.cs").match(/AiPermissions\.RequireCodeWrite\(/g)?.length).toBe(3);
+    expect(plugin("PluginRuntime.cs")).toContain("AiPermissions.RequestRefusal(method)");
+    expect(plugin("McpRibbon.cs")).toContain("\"AI Permissions\"");
+  });
+
+  it("the known-answer checker refuses to run without the disposable-drawing confirmation", () => {
+    const script = readFileSync(join(import.meta.dirname, "..", "scripts", "live-fixture-check.mjs"), "utf8");
+    expect(script).toContain('process.env.CIVIL3D_LIVE_SMOKE_CONFIRM !== "DISPOSABLE_DRAWING"');
+    expect(script).toContain("2500 / 3");
   });
 });
 

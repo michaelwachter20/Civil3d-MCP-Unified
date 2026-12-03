@@ -48,12 +48,32 @@ approves, test, commit, then delete the clone.
   password), the change log (already adopted from nezolder), the MCPTEST self-test command, their tool set (ours is
   larger, plus C#).
 
+### HorizunGroup/horizun-civil3d-mcp - built 2026-12-03 (more findings waiting for the user)
+
+- <https://github.com/HorizunGroup/horizun-civil3d-mcp>, Apache-2.0, reviewed at commit c002a86 (2026-11-03, Civil 3D
+  2025 first). C# MCP server + plugin over a named pipe; 28 tools / 163 actions; typed writes that dry-run, confirm
+  and re-read.
+- **Adopted** (our own implementations): post-commit re-read verification (`PostCommitVerification.cs`,
+  `VerificationChecks.cs`), AI Permissions on the ribbon with Pause (`AiPermissions.cs`), `civil3d_qc audit_drawing`,
+  `civil3d_surface deviation_check` (`DeviationMath.cs`), approval refusals that name the broken binding,
+  `npm run test:live-fixture` (known-answer fixture).
+- **Second pass found more** (all 38 command files read; not built yet, the user decides): sections touched before
+  read after create_sample_lines (crash risk), one "can this be edited?" check (references, locked layers/surfaces,
+  xrefs), label text overrides and more label types, breaklines/boundaries from drawing objects, writing
+  elevation/slope analysis bands, alignment-linked plan viewports and layouts, corridor target by index and feature
+  lines as targets, data-shortcut publish/reference checks, paste surface, sampling that keeps off-surface rows, save a
+  copy without moving the drawing, feature-line elevations from a surface, per-PI radii, offset EG profiles,
+  georeference report, point group "add" that keeps members, style usage counts, pipe catalog units, block
+  attributes. Plus about 30 API gotchas for lessons. Details: the session's survey-03 note.
+- **Not taken:** dry run before every write (declined in survey 2), named pipe, their undo_last (they disabled it),
+  C# channel (ours richer), LandXML writer (lines/curves only; maybe later, carefully), geometric grading engine
+  (later), editable COGO CSV (edits points), Revit terrain, ChatGPT tunnel.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-2. HorizunGroup/horizun-civil3d-mcp (Apache-2.0) - typed, dry-run, confirmed and re-verified writes
 3. Jjo37/new-acad (MIT) - AutoCAD/Civil 3D, 274 tools, in-app AI palette, file channel
 4. shtirlitsDva/cad-mcp (no license: ideas only) - Roslyn + named-pipe kernel for AutoCAD/Civil 3D and Revit
 5. arihov/civil3d-mcp-bridge (MIT) - 128 tools, AASHTO checks
@@ -64,6 +84,9 @@ never copy code.
 10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations
 11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),
     lianzheduohuanxi/acad-mcp-loop (MIT, dev loop), antonhofstader/Civil3D-mcp-python-COM (MIT, COM)
+12. Found 2026-12-03 in HorizunGroup's benchmark (licenses not checked yet): DaniGhosy/civil3d-mcp-civil3d-mcp (typed
+    pressure catalogs and part creation, sheet production), xuantinhnbs-rgb/civil3d-mcp (COM geometry extraction,
+    as-built, check-point and profile reports, corridor shape quantities)
 
 Not on the list on purpose: Sacred-G/Civil3D-mcp and barbosaihan/civil3d-mcp (already merged into this repository),
 forks, release-only or empty repositories, and CAD tools other than AutoCAD/Civil 3D.

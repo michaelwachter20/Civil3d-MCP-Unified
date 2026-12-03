@@ -475,6 +475,7 @@ public static class DataShortcutCommands
 
     // The command changes the drawing, so it runs inside the host gate, in command context, and this request waits for
     // it (as acad_command does): one undo step, on the verified drawing, with nothing else running at the same time.
+    AiPermissions.RequireDrawingWrite();
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();

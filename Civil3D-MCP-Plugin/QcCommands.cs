@@ -1,6 +1,6 @@
 // QC checks on the open drawing: alignments, profiles, corridors, gravity pipe networks, surfaces, styles and label
 // sets, and layer standards. Each check returns findings (severity, type, message) for the AI to summarize or act on.
-// JSON-RPC methods (CommandDispatcher.cs): qcCheckAlignment, qcCheckProfile, qcCheckCorridor, qcCheckPipeNetwork,
+// JSON-RPC methods (CommandDispatcher.cs): qcAuditDrawing, qcCheckAlignment, qcCheckProfile, qcCheckCorridor, qcCheckPipeNetwork,
 // qcCheckSurface and qcReportGenerate serve civil3d_qc (src/tools/domains/qcDomain.ts); qcCheckLabels,
 // qcCheckDrawingStandards and qcFixDrawingStandards serve civil3d_standards (standardsDomain.ts).
 // Every check reads through CivilExecution.ReadAsync (main thread, no undo step). qcReportGenerate also writes a .txt
@@ -38,6 +38,161 @@ namespace Civil3DMcpPlugin;
 /// </remarks>
 public static class QcCommands
 {
+  // -------------------------------------------------------------------------
+  // qcAuditDrawing
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// qcAuditDrawing (read only): a health check of the whole drawing to run before working in it - units, coordinate
+  /// system, every xref and whether it resolved, and for surfaces, alignments, profiles, corridors, pipe and pressure
+  /// networks, feature lines and sample line groups: how many there are, which are data-shortcut references and
+  /// whether each reference is stale or broken, and which surfaces and corridors are out of date. A value that can't be
+  /// read is counted as unknown with the reason, never as fine. Up to <c>exampleLimit</c> (0-200, default 50) problems
+  /// are named. Idea from HorizunGroup/horizun-civil3d-mcp (Apache-2.0, AuditCommand.cs), written for this plugin.
+  /// </summary>
+  public static Task<object?> QcAuditDrawingAsync(JsonObject? parameters)
+  {
+    var exampleLimit = PluginRuntime.GetOptionalInt(parameters, "exampleLimit") ?? 50;
+    if (exampleLimit is < 0 or > 200)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "exampleLimit must be 0 to 200.");
+    }
+
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var problems = new List<Dictionary<string, object?>>();
+      var omitted = 0;
+      var unknown = new List<string>();
+      void Problem(Dictionary<string, object?> row)
+      {
+        if (problems.Count < exampleLimit) problems.Add(row);
+        else omitted++;
+      }
+
+      string? coordinateSystem = null;
+      try { coordinateSystem = DrawingCommands.ReadCoordinateSystemCode(civilDoc); }
+      catch (Exception exception) { unknown.Add("coordinate system: " + exception.Message); }
+
+      var xrefs = new List<Dictionary<string, object?>>();
+      try
+      {
+        using var graph = database.GetHostDwgXrefGraph(true);
+        for (var index = 1; index < graph.NumNodes; index++)
+        {
+          var node = graph.GetXrefNode(index);
+          var status = node.XrefStatus.ToString();
+          var row = new Dictionary<string, object?>
+          {
+            ["name"] = node.Name,
+            ["status"] = status,
+            ["nested"] = node.IsNested,
+          };
+          xrefs.Add(row);
+          if (node.XrefStatus != XrefStatus.Resolved)
+          {
+            Problem(new Dictionary<string, object?> { ["kind"] = "xref", ["name"] = node.Name, ["problem"] = "xref " + status });
+          }
+        }
+      }
+      catch (Exception exception) { unknown.Add("xrefs: " + exception.Message); }
+
+      var kinds = new List<(string Kind, Func<IEnumerable<ObjectId>> Ids)>
+      {
+        ("surface", () => civilDoc.GetSurfaceIds().Cast<ObjectId>()),
+        ("alignment", () => civilDoc.GetAlignmentIds().Cast<ObjectId>()),
+        ("profile", () => civilDoc.GetAlignmentIds().Cast<ObjectId>()
+          .SelectMany(id => CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).GetProfileIds().Cast<ObjectId>())),
+        ("sample_line_group", () => civilDoc.GetAlignmentIds().Cast<ObjectId>()
+          .SelectMany(id => CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).GetSampleLineGroupIds().Cast<ObjectId>())),
+        ("corridor", () => civilDoc.CorridorCollection.Cast<ObjectId>()),
+        ("pipe_network", () => civilDoc.GetPipeNetworkIds().Cast<ObjectId>()),
+        ("pressure_network", () => PressureNetworkCommands.GetPressureNetworkIds(civilDoc)),
+        ("feature_line", () => civilDoc.GetSiteIds().Cast<ObjectId>()
+          .SelectMany(id => CivilObjectUtils.GetRequiredObject<Site>(transaction, id, OpenMode.ForRead).GetFeatureLineIds().Cast<ObjectId>())
+          .Concat(civilDoc.GetSitelessFeatureLineIds().Cast<ObjectId>())),
+      };
+
+      var types = new Dictionary<string, object?>();
+      foreach (var (kind, ids) in kinds)
+      {
+        int count = 0, references = 0, stale = 0, broken = 0, outOfDate = 0, unreadable = 0;
+        List<ObjectId> list;
+        try { list = ids().ToList(); }
+        catch (Exception exception)
+        {
+          unknown.Add(kind + ": " + exception.Message);
+          types[kind] = null;
+          continue;
+        }
+
+        foreach (var id in list)
+        {
+          count++;
+          try
+          {
+            var item = transaction.GetObject(id, OpenMode.ForRead);
+            var name = CivilObjectUtils.GetName(item);
+            var issues = new List<string>();
+            if (item is Autodesk.Civil.DatabaseServices.Entity civilEntity && civilEntity.IsReferenceObject)
+            {
+              references++;
+              if (civilEntity.IsReferenceStale) { stale++; issues.Add("data-shortcut reference is stale (its source changed): synchronize it"); }
+              if (!civilEntity.IsReferenceValid) { broken++; issues.Add("data-shortcut reference is broken (its source can't be found): repair it"); }
+            }
+
+            if ((item is CivilSurface surface && surface.IsOutOfDate) || (item is Corridor corridor && corridor.IsOutOfDate))
+            {
+              outOfDate++;
+              issues.Add("out of date: rebuild it");
+            }
+
+            foreach (var issue in issues)
+            {
+              Problem(new Dictionary<string, object?> { ["kind"] = kind, ["name"] = name, ["handle"] = item.Handle.ToString(), ["problem"] = issue });
+            }
+          }
+          catch (Exception exception)
+          {
+            unreadable++;
+            Problem(new Dictionary<string, object?> { ["kind"] = kind, ["handle"] = id.Handle.ToString(), ["problem"] = "unreadable: " + exception.Message });
+          }
+        }
+
+        types[kind] = new Dictionary<string, object?>
+        {
+          ["count"] = count,
+          ["references"] = references,
+          ["staleReferences"] = stale,
+          ["brokenReferences"] = broken,
+          ["outOfDate"] = kind is "surface" or "corridor" ? outOfDate : null,
+          ["unreadable"] = unreadable,
+        };
+      }
+
+      var problemCount = problems.Count + omitted;
+      return new Dictionary<string, object?>
+      {
+        ["drawing"] = Path.GetFileName(doc.Name),
+        ["units"] = new Dictionary<string, object?>
+        {
+          ["linear"] = CivilObjectUtils.LinearUnits(database),
+          ["volume"] = CivilObjectUtils.VolumeUnits(database),
+        },
+        ["coordinateSystem"] = string.IsNullOrWhiteSpace(coordinateSystem) || coordinateSystem == "." ? null : coordinateSystem,
+        ["xrefs"] = xrefs,
+        ["types"] = types,
+        ["problemCount"] = problemCount,
+        ["problems"] = problems,
+        ["problemsOmitted"] = omitted,
+        ["unknown"] = unknown,
+        ["summary"] = problemCount == 0 && unknown.Count == 0
+          ? "No stale or broken references, unresolved xrefs or out-of-date surfaces and corridors."
+          : $"{problemCount} problem(s)" + (unknown.Count > 0 ? $"; {unknown.Count} part(s) couldn't be read (see unknown)" : "") + ".",
+        ["note"] = "A health check of references and currency only: it doesn't check geometry or design standards (the check_* actions do).",
+      };
+    });
+  }
+
   // -------------------------------------------------------------------------
   // qcCheckAlignment
   // -------------------------------------------------------------------------

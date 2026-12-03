@@ -257,6 +257,10 @@ public static class AlignmentCommands
 
       var alignmentId = Alignment.Create(civilDoc, polylineOptions, name, siteId, layerId, styleId, labelSetId);
       var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignmentId, OpenMode.ForRead);
+      PostCommitVerification.ExpectText<Alignment>(alignmentId, "alignment name", name, a => a.Name, exactCase: true);
+      PostCommitVerification.ExpectFact<Alignment>(alignmentId, "alignment has geometry", a => a.Entities.Count > 0 && a.Length > 0);
+      PostCommitVerification.ExpectFact<Alignment>(alignmentId, "on the layer chosen", a => a.LayerId == layerId);
+      PostCommitVerification.ExpectFact<Alignment>(alignmentId, "with the style chosen", a => a.StyleId == styleId);
 
       return new Dictionary<string, object?>
       {

@@ -198,6 +198,9 @@ public static class AssemblyCreationCommands
             $"Stock subassembly '{subassemblyType}' has no parameter {string.Join(", ", unknown)}. Its parameters: {string.Join(", ", ParameterValues(subassembly).Keys)}.");
         }
 
+        var addedId = subassemblyId;
+        PostCommitVerification.ExpectFact<Assembly>(assembly.ObjectId, $"{subassemblyName} is part of {assembly.Name}",
+          a => a.Groups.Cast<AssemblyGroup>().Any(group => group.GetSubassemblyIds().Cast<ObjectId>().Contains(addedId)));
         string attachedTo;
         if (hook != null)
         {

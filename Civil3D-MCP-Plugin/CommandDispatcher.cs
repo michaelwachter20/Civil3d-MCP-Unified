@@ -268,6 +268,8 @@ public static class CommandDispatcher
       "publishSheetPdf" => PlanProductionCommands.PublishSheetPdfAsync(parameters),
       "exportSheetSet" => PlanProductionCommands.ExportSheetSetAsync(parameters),
       // QC checks
+      "qcAuditDrawing" => QcCommands.QcAuditDrawingAsync(parameters),
+      "surfaceDeviationCheck" => SurfaceDeviationCommands.SurfaceDeviationCheckAsync(parameters),
       "qcCheckAlignment" => QcCommands.QcCheckAlignmentAsync(parameters),
       "qcCheckProfile" => QcCommands.QcCheckProfileAsync(parameters),
       "qcCheckCorridor" => QcCommands.QcCheckCorridorAsync(parameters),

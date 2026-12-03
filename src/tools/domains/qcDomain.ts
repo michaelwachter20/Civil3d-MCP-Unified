@@ -1,5 +1,6 @@
 // QC domain: `civil3d_qc` and its `civil3d_qc_*` aliases, listed in MIGRATED_DOMAIN_DEFINITIONS (toolManifest.ts).
-// Each action is one call to QcCommands.cs (`qc*` methods). The checks only read the drawing (no approval);
+// Each action is one call to QcCommands.cs (`qc*` methods). audit_drawing (qcAuditDrawing) is the whole-drawing health
+// check (idea from HorizunGroup/horizun-civil3d-mcp, Apache-2.0). The checks only read the drawing (no approval);
 // generate_report writes a text file through the plugin's FileBoundary, so it is declared "export" and approvalPolicy
 // asks for an approvalToken. Details per action are in the comments below.
 import { z } from "zod";
@@ -25,6 +26,7 @@ const GenericQcResponseSchema = z.object({}).passthrough();
  */
 const canonicalQcInputShape = {
   action: z.enum([
+    "audit_drawing",
     "check_alignment",
     "check_profile",
     "check_corridor",
@@ -32,6 +34,7 @@ const canonicalQcInputShape = {
     "check_surface",
     "generate_report",
   ]),
+  exampleLimit: z.number().int().min(0).max(200).optional(),
   name: z.string().optional(),
   designSpeed: z.number().optional().describe("check_alignment: mph in a drawing in feet, km/h otherwise"),
   checkTangents: z.boolean().optional(),
@@ -57,6 +60,17 @@ const canonicalQcInputShape = {
   includeSurfaces: z.boolean().optional(),
   includeLabels: z.boolean().optional(),
 };
+
+/**
+ * `audit_drawing`: a whole-drawing health check to run before working in a drawing - units, coordinate system, xrefs
+ * and whether each resolved, and per object kind the data-shortcut references that are stale or broken and the
+ * surfaces and corridors that are out of date. Unreadable parts are reported as unknown, never as fine. Up to
+ * `exampleLimit` (default 50) problems are named.
+ */
+const QcAuditDrawingArgsSchema = z.object({
+  action: z.literal("audit_drawing"),
+  exampleLimit: z.number().int().min(0).max(200).optional(),
+});
 
 /**
  * `check_alignment`: zero-length or invalid entities, and with `designSpeed` (mph in a drawing in feet, km/h
@@ -140,6 +154,18 @@ const QcReportArgsSchema = z.object({
 export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
   domain: "qc",
   actions: {
+    audit_drawing: {
+      action: "audit_drawing",
+      inputSchema: QcAuditDrawingArgsSchema,
+      responseSchema: GenericQcResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["qcAuditDrawing"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("qcAuditDrawing", { exampleLimit: args.exampleLimit ?? 50 }),
+      ),
+    },
     check_alignment: {
       action: "check_alignment",
       inputSchema: QcAlignmentArgsSchema,
@@ -250,9 +276,10 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc",
       displayName: "Civil 3D QC",
-      description: "Runs Civil 3D quality-control checks for alignments, profiles, corridors, pipe networks, surfaces, and consolidated QC reporting through a single domain tool.",
+      description: "Runs Civil 3D quality-control checks for alignments, profiles, corridors, pipe networks, surfaces, and consolidated QC reporting through a single domain tool. audit_drawing is a whole-drawing health check worth running before working in a drawing: unresolved xrefs, stale or broken data-shortcut references, out-of-date surfaces and corridors, units and coordinate system.",
       inputShape: canonicalQcInputShape,
       supportedActions: [
+        "audit_drawing",
         "check_alignment",
         "check_profile",
         "check_corridor",

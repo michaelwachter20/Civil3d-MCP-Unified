@@ -22,6 +22,48 @@ internal static class ScriptToolChecks
     ApiLookupNamesTypesAndMembers();
     BackupCopyKeepsTimeAndNeverReplaces(testRoot);
     AcadCommandsAreGuarded();
+    DeviationStatisticsAreExact();
+    VerificationVerdictsAreHonest();
+  }
+
+  /// <summary>Post-commit verification (VerificationChecks): no checks is "unverified", never a pass; NaN never agrees;
+  /// a case-only rename needs exact case.</summary>
+  private static void VerificationVerdictsAreHonest()
+  {
+    Assert(VerificationVerdict.Status(Array.Empty<VerificationCheck>()) == "unverified", "No checks must not pass.");
+    var match = new[] { VerificationCheck.Number("rim", 108.99, 108.9905, 0.001), VerificationCheck.Text("name", "MH-1", "mh-1") };
+    Assert(VerificationVerdict.Status(match) == "match", "Close numbers and same text must match.");
+    var partial = new[] { VerificationCheck.Number("rim", 108.99, 112.26, 0.001), VerificationCheck.Fact("exists", true) };
+    Assert(VerificationVerdict.Status(partial) == "partial", "One failure of two is partial.");
+    Assert(!VerificationCheck.Number("z", double.NaN, double.NaN, 1).Verified, "NaN must never agree.");
+    Assert(!VerificationCheck.Number("z", 1, null, 1).Verified, "A value that couldn't be read must not agree.");
+    Assert(!VerificationCheck.Text("rename", "Road", "ROAD", exactCase: true).Verified, "A case-only rename needs exact case.");
+    var answer = VerificationVerdict.ToAnswer(partial);
+    Assert((int)answer["failed"]! == 1 && Equals(answer["status"], "partial"), "The answer block is wrong.");
+  }
+
+  /// <summary>Known answers for the as-built check (DeviationMath): a constant +0.05 offset gives mean and RMSE 0.05
+  /// and standard deviation 0; a missing sample leaves "all within tolerance" unknown (null), never true.</summary>
+  private static void DeviationStatisticsAreExact()
+  {
+    var constant = Enumerable.Range(0, 5).Select(i => new DeviationSample(i.ToString(), i, 0, 100, 100.05, null)).ToList();
+    var summary = DeviationMath.Summarize(constant, 0.1);
+    Assert(Math.Abs(summary.Mean!.Value - 0.05) < 1e-9 && Math.Abs(summary.Rmse!.Value - 0.05) < 1e-9
+      && Math.Abs(summary.StandardDeviation!.Value) < 1e-9 && summary.AllWithinTolerance == true, "Constant offset statistics are wrong.");
+
+    var mixed = new List<DeviationSample>
+    {
+      new("a", 0, 0, 100, 100.3, null),
+      new("b", 1, 0, 100, 99.6, null),
+      new("c", 2, 0, null, 100, "outside design"),
+    };
+    var result = DeviationMath.Summarize(mixed, 0.35);
+    Assert(result.Paired == 2 && result.Missing == 1 && result.Passed == 1 && result.Failed == 1, "Mixed counts are wrong.");
+    Assert(result.AllWithinTolerance == null, "A missing sample must leave all-within-tolerance unknown.");
+    Assert(Math.Abs(result.Rmse!.Value - Math.Sqrt((0.09 + 0.16) / 2)) < 1e-9, "RMSE is wrong.");
+    Assert(result.Worst[0].Label == "b", "The worst sample must come first.");
+    Assert(Math.Abs(DeviationMath.Summarize(new[] { new DeviationSample("big", 0, 0, 0, 1e200, null) }, 1).Rmse!.Value - 1e200) < 1e190,
+      "A huge deviation overflowed.");
   }
 
   private static void AcadCommandsAreGuarded()
