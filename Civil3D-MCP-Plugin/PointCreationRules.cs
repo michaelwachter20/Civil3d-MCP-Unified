@@ -45,7 +45,8 @@ public static class PointCreationRules
   /// <summary>True when the code calls one of <paramref name="methods"/> (a regex alternation) on the collection or
   /// one of its aliases.</summary>
   private static bool CallsOnCollection(string code, string methods) =>
-    CollectionNames(code).Any(name => Regex.IsMatch(code, $@"\b{Regex.Escape(name)}\s*\.\s*(?:{methods})\s*\("));
+    // "?." and a method group (`Func<...> add = CivilDoc.CogoPoints.Add;`) count too: both made points without asking.
+    CollectionNames(code).Any(name => Regex.IsMatch(code, $@"\b{Regex.Escape(name)}\s*\??\s*\.\s*(?:{methods})\b(?!\s*[\w.])"));
 
   /// <summary>True when <paramref name="code"/> (a script) makes COGO points.</summary>
   public static bool ScriptAddsPoints(string code) => CallsOnCollection(code, @"Add\w*") || HandedOn.IsMatch(code);

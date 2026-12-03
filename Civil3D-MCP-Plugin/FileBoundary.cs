@@ -55,6 +55,7 @@ internal static class FileBoundary
   private static string ResolveRead(string rawPath, bool userKnowledgeAllowed, string[] allowedExtensions)
   {
     var path = ResolvePath(rawPath, ImportRoots.Value, "import", allowedExtensions);
+    RefuseAliasedPath(path);
     if (IsInSharedKnowledgeFolder(path) && !(userKnowledgeAllowed && IsInUserKnowledge(path)))
     {
       throw new JsonRpcDispatchException(
@@ -85,6 +86,7 @@ internal static class FileBoundary
     params string[] allowedExtensions)
   {
     var path = ResolvePath(rawPath, ExportRoots.Value, "export", allowedExtensions);
+    RefuseAliasedPath(path);
     if (IsInSharedKnowledgeFolder(path))
     {
       throw new JsonRpcDispatchException(
@@ -499,6 +501,26 @@ internal static class FileBoundary
       }
 
       yield return root;
+    }
+  }
+
+  /// <summary>
+  /// Refuses a path that names a place in a second way the text checks can't see: an 8.3 short name ("PROJEC~1", which
+  /// passed the shared-folder check as plain text) or an alternate data stream ("out.csv:hidden"). CIVIL3D.PATH_NOT_ALLOWED.
+  /// </summary>
+  private static void RefuseAliasedPath(string path)
+  {
+    var segments = path.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+    var shortName = segments.FirstOrDefault(segment => System.Text.RegularExpressions.Regex.IsMatch(segment, @"~\d"));
+    if (shortName != null)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.PATH_NOT_ALLOWED",
+        $"'{path}' uses a short (8.3) folder or file name ('{shortName}'); give the full long path instead.");
+    }
+
+    if (path.IndexOf(':', 2) >= 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.PATH_NOT_ALLOWED", $"'{path}' names an alternate data stream (a ':' after the drive); give a plain file path.");
     }
   }
 

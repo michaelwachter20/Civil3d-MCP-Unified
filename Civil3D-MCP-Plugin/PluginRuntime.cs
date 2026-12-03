@@ -148,7 +148,9 @@ public static class PluginRuntime
     }
   }
 
-  /// <summary>Stops the listener and resets the queue counters (C3DMCPSTOP, plugin unload).</summary>
+  /// <summary>Stops the listener (C3DMCPSTOP, plugin unload). The queue counters are left to the work itself, which
+  /// counts down as it ends: zeroing them here while a long call still ran made health say idle and let the busy check
+  /// pass during that call (2026-12-03 review).</summary>
   public static void StopServer()
   {
     lock (Sync)
@@ -160,13 +162,6 @@ public static class PluginRuntime
       _lastActivityUtc = DateTime.MinValue;
       _longCallLog?.Dispose();
       _longCallLog = null;
-      _currentOperation = null;
-      _activeOperations = 0;
-      _queueDepth = 0;
-      _currentRequestId = null;
-      _currentOperationStartedAtUnixMs = null;
-      _currentStage = null;
-      _currentStageStartedAtUnixMs = null;
     }
   }
 

@@ -38,8 +38,12 @@ internal static class SessionPassword
   /// <summary>True when a password is set.</summary>
   public static bool IsSet { get { lock (Sync) { Load(); return _password != null; } } }
 
-  /// <summary>The password, for the ribbon's Show button only; null when none is set.</summary>
-  public static string? Reveal() { lock (Sync) { Load(); return _password; } }
+  /// <summary>The password, for the ribbon's Show button only; null when none is set, a note when the saved one
+  /// couldn't be read.</summary>
+  public static string? Reveal() { lock (Sync) { Load(); return _unreadable ? "(unreadable: set a new one)" : _password; } }
+
+  /// <summary>True when a password file exists but couldn't be decrypted for this Windows user.</summary>
+  private static bool _unreadable;
 
   /// <summary>
   /// Sets the password (from the ribbon), saves it encrypted for this Windows user, and revokes every grant, so
@@ -64,6 +68,7 @@ internal static class SessionPassword
       FileBoundary.WriteFileWithinDirectoryAtomic(Folder, FileName, Convert.ToBase64String(protectedBytes), overwrite: true);
       _password = password;
       _loaded = true;
+      _unreadable = false;
       RevokeAll();
     }
 
@@ -89,6 +94,7 @@ internal static class SessionPassword
 
       _password = null;
       _loaded = true;
+      _unreadable = false;
       RevokeAll();
     }
 
@@ -173,7 +179,9 @@ internal static class SessionPassword
     "This Civil 3D session has a password (set on its Civil 3D MCP ribbon tab). Ask the user for it, then call " +
     "civil3d_session action=unlock with it. Nothing was run.");
 
-  /// <summary>Reads the saved password once (caller holds Sync). A file this Windows user can't decrypt is ignored.</summary>
+  /// <summary>Reads the saved password once (caller holds Sync). A file this Windows user can't decrypt locks the
+  /// connection (no unlock can match) until a new password is set or it is cleared on the ribbon: it used to count as
+  /// "no password", so a Windows password reset silently opened the connection (2026-12-03 review).</summary>
   private static void Load()
   {
     if (_loaded) return;
@@ -187,8 +195,9 @@ internal static class SessionPassword
     }
     catch (Exception exception)
     {
-      PluginLog.Warn("SessionPassword", $"The saved connection password couldn't be read, so none is set: {exception.Message}");
-      _password = null;
+      PluginLog.Warn("SessionPassword", $"The saved connection password couldn't be read; the connection stays locked until a new password is set or it is cleared on the ribbon: {exception.Message}");
+      _password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+      _unreadable = true;
     }
   }
 }

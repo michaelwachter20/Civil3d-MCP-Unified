@@ -183,9 +183,15 @@ public static class ScriptCommands
       AcadCommandGuard.Check(tokens, pgpBlocked: null);
     }
 
-    if (PointCreationGate.IsCreateCommand(normalized))
+    // Every word of every token, not just the command name: ["_.REGEN", "_.CREATEPOINTS", ...] ran CREATEPOINTS as a
+    // follow-on command without asking (2026-12-03 review).
+    var pointCommand = tokens.OfType<string>()
+      .SelectMany(token => token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+      .Select(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant())
+      .FirstOrDefault(PointCreationGate.IsCreateCommand);
+    if (pointCommand != null)
     {
-      await PointCreationGate.RequireAsync($"the Civil 3D command {normalized}, which creates COGO points.");
+      await PointCreationGate.RequireAsync($"the Civil 3D command {pointCommand}, which creates COGO points.");
     }
 
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>

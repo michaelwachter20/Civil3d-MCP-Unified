@@ -37,7 +37,10 @@ internal static class AcadCommandGuard
   {
     foreach (var token in tokens.OfType<string>())
     {
-      if (token.TrimStart().StartsWith('('))
+      // AutoLISP: AutoCAD takes each space-separated word as its own input and evaluates one that starts with "(" or
+      // "!" ("!expr" at a prompt). Only a token starting with "(" was refused, so "!(startapp ...)" or a later word got
+      // through (2026-12-03 review).
+      if (token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Any(word => word.StartsWith('(') || word.StartsWith('!')))
       {
         throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION", "AutoLISP expressions are blocked. Use civil3d_execute with C# instead.");
       }

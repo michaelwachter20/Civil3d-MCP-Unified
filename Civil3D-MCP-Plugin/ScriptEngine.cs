@@ -207,6 +207,8 @@ internal static class ScriptEngine
       : CivilExecution.ExecuteReadOnlyAsync;
     return host(async () =>
     {
+      // Again once the run starts: the user may have lowered the level on the ribbon while it waited in the queue.
+      if (commits) AiPermissions.RequireCodeWrite("C# that changes the drawing (civil3d_execute)");
       var (document, civilDocument) = CivilExecution.GetVerifiedActiveDocuments();
       // requireSaved / backup / description echo (WriteSafety): before the undo group, so a refusal changes nothing.
       PluginRuntime.SetOperationStage("checking the drawing before the write");

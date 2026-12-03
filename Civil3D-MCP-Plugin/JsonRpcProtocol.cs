@@ -128,5 +128,32 @@ internal static class JsonRpcProtocol
     // Answers go to our own Node server, never into HTML, so "°", "<", "&" and accented names stay as they are
     // instead of \uXXXX escapes that only make answers longer (idea from Jjo37/new-acad).
     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    // NaN and infinity have no JSON form: serializing one threw after a write had committed, and the answer became
+    // CIVIL3D.INTERNAL_ERROR for a change that was kept (an AI would then repeat it). They are written as null.
+    Converters = { new NonFiniteAsNullDouble(), new NonFiniteAsNullSingle() },
   };
+
+  /// <summary>Writes a double as a number, or null when it is NaN or infinite; reads numbers as usual.</summary>
+  private sealed class NonFiniteAsNullDouble : System.Text.Json.Serialization.JsonConverter<double>
+  {
+    public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetDouble();
+
+    public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options)
+    {
+      if (double.IsFinite(value)) writer.WriteNumberValue(value);
+      else writer.WriteNullValue();
+    }
+  }
+
+  /// <summary>As <see cref="NonFiniteAsNullDouble"/> for float.</summary>
+  private sealed class NonFiniteAsNullSingle : System.Text.Json.Serialization.JsonConverter<float>
+  {
+    public override float Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetSingle();
+
+    public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options)
+    {
+      if (float.IsFinite(value)) writer.WriteNumberValue(value);
+      else writer.WriteNullValue();
+    }
+  }
 }

@@ -15,7 +15,7 @@ internal sealed record VerificationCheck(string What, object? Requested, object?
     var comparable = double.IsFinite(requested) && actual is { } value && double.IsFinite(value);
     var verified = comparable && Math.Abs(requested - actual!.Value) <= tolerance;
     return new VerificationCheck(what, requested, actual, verified,
-      verified ? null : comparable ? $"differs by {Math.Abs(requested - actual!.Value):0.######} (tolerance {tolerance})" : "not a finite number");
+      verified ? null : comparable ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"differs by {Math.Abs(requested - actual!.Value):0.######} (tolerance {tolerance})") : "not a finite number");
   }
 
   /// <summary>Texts agree, ignoring case unless <paramref name="exactCase"/> (a case-only rename needs it).</summary>

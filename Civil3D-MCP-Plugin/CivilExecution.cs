@@ -57,6 +57,20 @@ public static class CivilExecution
   /// Reads use command context only when CIVIL3D_READ_CONTEXT=command (the
   /// pre-2027-fork behavior, which adds an empty undo step per read).
   /// </summary>
+  /// <summary>
+  /// Set inside a command-context run that is known to keep no change (a measure, opening or switching drawings, a read
+  /// in command context), so UndoGuard doesn't count its blank undo step as one of the AI's changes: "undo the AI's last
+  /// change" then undid the blank step and left the real change (2026-12-03 review). A box per run, so every await
+  /// inside the run sees the same one.
+  /// </summary>
+  private static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<bool>?> RunKeptNothing = new();
+
+  /// <summary>Marks the current command-context run as one that changes nothing (see <see cref="RunKeptNothing"/>).</summary>
+  private static void MarkRunKeptNothing()
+  {
+    if (RunKeptNothing.Value is { } box) box.Value = true;
+  }
+
   private static readonly bool ReadsUseCommandContext =
     string.Equals(Environment.GetEnvironmentVariable("CIVIL3D_READ_CONTEXT"), "command", StringComparison.OrdinalIgnoreCase);
 
@@ -96,6 +110,8 @@ public static class CivilExecution
 
     Task<T> Run()
     {
+      // Again once the work starts: the user may have lowered the level while it waited in the queue.
+      if (write) AiPermissions.RequireDrawingWrite();
       var (doc, civilDoc) = GetVerifiedActiveDocuments();
       var database = doc.Database;
       T result;
@@ -189,7 +205,12 @@ public static class CivilExecution
       }
 
       await WaitForIdleAsync();
-      return await RunInCommandContextAsync(action);
+      return await RunInCommandContextAsync(() =>
+      {
+        // Opening, creating or switching drawings changes no drawing.
+        MarkRunKeptNothing();
+        return action();
+      });
     });
   }
 
@@ -222,7 +243,11 @@ public static class CivilExecution
       if (context == null || ReadsUseCommandContext)
       {
         await WaitForIdleAsync();
-        return await RunInCommandContextAsync(action);
+        return await RunInCommandContextAsync(() =>
+        {
+          MarkRunKeptNothing();
+          return action();
+        });
       }
 
       var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
@@ -325,6 +350,11 @@ public static class CivilExecution
     var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     const int Pending = 0, Running = 1, Abandoned = 2;
     var state = Pending;
+    // The request's context (which request, which drawing it expects, its cancellation): AutoCAD's command processor
+    // calls Callback later without it, so inside a write the drawing check, the undo step's name and "is this the AI"
+    // all read as no request (2026-12-03 review). Restored at the start of Callback.
+    var requestContext = ExecutionContext.Capture();
+    var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
 
     async Task Callback(object? _)
     {
@@ -336,11 +366,28 @@ public static class CivilExecution
       }
 
       started.TrySetResult(true);
+      if (requestContext != null) ExecutionContext.Restore(requestContext);
+
+      // The user may have paused the AI, or the caller gone away, while this waited in the queue: run nothing then.
+      if (AiPermissions.RequestRefusal("queuedWork") is { } paused && PluginRuntime.InAiRequest)
+      {
+        completion.TrySetException(paused);
+        return;
+      }
+
+      if (cancellationToken.IsCancellationRequested)
+      {
+        completion.TrySetException(new OperationCanceledException(cancellationToken));
+        return;
+      }
+
       PluginRuntime.SetOperationStage("running");
       // Every run in command context is one undo step in Civil 3D: UndoGuard keeps the AI's own steps so an AI undo
       // never reaches the user's work.
       var document = App.DocumentManager.MdiActiveDocument;
       if (document != null) UndoGuard.RunStarting(document, PluginRuntime.GetCurrentRequestOperation());
+      var keptNothing = new System.Runtime.CompilerServices.StrongBox<bool>(false);
+      RunKeptNothing.Value = keptNothing;
       var succeeded = false;
       try
       {
@@ -353,7 +400,7 @@ public static class CivilExecution
       }
       finally
       {
-        if (document != null) UndoGuard.RunEnded(document, succeeded);
+        if (document != null) UndoGuard.RunEnded(document, succeeded && !keptNothing.Value);
       }
     }
 
@@ -521,6 +568,7 @@ public static class CivilExecution
   {
     Task<T> Run()
     {
+      MarkRunKeptNothing();
       var (doc, civilDoc) = GetVerifiedActiveDocuments();
       using var documentLock = doc.LockDocument();
       using var transaction = doc.Database.TransactionManager.StartTransaction();
@@ -567,6 +615,8 @@ public static class CivilExecution
       started = true;
       PluginRuntime.StartHostOperation();
       cancellationToken.ThrowIfCancellationRequested();
+      // Pause is checked when a request arrives; a request already waiting here when the user paused must not run.
+      if (PluginRuntime.InAiRequest && AiPermissions.RequestRefusal("queuedWork") is { } paused) throw paused;
       return await action();
     }
     finally
