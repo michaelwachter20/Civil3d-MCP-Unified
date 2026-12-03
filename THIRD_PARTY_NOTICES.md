@@ -8,8 +8,9 @@ copyright notices are kept in [LICENSE](./LICENSE) and below.
 
 The base of this repository: the Node MCP server, the Civil 3D plugin, 200+ tools, the approval policy, and host execution.
 Author: Steven Bouldin. Source: https://github.com/Sacred-G/Civil3D-mcp.
-License: MIT. Its LICENSE file, which this repository keeps, carries the notice
-"Copyright (c) 2025 lisiting01".
+License: MIT. Its LICENSE file carries the notice "Copyright (c) 2025 lisiting01"; this repository's
+LICENSE keeps that notice and adds "Copyright (c) 2026 Steven Bouldin (Sacred-G)" and
+"Copyright (c) 2026 Michael Wachter" for their work on the fork.
 
 ## barbosaihan/civil3d-mcp
 
