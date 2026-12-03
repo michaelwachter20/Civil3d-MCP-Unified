@@ -575,11 +575,14 @@ export function registerSelectedDomainTools(
       {
         title: exposure.displayName,
         description: exposure.description,
-        inputSchema: {
+        // Passthrough: the MCP library parses each call against this schema and would silently drop an argument it
+        // doesn't list; let it through instead, so executeExposure names it in `ignoredArguments` (seen live: an
+        // unknown argument vanished before the runtime could report it).
+        inputSchema: z.object({
           ...exposure.inputShape,
           approvalToken: z.string().min(1).optional(),
           idempotencyKey: z.string().min(1).max(128).optional(),
-        },
+        }).passthrough(),
         outputSchema: buildExposureOutputSchema(definition, exposure),
         annotations: buildExposureAnnotations(definition, exposure),
       },

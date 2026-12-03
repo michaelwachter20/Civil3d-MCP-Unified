@@ -66,28 +66,51 @@ public static class PointGroupCommands
   /// <summary>
   /// updatePointGroup (changes the drawing, one undo step): finds the group <c>name</c> (required, ignoring case) and
   /// sets whichever of <c>description</c>, <c>includeNumbers</c>, <c>excludeNumbers</c>, <c>includeDescriptions</c> are
-  /// given; the others are kept. Returns name and updated. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown group and
-  /// CIVIL3D.CONFLICT when the group uses a custom query (its criteria would be lost).
+  /// given; the others are kept. <c>includeNumbers</c> REPLACES the group's include list; <c>addNumbers</c> (e.g.
+  /// "120-125,130") appends to it instead, keeping the existing members (an AI "adding" points with includeNumbers
+  /// dropped the group's other points). Returns name, updated, the include list before and after and the point count.
+  /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown group, CIVIL3D.INVALID_INPUT for both includeNumbers and addNumbers,
+  /// and CIVIL3D.CONFLICT when the group uses a custom query (its criteria would be lost).
   /// </summary>
   public static Task<object?> UpdatePointGroupAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var description = PluginRuntime.GetOptionalString(parameters, "description");
     var includeNumbers = PluginRuntime.GetOptionalString(parameters, "includeNumbers");
+    var addNumbers = PluginRuntime.GetOptionalString(parameters, "addNumbers");
     var excludeNumbers = PluginRuntime.GetOptionalString(parameters, "excludeNumbers");
     var includeDescriptions = PluginRuntime.GetOptionalString(parameters, "includeDescriptions");
+    if (includeNumbers != null && addNumbers != null)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "Give includeNumbers (replaces the include list) or addNumbers (adds to it), not both.");
+    }
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var group = FindPointGroupByName(civilDoc, transaction, name, OpenMode.ForWrite);
+      var before = (group.GetQuery() as StandardPointGroupQuery)?.IncludeNumbers ?? string.Empty;
+      if (addNumbers != null)
+      {
+        includeNumbers = string.IsNullOrWhiteSpace(before) ? addNumbers.Trim() : before.TrimEnd(',', ' ') + "," + addNumbers.Trim();
+      }
 
       if (description != null) group.Description = description;
       ApplyStandardQuery(group, includeNumbers, excludeNumbers, includeDescriptions);
+      if (includeNumbers != null)
+      {
+        var expected = includeNumbers;
+        PostCommitVerification.ExpectText<PointGroup>(group.ObjectId, "include numbers", expected,
+          g => (g.GetQuery() as StandardPointGroupQuery)?.IncludeNumbers, exactCase: true);
+      }
 
       return new Dictionary<string, object?>
       {
         ["name"] = name,
         ["updated"] = true,
+        ["includeNumbersBefore"] = before,
+        ["includeNumbers"] = (group.GetQuery() as StandardPointGroupQuery)?.IncludeNumbers,
+        ["pointCount"] = group.PointsCount,
       };
     });
   }

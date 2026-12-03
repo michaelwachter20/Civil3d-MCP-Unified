@@ -262,6 +262,51 @@ public static class DataShortcutCommands
     return items;
   }
 
+  /// <summary>Associates the active drawing with the current data-shortcut project (as Civil 3D's own reference
+  /// command does); a failure is logged, and the publish or reference then reports what Civil 3D says.</summary>
+  private static void AssociateWithCurrentProject()
+  {
+    var project = Projects().Current;
+    if (string.IsNullOrWhiteSpace(project)) return;
+    try
+    {
+      Shortcuts.AssociateDSProject(project);
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Warn("DataShortcuts", $"Couldn't associate the drawing with project '{project}': {exception.Message}");
+    }
+  }
+
+  /// <summary>Whether a fresh manager lists <paramref name="objectName"/> of <paramref name="objectType"/> as published.</summary>
+  private static bool IsPublished(string objectType, string objectName)
+  {
+    var valid = false;
+    var manager = Shortcuts.CreateDataShortcutManager(ref valid);
+    try
+    {
+      for (var index = 0; index < PublishedCount(manager); index++)
+      {
+        var item = manager.GetPublishedItemAt(index);
+        if (IsType(item.DSEntityType, objectType) && string.Equals(item.Name, objectName, StringComparison.OrdinalIgnoreCase))
+        {
+          return true;
+        }
+      }
+
+      return false;
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Warn("DataShortcuts", $"Couldn't re-read the published list: {exception.Message}");
+      return false;
+    }
+    finally
+    {
+      manager.Dispose();
+    }
+  }
+
   /// <summary>The manager's published item count, 0 when it throws because the project has none yet.</summary>
   private static int PublishedCount(Shortcuts.DataShortcutManager manager)
   {
@@ -336,18 +381,33 @@ public static class DataShortcutCommands
         var already = manager.IsItemAtIndexAlreadyPublished(found);
         if (!already)
         {
+          AssociateWithCurrentProject();
           manager.SetSelectItemAtIndex(found, true);
           Shortcuts.SaveDataShortcutManager(ref manager);
         }
 
-        return new Dictionary<string, object?>
+        // Checked, not assumed: a fresh manager must list the item as published (it used to answer "published" from
+        // the save call alone).
+        var confirmed = already || IsPublished(objectType, objectName);
+        var answer = new Dictionary<string, object?>
         {
           ["objectType"] = objectType,
           ["objectName"] = objectName,
           ["project"] = Projects().Current,
           ["workingFolder"] = Shortcuts.GetWorkingFolder(),
-          ["status"] = already ? "already_published" : "published",
+          ["status"] = already ? "already_published" : confirmed ? "published" : "not_confirmed",
+          ["verified"] = VerificationVerdict.ToAnswer(new[]
+          {
+            VerificationCheck.Fact($"{objectType} '{objectName}' is in the project's published list", confirmed,
+              "the save ran, but the project doesn't list it as published"),
+          }),
         };
+        if (!confirmed)
+        {
+          answer["verificationWarning"] = "Civil 3D took the publish, but the project doesn't list the item. Check Prospector's Data Shortcuts before relying on it.";
+        }
+
+        return answer;
       }
       finally
       {
@@ -400,6 +460,10 @@ public static class DataShortcutCommands
         {
           throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Shortcut '{shortcutName}' is broken: its source can't be found, so nothing was referenced.");
         }
+
+        // A reference needs the host drawing associated with the project (CreateReference otherwise threw "Can't get
+        // data shortcuts from active project" in HorizunGroup/horizun-civil3d-mcp's live runs).
+        AssociateWithCurrentProject();
 
         var handles = new List<string>();
         foreach (ObjectId id in manager.CreateReference(found, database))

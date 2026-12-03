@@ -1,4 +1,4 @@
-// Civil 3D label handlers. JSON-RPC methods (CommandDispatcher.cs): listLabelStyles, listLabels, addLabel.
+// Civil 3D label handlers. JSON-RPC methods (CommandDispatcher.cs): listLabelStyles, listLabels, addLabel, setLabelText.
 // Callers: civil3d_standards (src/tools/domains/standardsDomain.ts: label_list_styles, label_list, label_add).
 // listLabelStyles and listLabels run in CivilExecution.ReadAsync (main thread, no undo step). addLabel runs in
 // CivilExecution.WriteAsync (command context, document lock, one transaction, one undo step) and only creates labels
@@ -81,7 +81,9 @@ public static class LabelCommands
           ["handle"] = label is DBObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
           ["type"] = label?.GetType().Name,
           ["style"] = ResolveObjectName(transaction, GetObjectId(label, "StyleId")),
-          ["text"] = CivilObjectUtils.GetStringProperty(label, "TextOverride") ?? CivilObjectUtils.GetStringProperty(label, "Text"),
+          // Civil labels have no Text/TextOverride property (that read was always null): their text is per style
+          // component, each with the style's contents and an optional override.
+          ["textComponents"] = label is Autodesk.Civil.DatabaseServices.Label civilLabel ? TextComponents(civilLabel, transaction) : null,
         })
         .ToList();
 
@@ -117,10 +119,24 @@ public static class LabelCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForWrite);
+      // Read only: a label is a new object of its own, so the labelled object stays as it is, which also lets labels
+      // go on data-shortcut references (the usual case in sheet drawings; opening a reference for write fails). Only
+      // assigning a label set changes the object, and is opened for write there.
+      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead);
+      void ForLabelSet()
+      {
+        if (target is Autodesk.Civil.DatabaseServices.Entity { IsReferenceObject: true })
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.READ_ONLY_OBJECT",
+            $"'{objectName}' is a data-shortcut reference, so its label set can't be changed here: change it in the source drawing, or add single labels instead.");
+        }
+
+        if (target is DBObject dbTarget && !dbTarget.IsWriteEnabled) dbTarget.UpgradeOpen();
+      }
 
       if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "label_set", StringComparison.OrdinalIgnoreCase))
       {
+        ForLabelSet();
         var labelSetId = LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, labelStyle);
         ApplyObjectIdProperty(target, labelSetId, "LabelSetId");
         return new Dictionary<string, object?>
@@ -156,6 +172,7 @@ public static class LabelCommands
 
       if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "label_set", StringComparison.OrdinalIgnoreCase))
       {
+        ForLabelSet();
         var labelSetId = LookupUtils.GetProfileLabelSetId(civilDoc, transaction, labelStyle);
         ApplyObjectIdProperty(target, labelSetId, "LabelSetId");
         return new Dictionary<string, object?>
@@ -618,5 +635,108 @@ public static class LabelCommands
     }
 
     throw new JsonRpcDispatchException("CIVIL3D.TRANSACTION_FAILED", $"Object '{CivilObjectUtils.GetName(target)}' does not expose a writable label set property.");
+  }
+
+  /// <summary>A label's text components: name, the style's contents (with its &lt;[...]&gt; fields), whether it is
+  /// overridden and the override.</summary>
+  private static List<Dictionary<string, object?>> TextComponents(Autodesk.Civil.DatabaseServices.Label label, Transaction transaction)
+  {
+    var rows = new List<Dictionary<string, object?>>();
+    foreach (ObjectId componentId in label.GetTextComponentIds())
+    {
+      var component = transaction.GetObject(componentId, OpenMode.ForRead) as Autodesk.Civil.DatabaseServices.Styles.LabelStyleTextComponent;
+      var overridden = label.IsTextComponentOverriden(componentId);
+      rows.Add(new Dictionary<string, object?>
+      {
+        ["component"] = component?.Name,
+        ["styleContents"] = component?.Text.Contents.Value,
+        ["overridden"] = overridden,
+        ["override"] = overridden ? label.GetTextComponentOverride(componentId) : null,
+      });
+    }
+
+    return rows;
+  }
+
+  /// <summary>
+  /// setLabelText (changes the drawing, one undo step): sets the text override of one text component of the Civil 3D
+  /// label <c>handle</c> (required) to <c>text</c>, or with <c>clear</c> removes it so the style's text shows again.
+  /// <c>component</c> names the text component (the label's only one when left out; with several it is required). Text
+  /// may hold the style's &lt;[...]&gt; fields. The labelled object isn't opened, so labels on data-shortcut references
+  /// work. Returns the components before and after. CIVIL3D.OBJECT_NOT_FOUND for an unknown handle or component,
+  /// CIVIL3D.INVALID_INPUT for an object that isn't a Civil 3D label, neither text nor clear, or a missing component
+  /// name. Idea from HorizunGroup/horizun-civil3d-mcp (Apache-2.0, LabelsCommand.cs set_text).
+  /// </summary>
+  public static Task<object?> SetLabelTextAsync(JsonObject? parameters)
+  {
+    var handle = PluginRuntime.GetRequiredString(parameters, "handle");
+    var text = PluginRuntime.GetOptionalString(parameters, "text");
+    var clear = PluginRuntime.GetOptionalBool(parameters, "clear") ?? false;
+    var componentName = PluginRuntime.GetOptionalString(parameters, "component");
+    if (text == null && !clear)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Give text (the override) or clear: true (back to the style's text).");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      if (!long.TryParse(handle, System.Globalization.NumberStyles.HexNumber, null, out var handleValue)
+        || !database.TryGetObjectId(new Handle(handleValue), out var labelId) || labelId.IsErased)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No object with handle '{handle}'.");
+      }
+
+      if (transaction.GetObject(labelId, OpenMode.ForWrite) is not Autodesk.Civil.DatabaseServices.Label label)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Object '{handle}' isn't a Civil 3D label.");
+      }
+
+      var before = TextComponents(label, transaction);
+      var componentIds = label.GetTextComponentIds().Cast<ObjectId>().ToList();
+      var names = componentIds.Select(id => (transaction.GetObject(id, OpenMode.ForRead) as Autodesk.Civil.DatabaseServices.Styles.LabelStyleComponent)?.Name ?? "").ToList();
+      int index;
+      if (componentName == null)
+      {
+        if (componentIds.Count != 1)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"The label has {componentIds.Count} text components; name one in component: {string.Join(", ", names)}.");
+        }
+
+        index = 0;
+      }
+      else
+      {
+        index = names.FindIndex(name => string.Equals(name, componentName, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+            $"The label has no text component '{componentName}'. It has: {string.Join(", ", names)}.");
+        }
+      }
+
+      var targetComponent = componentIds[index];
+      if (clear)
+      {
+        label.SetTextComponentOverride(targetComponent, string.Empty);
+        PostCommitVerification.ExpectFact<Autodesk.Civil.DatabaseServices.Label>(labelId, $"{names[index]} shows the style's text",
+          l => !l.IsTextComponentOverriden(targetComponent) || string.IsNullOrEmpty(l.GetTextComponentOverride(targetComponent)));
+      }
+      else
+      {
+        label.SetTextComponentOverride(targetComponent, text!);
+        PostCommitVerification.ExpectText<Autodesk.Civil.DatabaseServices.Label>(labelId, $"{names[index]} text", text!,
+          l => l.GetTextComponentOverride(targetComponent), exactCase: true);
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["handle"] = handle,
+        ["component"] = names[index],
+        ["before"] = before,
+        ["after"] = TextComponents(label, transaction),
+        ["updated"] = true,
+      };
+    });
   }
 }

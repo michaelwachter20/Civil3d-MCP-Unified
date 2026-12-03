@@ -57,6 +57,7 @@ const canonicalStandardsInputShape = {
   action: z.enum([
     "label_list",
     "label_add",
+    "label_set_text",
     "label_list_styles",
     "style_list",
     "style_get",
@@ -65,6 +66,10 @@ const canonicalStandardsInputShape = {
     "check_drawing_standards",
     "fix_drawing_standards",
   ]),
+  handle: z.string().optional().describe("label_set_text: the label's handle (label_list gives it)"),
+  text: z.string().optional().describe("label_set_text: the override text (may hold the style's <[...]> fields)"),
+  clear: z.boolean().optional().describe("label_set_text: remove the override, back to the style's text"),
+  component: z.string().optional().describe("label_set_text: which text component (needed when the label has several)"),
   objectType: z.string().optional(),
   objectName: z.string().optional(),
   labelType: z.string().optional(),
@@ -111,6 +116,18 @@ const LabelAddArgsSchema = z.object({
   station: z.number().optional(),
   point: LabelPointSchema.optional(),
 });
+
+/**
+ * `label_set_text`: sets (or with `clear` removes) the text override of one text component of a Civil 3D label, by
+ * the label's handle. The labelled object isn't touched, so it works on labels of data-shortcut references.
+ */
+const LabelSetTextArgsSchema = z.object({
+  action: z.literal("label_set_text"),
+  handle: z.string().regex(/^[0-9A-Fa-f]{1,16}$/, "handle must be a hexadecimal handle"),
+  text: z.string().optional(),
+  clear: z.boolean().optional(),
+  component: z.string().optional(),
+}).refine((value) => value.text !== undefined || value.clear === true, { message: "Give text or clear: true." });
 
 const LabelListStylesArgsSchema = z.object({
   action: z.literal("label_list_styles"),
@@ -215,6 +232,23 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
           labelStyle: args.labelStyle,
           station: args.station,
           point: args.point,
+        }),
+      ),
+    },
+    label_set_text: {
+      action: "label_set_text",
+      inputSchema: LabelSetTextArgsSchema,
+      responseSchema: GenericStandardsResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setLabelText"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("setLabelText", {
+          handle: args.handle,
+          text: args.text,
+          clear: args.clear ?? false,
+          component: args.component,
         }),
       ),
     },
@@ -351,6 +385,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
       supportedActions: [
         "label_list",
         "label_add",
+        "label_set_text",
         "label_list_styles",
         "style_list",
         "style_get",

@@ -361,6 +361,7 @@ public static class SurfaceCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(surface);
       if (surface is not TinSurface tinSurface)
       {
         throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Adding TIN vertices is not supported for surface type '{surface.GetType().Name}'.");
@@ -411,6 +412,7 @@ public static class SurfaceCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(surface);
       if (surface is not TinSurface tinSurface)
       {
         throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Adding standard breaklines is not supported for surface type '{surface.GetType().Name}'.");
@@ -446,6 +448,7 @@ public static class SurfaceCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(surface);
       surface.BoundariesDefinition.AddBoundaries(points, 1.0, ResolveBoundaryType(boundaryType), true);
 
       RebuildSurfaceIfAvailable(surface);

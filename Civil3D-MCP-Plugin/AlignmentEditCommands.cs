@@ -38,6 +38,7 @@ public static class AlignmentEditCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      CivilObjectUtils.RequireOwnGeometry(alignment);
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
         transaction, alignment.ObjectId, OpenMode.ForWrite);
 
@@ -113,6 +114,7 @@ public static class AlignmentEditCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var found = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      CivilObjectUtils.RequireOwnGeometry(found);
       var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, found.ObjectId, OpenMode.ForWrite);
       var entities = alignment.Entities.Cast<AlignmentEntity>().ToList();
       foreach (var index in new[] { fromIndex.Value, toIndex.Value })
@@ -191,6 +193,7 @@ public static class AlignmentEditCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var found = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      CivilObjectUtils.RequireOwnGeometry(found);
       var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, found.ObjectId, OpenMode.ForWrite);
       var entities = alignment.Entities.Cast<AlignmentEntity>().ToList();
       foreach (var index in new[] { fromIndex, toIndex })
@@ -231,6 +234,7 @@ public static class AlignmentEditCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      CivilObjectUtils.RequireOwnGeometry(alignment);
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
         transaction, alignment.ObjectId, OpenMode.ForWrite);
 
@@ -271,6 +275,7 @@ public static class AlignmentEditCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      CivilObjectUtils.RequireOwnGeometry(alignment);
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
         transaction, alignment.ObjectId, OpenMode.ForWrite);
 

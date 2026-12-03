@@ -320,6 +320,7 @@ public static class CommandDispatcher
       "listLabelStyles" => LabelCommands.ListLabelStylesAsync(parameters),
       "listLabels" => LabelCommands.ListLabelsAsync(parameters),
       "addLabel" => LabelCommands.AddLabelAsync(parameters),
+      "setLabelText" => LabelCommands.SetLabelTextAsync(parameters),
       "listStyles" => StyleCommands.ListStylesAsync(parameters),
       "getStyle" => StyleCommands.GetStyleAsync(parameters),
       // Catchment management

@@ -44,6 +44,7 @@ public static class ProfileEditCommands
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(profile);
 
       // Civil 3D says only "Value does not fall within the expected range" for all of these.
       AlignmentCommands.RequireStation(alignment, station);
@@ -148,6 +149,7 @@ public static class ProfileEditCommands
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(profile);
 
       var targetPvi = FindPviNearStation(profile.PVIs, station)
         ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No PVI found near station {station} in profile '{profileName}'.");
@@ -181,6 +183,7 @@ public static class ProfileEditCommands
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(profile);
 
       if (!string.Equals(curveType, "symmetric_parabola", StringComparison.OrdinalIgnoreCase))
       {
@@ -239,6 +242,7 @@ public static class ProfileEditCommands
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      CivilObjectUtils.RequireOwnGeometry(profile);
       var entities = ProfileCommands.EntitiesByStation(profile);
       if (entityIndex < 0 || entityIndex >= entities.Count)
       {

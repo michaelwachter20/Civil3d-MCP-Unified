@@ -109,6 +109,11 @@ public static class SectionCommands
         var sourceObject = transaction.GetObject(source.SourceId, OpenMode.ForRead);
         var sourceName = CivilObjectUtils.GetName(sourceObject);
         source.IsSampled = requestedSurfaces.Count == 0 || (sourceName != null && requestedSurfaces.Contains(sourceName));
+        if (source.IsSampled)
+        {
+          // Dynamic, so the sections follow later surface edits instead of staying as first sampled.
+          try { source.UpdateMode = SectionUpdateType.Dynamic; } catch (Exception) { }
+        }
         if (sourceName != null)
         {
           sourceNames.Add(sourceName);
@@ -148,6 +153,7 @@ public static class SectionCommands
       }
 
       var createdStations = new List<double>();
+      var newLines = new List<ObjectId>();
       foreach (var station in stations.Distinct().OrderBy(value => value))
       {
         AlignmentCommands.RequireStation(alignment, station);
@@ -162,8 +168,32 @@ public static class SectionCommands
           new(x1, y1),
           new(x2, y2),
         };
-        SampleLine.Create(StationMath.SampleLineName(group.Name, station), groupId, points);
+        var lineId = SampleLine.Create(StationMath.SampleLineName(group.Name, station), groupId, points);
         createdStations.Add(station);
+        newLines.Add(lineId);
+      }
+
+      // Compute every new section here, in the write that is committed: a section left pending and first opened for
+      // read later can abort Civil 3D, and points computed in an aborted (read) transaction are thrown away
+      // (HorizunGroup/horizun-civil3d-mcp's live findings on 2025).
+      var sectionsWithPoints = 0;
+      var sectionCount = 0;
+      foreach (var lineId in newLines)
+      {
+        var line = CivilObjectUtils.GetRequiredObject<SampleLine>(transaction, lineId, OpenMode.ForRead);
+        foreach (ObjectId sectionId in line.GetSectionIds())
+        {
+          sectionCount++;
+          try
+          {
+            var section = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Section>(transaction, sectionId, OpenMode.ForWrite);
+            if (section.SectionPoints.Count > 0) sectionsWithPoints++;
+          }
+          catch (Exception exception)
+          {
+            PluginLog.Warn("SectionCommands", $"Section {sectionId.Handle} didn't compute: {exception.Message}");
+          }
+        }
       }
 
       return new Dictionary<string, object?>
@@ -172,6 +202,8 @@ public static class SectionCommands
         ["sampleLineGroupName"] = group.Name,
         ["created"] = createdStations.Count,
         ["stations"] = createdStations,
+        ["sections"] = sectionCount,
+        ["sectionsWithPoints"] = sectionsWithPoints,
       };
     });
   }

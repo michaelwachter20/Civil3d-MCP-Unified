@@ -185,16 +185,29 @@ public static class DrawingCommands
 
   /// <summary>
   /// Saves the active drawing to its own file, or with <c>saveAs</c> to a new <c>.dwg</c> path inside the allowed
-  /// export folders (an existing file only with <c>overwrite: true</c>). A drawing never saved needs <c>saveAs</c>
-  /// (CIVIL3D.INVALID_INPUT otherwise). Saves in the current DWG version; the approval policy treats it as a write
-  /// that needs approval. Writes the .dwg file; FileBoundary's path and CIVIL3D.CONFLICT errors apply to saveAs.
+  /// export folders (an existing file only with <c>overwrite: true</c>); with <c>copy: true</c> (needs saveAs) a copy
+  /// is written and the user keeps working in the original, whose unsaved-changes state is left as it was. A drawing
+  /// never saved needs <c>saveAs</c> (CIVIL3D.INVALID_INPUT otherwise). Saves in the current DWG version, under the
+  /// document lock but outside any transaction: saving inside one let the commit afterwards mark the just-saved
+  /// drawing as changed again. The answer's <c>verified</c> says the file was written now, and for a save that the
+  /// drawing shows no unsaved changes, or for a copy that the drawing is still on its own file. FileBoundary's path and
+  /// CIVIL3D.CONFLICT errors apply to saveAs.
   /// </summary>
-  public static Task<object?> SaveDrawingAsync(JsonObject? parameters)
+  public static async Task<object?> SaveDrawingAsync(JsonObject? parameters)
   {
     var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    var copy = PluginRuntime.GetOptionalBool(parameters, "copy") ?? false;
+    var saveAs = PluginRuntime.GetOptionalString(parameters, "saveAs");
+    if (copy && string.IsNullOrWhiteSpace(saveAs))
     {
-      var saveAs = PluginRuntime.GetOptionalString(parameters, "saveAs");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "copy: true needs saveAs, the path of the copy.");
+    }
+
+    AiPermissions.RequireDrawingWrite();
+    return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
+    {
+      var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
+      var database = doc.Database;
       // A drawing never saved reports its template as its file name: saving there would overwrite the template.
       if (string.IsNullOrWhiteSpace(saveAs) && !doc.IsNamedDrawing)
       {
@@ -212,14 +225,54 @@ public static class DrawingCommands
       targetPath = string.IsNullOrWhiteSpace(saveAs)
         ? Path.GetFullPath(targetPath)
         : FileBoundary.ResolveExportPath(targetPath, overwrite, ".dwg");
-      database.SaveAs(targetPath, true, DwgVersion.Current, database.SecurityParameters);
 
-      return new Dictionary<string, object?>
+      using var documentLock = doc.LockDocument();
+      var ownFile = database.Filename;
+      var started = DateTime.UtcNow.AddSeconds(-2);
+      if (copy)
+      {
+        // bBakAndRename false keeps the document on its own file (HorizunGroup/horizun-civil3d-mcp's live finding);
+        // the unsaved-changes mark is put back as it was, since the user's drawing itself wasn't saved.
+        var mark = ModifiedMarkGuard.Remember(database);
+        database.SaveAs(targetPath, false, DwgVersion.Current, database.SecurityParameters);
+        mark.RestoreIfNothingKept();
+      }
+      else
+      {
+        database.SaveAs(targetPath, true, DwgVersion.Current, database.SecurityParameters);
+      }
+
+      var file = new FileInfo(targetPath);
+      var checks = new List<VerificationCheck>
+      {
+        VerificationCheck.Fact("file written now", file.Exists && file.Length > 0 && file.LastWriteTimeUtc >= started,
+          "the file isn't there or wasn't written by this save"),
+      };
+      if (copy)
+      {
+        checks.Add(VerificationCheck.Text("drawing still on its own file", ownFile, database.Filename));
+      }
+      else
+      {
+        checks.Add(VerificationCheck.Fact("no unsaved changes after the save",
+          (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & ~16) == 0, "Civil 3D still shows unsaved changes"));
+      }
+
+      var answer = new Dictionary<string, object?>
       {
         ["saved"] = true,
+        ["copy"] = copy,
         ["filePath"] = targetPath,
+        ["bytes"] = file.Exists ? file.Length : null,
+        ["verified"] = VerificationVerdict.ToAnswer(checks),
       };
-    }, followView: false); // Saving touches objects all over the drawing; following them zoomed far out after every save.
+      if (VerificationVerdict.Status(checks) != "match")
+      {
+        answer["verificationWarning"] = "The save ran, but re-checking found something different (see verified.details).";
+      }
+
+      return Task.FromResult<object?>(answer);
+    });
   }
 
   /// <summary>

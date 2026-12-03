@@ -161,11 +161,57 @@ public static class CivilObjectUtils
 
   /// <summary>
   /// Opens <paramref name="objectId"/> in the caller's transaction and casts it to <typeparamref name="T"/>. Throws
-  /// CIVIL3D.OBJECT_NOT_FOUND when GetObject returns null; a wrong type is an InvalidCastException.
+  /// CIVIL3D.OBJECT_NOT_FOUND when GetObject returns null; a wrong type is an InvalidCastException. Opened for write,
+  /// an entity is first checked (RequireEditable): one on a locked layer, or owned by an xref or a block definition, is
+  /// refused with CIVIL3D.READ_ONLY_OBJECT and a plain reason, instead of Civil 3D's eOnLockedLayer.
   /// </summary>
   public static T GetRequiredObject<T>(Transaction transaction, ObjectId objectId, OpenMode openMode) where T : AcDbObject
   {
+    if (openMode == OpenMode.ForWrite)
+    {
+      var probe = transaction.GetObject(objectId, OpenMode.ForRead)
+        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Object {objectId} not found.");
+      if (probe is Autodesk.AutoCAD.DatabaseServices.Entity entity) RequireEditable(entity, transaction);
+      if (!probe.IsWriteEnabled) probe.UpgradeOpen();
+      return (T)probe;
+    }
+
     return (T)(transaction.GetObject(objectId, openMode) ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Object {objectId} not found."));
+  }
+
+  /// <summary>
+  /// Refuses (CIVIL3D.READ_ONLY_OBJECT) a write to an entity on a locked layer, or one owned by an xref or a block
+  /// definition rather than a layout. Idea from HorizunGroup/horizun-civil3d-mcp (Apache-2.0, Catalog.cs / Resolve.cs).
+  /// </summary>
+  public static void RequireEditable(Autodesk.AutoCAD.DatabaseServices.Entity entity, Transaction transaction)
+  {
+    var name = GetName(entity) ?? entity.GetType().Name;
+    if (transaction.GetObject(entity.LayerId, OpenMode.ForRead) is LayerTableRecord { IsLocked: true } layer)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.READ_ONLY_OBJECT",
+        $"'{name}' is on the locked layer '{layer.Name}', so it can't be changed. Ask the user to unlock the layer if the change is wanted.");
+    }
+
+    if (transaction.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockTableRecord owner && !owner.IsLayout)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.READ_ONLY_OBJECT", owner.IsFromExternalReference || owner.IsDependent
+        ? $"'{name}' belongs to the xref '{owner.Name}': change it in that drawing."
+        : $"'{name}' is inside the block definition '{owner.Name}', not in the drawing itself.");
+    }
+  }
+
+  /// <summary>
+  /// Refuses (CIVIL3D.READ_ONLY_OBJECT) a geometry edit of a data-shortcut reference (its geometry comes from the source
+  /// drawing and is replaced at the next synchronize). Style, layer and label changes on references stay allowed, as
+  /// Civil 3D allows them, so this is called by the geometry edits only.
+  /// </summary>
+  public static void RequireOwnGeometry(Autodesk.Civil.DatabaseServices.Entity entity)
+  {
+    if (entity.IsReferenceObject)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.READ_ONLY_OBJECT",
+        $"'{GetName(entity)}' is a data-shortcut reference: its geometry comes from the source drawing. Edit it there and synchronize.");
+    }
   }
 
   /// <summary>The drawing's linear units as a word ("feet", "meters", or "other"; survey feet count as feet), as reported in every answer's units.</summary>
