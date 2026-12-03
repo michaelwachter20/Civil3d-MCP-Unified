@@ -300,6 +300,7 @@ public static class CommandDispatcher
       "qtyExportToCsv" => QuantityCommands.QtyExportToCsvAsync(parameters),
       "qtyMaterialListGet" => QuantityCommands.QtyMaterialListGetAsync(parameters),
       "qtyEarthworkSummary" => QuantityCommands.QtyEarthworkSummaryAsync(parameters),
+      "qtyEarthworkBySections" => QuantityCommands.QtyEarthworkBySectionsAsync(parameters),
       // Pipe hydraulics
     "calculatePipeNetworkHgl" => PipeHydraulicsCommands.CalculatePipeNetworkHglAsync(parameters),
     "analyzePipeNetworkHydraulics" => PipeHydraulicsCommands.AnalyzePipeNetworkHydraulicsAsync(parameters),

@@ -198,164 +198,43 @@ public static class QcCommands
   // -------------------------------------------------------------------------
 
   /// <summary>
-  /// Checks alignment <c>name</c> entity by entity: zero-length tangents, curves and spirals, invalid radii and spiral
-  /// parameters, and, with <c>designSpeed</c>, curves below a rough minimum radius (DesignMath.RoughMinimumRadius, a
-  /// simplified stand-in for the AASHTO formula, not a design check). <c>checkTangents</c>, <c>checkCurves</c> and
-  /// <c>checkSpirals</c> (all on by default) select the checks.
-  /// <c>name</c> is required; <c>designSpeed</c> is optional, in mph in a feet drawing and km/h otherwise (the finding
-  /// names the unit in <c>speedUnit</c>).
-  /// Read-only. Returns the alignment's name, length, start and end station, <c>findings</c> and
-  /// <c>totalViolations</c>. Throws CIVIL3D.INVALID_INPUT without <c>name</c>, CIVIL3D.OBJECT_NOT_FOUND for an unknown
-  /// alignment, and CIVIL3D.QC_ERROR for any other failure.
+  /// Checks alignment <c>name</c> piece by piece (GeometricDesignChecks.CheckHorizontal): zero-length tangents, curves
+  /// and spirals, invalid radii and spiral parameters; with <c>designSpeed</c> (mph in a feet drawing, km/h otherwise)
+  /// curves under AASHTO's minimum radius at <c>maxSuperelevation</c> (percent, default 8) and broken-back curves
+  /// (tangent shorter than <c>brokenBackSeconds</c>, default 6, of travel); with <c>minReverseTangent</c> (drawing
+  /// units) short tangents between reverse curves. <c>checkTangents</c>, <c>checkCurves</c>, <c>checkSpirals</c> (on by
+  /// default) select the checks. Every grouped entity (spiral-curve-spiral, curve-line-curve, ...) is read per
+  /// sub-entity: reading it as one entity took the group's radius as 0 and reported a false invalid radius.
+  /// Read-only. Returns the alignment's name, length, stations, <c>criteria</c> (what was checked, with the AASHTO
+  /// basis), <c>findings</c> and <c>totalViolations</c>. CIVIL3D.INVALID_INPUT (no name, a speed outside AASHTO's
+  /// table), CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.QC_ERROR for any other failure.
   /// </summary>
   public static Task<object?> QcCheckAlignmentAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var designSpeed = PluginRuntime.GetOptionalDouble(parameters, "designSpeed");
+    var maxSuperelevation = PluginRuntime.GetOptionalDouble(parameters, "maxSuperelevation") ?? 8.0;
+    var minReverseTangent = PluginRuntime.GetOptionalDouble(parameters, "minReverseTangent");
+    var brokenBackSeconds = PluginRuntime.GetOptionalDouble(parameters, "brokenBackSeconds") ?? 6.0;
     var checkTangents = PluginRuntime.GetOptionalBool(parameters, "checkTangents") ?? true;
     var checkCurves = PluginRuntime.GetOptionalBool(parameters, "checkCurves") ?? true;
     var checkSpirals = PluginRuntime.GetOptionalBool(parameters, "checkSpirals") ?? true;
+    if (brokenBackSeconds is <= 0 or > 30)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "brokenBackSeconds must be above 0 and at most 30 (AASHTO's guideline is about 6).");
+    }
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       try
       {
         var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, name);
-        var findings = new List<Dictionary<string, object?>>();
         var linearUnits = CivilObjectUtils.LinearUnits(database);
-
-        var entityCollection = CivilObjectUtils.GetPropertyValue<object>(alignment, "Entities");
-        if (entityCollection is IEnumerable enumerable)
-        {
-          var index = 0;
-          foreach (var entity in enumerable)
-          {
-            if (entity == null) { index++; continue; }
-
-            var entityType = CivilObjectUtils.GetStringProperty(entity, "EntityType") ?? entity.GetType().Name;
-            var length = CivilObjectUtils.EntityLength(entity);
-            var startStation = CivilObjectUtils.GetPropertyValue<double?>(entity, "StartStation") ?? 0;
-            var endStation = CivilObjectUtils.GetPropertyValue<double?>(entity, "EndStation") ?? 0;
-            var isTangent = entityType.IndexOf("tangent", StringComparison.OrdinalIgnoreCase) >= 0
-                         || entityType.IndexOf("line", StringComparison.OrdinalIgnoreCase) >= 0;
-            var isCurve = entityType.IndexOf("curve", StringComparison.OrdinalIgnoreCase) >= 0
-                       || entityType.IndexOf("arc", StringComparison.OrdinalIgnoreCase) >= 0;
-            var isSpiral = entityType.IndexOf("spiral", StringComparison.OrdinalIgnoreCase) >= 0;
-
-            if (checkTangents && isTangent)
-            {
-              if (length <= 0)
-              {
-                findings.Add(new Dictionary<string, object?>
-                {
-                  ["severity"] = "error",
-                  ["type"] = "tangent_zero_length",
-                  ["entityIndex"] = index,
-                  ["entityType"] = entityType,
-                  ["startStation"] = startStation,
-                  ["endStation"] = endStation,
-                  ["message"] = $"Tangent at index {index} (sta {startStation:F2}–{endStation:F2}) has zero or negative length.",
-                });
-              }
-            }
-
-            if (checkCurves && isCurve)
-            {
-              // A spiral-curve-spiral has no radius of its own: it's on the entity's Arc.
-              var arc = CivilObjectUtils.GetPropertyValue<object>(entity, "Arc") ?? entity;
-              var radius = CivilObjectUtils.GetPropertyValue<double?>(arc, "Radius") ?? 0;
-              if (radius <= 0)
-              {
-                findings.Add(new Dictionary<string, object?>
-                {
-                  ["severity"] = "error",
-                  ["type"] = "curve_invalid_radius",
-                  ["entityIndex"] = index,
-                  ["entityType"] = entityType,
-                  ["startStation"] = startStation,
-                  ["endStation"] = endStation,
-                  ["radius"] = radius,
-                  ["message"] = $"Curve at index {index} (sta {startStation:F2}–{endStation:F2}) has invalid radius {radius:F2}.",
-                });
-              }
-              else if (designSpeed.HasValue)
-              {
-                // Rough AASHTO minimum radius, in the drawing's units: km/h and meters, or mph and feet.
-                var minRadius = DesignMath.RoughMinimumRadius(designSpeed.Value, linearUnits);
-                if (radius < minRadius)
-                {
-                  findings.Add(new Dictionary<string, object?>
-                  {
-                    ["severity"] = "warning",
-                    ["type"] = "curve_radius_below_design_minimum",
-                    ["entityIndex"] = index,
-                    ["entityType"] = entityType,
-                    ["startStation"] = startStation,
-                    ["endStation"] = endStation,
-                    ["radius"] = radius,
-                    ["minimumRadius"] = minRadius,
-                    ["designSpeed"] = designSpeed,
-                    ["speedUnit"] = DesignMath.SpeedUnit(linearUnits),
-                    ["message"] = $"Curve at index {index} (sta {startStation:F2}–{endStation:F2}) has radius {radius:F2}, below minimum {minRadius:F2} for design speed {designSpeed} {DesignMath.SpeedUnit(linearUnits)}.",
-                  });
-                }
-              }
-
-              if (length <= 0)
-              {
-                findings.Add(new Dictionary<string, object?>
-                {
-                  ["severity"] = "error",
-                  ["type"] = "curve_zero_length",
-                  ["entityIndex"] = index,
-                  ["entityType"] = entityType,
-                  ["startStation"] = startStation,
-                  ["endStation"] = endStation,
-                  ["message"] = $"Curve at index {index} (sta {startStation:F2}–{endStation:F2}) has zero or negative length.",
-                });
-              }
-            }
-
-            if (checkSpirals && isSpiral)
-            {
-              // A spiral-curve-spiral has no A of its own: each spiral in it has one.
-              var spiral = CivilObjectUtils.GetPropertyValue<object>(entity, "SpiralIn") ?? entity;
-              var aValue = CivilObjectUtils.GetPropertyValue<double?>(spiral, "A")
-                ?? CivilObjectUtils.GetPropertyValue<double?>(spiral, "SpiralParameter")
-                ?? 0;
-              if (aValue <= 0)
-              {
-                findings.Add(new Dictionary<string, object?>
-                {
-                  ["severity"] = "warning",
-                  ["type"] = "spiral_invalid_parameter",
-                  ["entityIndex"] = index,
-                  ["entityType"] = entityType,
-                  ["startStation"] = startStation,
-                  ["endStation"] = endStation,
-                  ["spiralParameter"] = aValue,
-                  ["message"] = $"Spiral at index {index} (sta {startStation:F2}–{endStation:F2}) has invalid A-parameter {aValue:F4}.",
-                });
-              }
-
-              if (length <= 0)
-              {
-                findings.Add(new Dictionary<string, object?>
-                {
-                  ["severity"] = "error",
-                  ["type"] = "spiral_zero_length",
-                  ["entityIndex"] = index,
-                  ["entityType"] = entityType,
-                  ["startStation"] = startStation,
-                  ["endStation"] = endStation,
-                  ["message"] = $"Spiral at index {index} (sta {startStation:F2}–{endStation:F2}) has zero or negative length.",
-                });
-              }
-            }
-
-            index++;
-          }
-        }
+        var mph = DesignMath.SpeedInMph(linearUnits);
+        var pieces = ReadHorizontalPieces(alignment);
+        var criteria = new HorizontalCriteria(designSpeed, mph, maxSuperelevation, minReverseTangent, brokenBackSeconds,
+          checkTangents, checkCurves, checkSpirals);
+        var findings = GeometricDesignChecks.CheckHorizontal(pieces, criteria);
 
         return new Dictionary<string, object?>
         {
@@ -363,6 +242,19 @@ public static class QcCommands
           ["length"] = alignment.Length,
           ["startStation"] = alignment.StartingStation,
           ["endStation"] = alignment.EndingStation,
+          ["pieceCount"] = pieces.Count,
+          ["criteria"] = new Dictionary<string, object?>
+          {
+            ["designSpeed"] = designSpeed,
+            ["speedUnit"] = DesignMath.SpeedUnit(linearUnits),
+            ["maxSuperelevation"] = designSpeed.HasValue ? maxSuperelevation : null,
+            ["minimumRadius"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumRadius(speed, linearUnits, maxSuperelevation), 2) : null,
+            ["brokenBackGuideline"] = designSpeed is { } speedForTangent
+              ? Math.Round(DesignMath.TravelDistance(speedForTangent, mph, brokenBackSeconds), 2) : null,
+            ["minReverseTangent"] = minReverseTangent,
+            ["basis"] = designSpeed.HasValue ? DesignMath.AashtoBasis : null,
+            ["notChecked"] = designSpeed.HasValue ? null : "Give designSpeed to check minimum radius and broken-back curves.",
+          },
           ["findings"] = findings,
           ["totalViolations"] = findings.Count,
         };
@@ -378,17 +270,42 @@ public static class QcCommands
     });
   }
 
+  /// <summary>
+  /// The alignment's geometry as plain pieces, one per sub-entity (line, arc or spiral), with the entity's index and
+  /// type. Grouped entities (spiral-curve-spiral, curve-line-curve, ...) have no radius or A of their own; their arcs
+  /// and spirals do.
+  /// </summary>
+  private static List<HorizontalPiece> ReadHorizontalPieces(Alignment alignment)
+  {
+    var pieces = new List<HorizontalPiece>();
+    var index = 0;
+    foreach (AlignmentEntity entity in alignment.Entities)
+    {
+      var entityType = entity.EntityType.ToString();
+      for (var sub = 0; sub < entity.SubEntityCount; sub++)
+      {
+        var piece = entity[sub];
+        pieces.Add(piece switch
+        {
+          AlignmentSubEntityArc arc => new HorizontalPiece(index, sub, entityType, "arc", arc.StartStation, arc.EndStation, arc.Length, arc.Radius, arc.Clockwise, 0),
+          AlignmentSubEntitySpiral spiral => new HorizontalPiece(index, sub, entityType, "spiral", spiral.StartStation, spiral.EndStation, spiral.Length, 0, false, spiral.A),
+          _ => new HorizontalPiece(index, sub, entityType, "line", piece.StartStation, piece.EndStation, piece.Length, 0, false, 0),
+        });
+      }
+
+      index++;
+    }
+
+    return pieces;
+  }
+
   // -------------------------------------------------------------------------
   // qcCheckProfile
   // -------------------------------------------------------------------------
 
-  /// <summary>One profile entity as qcCheckProfile needs it: tangent or curve, its station range, length and the grade
-  /// in and out (a tangent's single grade is both).</summary>
-  private readonly record struct EntityGrades(bool Tangent, double Start, double End, double Length, double GradeIn, double GradeOut);
-
-  /// <summary>Reads the grades of a tangent or a symmetric, asymmetric or circular vertical curve. Any other entity type
-  /// reads as a curve with grades 0.</summary>
-  private static EntityGrades ReadGrades(ProfileEntity entity)
+  /// <summary>Reads a tangent or a symmetric, asymmetric or circular vertical curve as a VerticalPiece. Any other entity
+  /// type reads as a curve with grades 0.</summary>
+  private static VerticalPiece ReadVerticalPiece(ProfileEntity entity)
   {
     var (tangent, gradeIn, gradeOut) = entity switch
     {
@@ -398,23 +315,31 @@ public static class QcCommands
       ProfileCircular curve => (false, curve.GradeIn, curve.GradeOut),
       _ => (false, 0.0, 0.0),
     };
-    return new EntityGrades(tangent, entity.StartStation, entity.EndStation, entity.Length, gradeIn, gradeOut);
+    return new VerticalPiece(tangent, entity.StartStation, entity.EndStation, entity.Length, gradeIn, gradeOut);
   }
 
   /// <summary>
-  /// Checks profile <c>profileName</c> of alignment <c>alignmentName</c>: tangents and curve ends with a grade above
-  /// <c>maxGrade</c>, and vertical curves whose K value is below <c>minKValue</c>. Grades are compared as the API gives
-  /// them (a fraction, e.g. 0.06 for 6 %), so pass <c>maxGrade</c> the same way.
-  /// <c>alignmentName</c> and <c>profileName</c> are required; both limits are optional and unchecked when left out.
-  /// Read-only. Returns the two names, <c>findings</c> and <c>totalViolations</c>. Throws CIVIL3D.INVALID_INPUT for a
-  /// missing name, CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment or profile, CIVIL3D.QC_ERROR for anything else.
+  /// Checks profile <c>profileName</c> of alignment <c>alignmentName</c> (GeometricDesignChecks.CheckVertical), grades in
+  /// PERCENT: grades above <c>maxGradePercent</c>, tangents flatter than <c>minGradePercent</c> (drainage), vertical
+  /// curves with K below <c>minKValue</c>, with <c>designSpeed</c> curves shorter than AASHTO's minimum length, and
+  /// two tangents meeting with a grade change above <c>maxGradeBreakPercent</c> (default 0.5) and no vertical curve.
+  /// The minimum-grade and grade-break checks are skipped on a ground (EG) profile. Limits left out aren't checked.
+  /// Read-only. Returns the two names, <c>profileType</c>, <c>criteria</c>, <c>findings</c> and <c>totalViolations</c>.
+  /// CIVIL3D.INVALID_INPUT (missing name, a limit out of range), CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.QC_ERROR.
   /// </summary>
   public static Task<object?> QcCheckProfileAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
-    var maxGrade = PluginRuntime.GetOptionalDouble(parameters, "maxGrade");
+    var maxGrade = PluginRuntime.GetOptionalDouble(parameters, "maxGradePercent");
+    var minGrade = PluginRuntime.GetOptionalDouble(parameters, "minGradePercent");
+    var maxGradeBreak = PluginRuntime.GetOptionalDouble(parameters, "maxGradeBreakPercent") ?? 0.5;
     var minKValue = PluginRuntime.GetOptionalDouble(parameters, "minKValue");
+    var designSpeed = PluginRuntime.GetOptionalDouble(parameters, "designSpeed");
+    if (maxGrade is <= 0 or > 100 || minGrade is < 0 or > 100 || maxGradeBreak is < 0 or > 100)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Grades are in percent (6 for 6 %): maxGradePercent above 0, minGradePercent and maxGradeBreakPercent 0 or more, all at most 100.");
+    }
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -422,60 +347,34 @@ public static class QcCommands
       {
         var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
         var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForRead);
-        var findings = new List<Dictionary<string, object?>>();
+        var linearUnits = CivilObjectUtils.LinearUnits(database);
+        var mph = DesignMath.SpeedInMph(linearUnits);
+        var ground = profile.ProfileType == ProfileType.EG;
 
         // By entity, not by PVI. Reading PVIs takes about 4 ms each, by index or by enumerating, so 9,662 of them on a
         // 6.5 mile ground profile took 34 s; the same profile's entities take under a second.
-        // Civil 3D lists them in the order they were made, not along the road.
-        var entities = profile.Entities.Cast<ProfileEntity>().Select(ReadGrades).OrderBy(entity => entity.Start).ToList();
-        void CheckGrade(double grade, double station, string where)
-        {
-          if (!maxGrade.HasValue || Math.Abs(grade) <= maxGrade.Value) return;
-          findings.Add(new Dictionary<string, object?>
-          {
-            ["severity"] = "warning",
-            ["type"] = "profile_grade_exceeds_maximum",
-            ["station"] = station,
-            ["grade"] = grade,
-            ["maxGrade"] = maxGrade,
-            ["message"] = $"{where} at station {station:F2}: grade {grade:P2} exceeds maximum {maxGrade:P2}.",
-          });
-        }
-
-        for (var i = 0; i < entities.Count; i++)
-        {
-          var entity = entities[i];
-          if (entity.Tangent)
-          {
-            CheckGrade(entity.GradeIn, entity.Start, "Tangent");
-            continue;
-          }
-
-          // Curve to curve has no tangent to carry the grade between them.
-          if (i == 0 || !entities[i - 1].Tangent) CheckGrade(entity.GradeIn, entity.Start, "Curve start");
-          if (i == entities.Count - 1 || !entities[i + 1].Tangent) CheckGrade(entity.GradeOut, entity.End, "Curve end");
-
-          // K is the curve's length per percent of grade change.
-          var gradeChangePercent = Math.Abs(entity.GradeOut - entity.GradeIn) * 100;
-          if (minKValue.HasValue && gradeChangePercent > 0 && entity.Length / gradeChangePercent < minKValue.Value)
-          {
-            var kValue = entity.Length / gradeChangePercent;
-            findings.Add(new Dictionary<string, object?>
-            {
-              ["severity"] = "warning",
-              ["type"] = "profile_k_value_below_minimum",
-              ["station"] = entity.Start,
-              ["kValue"] = kValue,
-              ["minKValue"] = minKValue,
-              ["message"] = $"Curve at station {entity.Start:F2}: K-value {kValue:F2} is below minimum {minKValue:F2}.",
-            });
-          }
-        }
+        // Civil 3D lists them in the order they were made, not along the road; CheckVertical sorts them.
+        var pieces = profile.Entities.Cast<ProfileEntity>().Select(ReadVerticalPiece).ToList();
+        var criteria = new VerticalCriteria(maxGrade, minGrade, minKValue, maxGradeBreak, designSpeed, mph, ground);
+        var findings = GeometricDesignChecks.CheckVertical(pieces, criteria);
 
         return new Dictionary<string, object?>
         {
           ["alignmentName"] = alignmentName,
           ["profileName"] = profileName,
+          ["profileType"] = profile.ProfileType.ToString(),
+          ["criteria"] = new Dictionary<string, object?>
+          {
+            ["maxGradePercent"] = maxGrade,
+            ["minGradePercent"] = ground ? null : minGrade,
+            ["maxGradeBreakPercent"] = ground ? null : maxGradeBreak,
+            ["minKValue"] = minKValue,
+            ["designSpeed"] = designSpeed,
+            ["speedUnit"] = DesignMath.SpeedUnit(linearUnits),
+            ["minimumCurveLength"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumVerticalCurveLength(speed, mph), 2) : null,
+            ["basis"] = designSpeed.HasValue ? DesignMath.AashtoBasis : null,
+            ["skipped"] = ground ? "A ground (EG) profile: grade breaks and the minimum grade aren't checked." : null,
+          },
           ["findings"] = findings,
           ["totalViolations"] = findings.Count,
         };

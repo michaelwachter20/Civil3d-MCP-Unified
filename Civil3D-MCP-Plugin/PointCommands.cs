@@ -73,9 +73,11 @@ public static class PointCommands
 
   /// <summary>createCogoPoints (changes the drawing, one undo step): creates a point for each of the required
   /// <c>points</c> ({x, y, z, description?}); numbers come from the drawing's next point number unless the optional
-  /// <c>startNumber</c> is given, then they run startNumber, startNumber + 1, ... Asks the user first
-  /// (PointCreationGate). Returns created and pointNumbers. Throws CIVIL3D.INVALID_INPUT for an empty array or a point
-  /// without x, y or z (nothing is committed then), CIVIL3D.USER_DECLINED / POINT_CREATION_OFF from the gate.</summary>
+  /// <c>startNumber</c> is given, then they run startNumber, startNumber + 1, ... and every one of them must be free
+  /// (checked before the user is asked, and again in the write). Asks the user first (PointCreationGate). Returns
+  /// created and pointNumbers. Throws CIVIL3D.INVALID_INPUT for an empty array, an entry that isn't an object or a
+  /// point without x, y or z, CIVIL3D.CONFLICT when a wanted number is taken (nothing is committed in these cases),
+  /// CIVIL3D.USER_DECLINED / POINT_CREATION_OFF from the gate.</summary>
   public static async Task<object?> CreateCogoPointsAsync(JsonObject? parameters)
   {
     var pointsNode = PluginRuntime.GetParameter(parameters, "points") as JsonArray;
@@ -84,7 +86,30 @@ public static class PointCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "createCogoPoints requires a non-empty 'points' array.");
     }
 
+    if (pointsNode.Any(node => node is not JsonObject))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Every entry of 'points' must be an object {x, y, z, description?}.");
+    }
+
     var startNumber = PluginRuntime.GetOptionalInt(parameters, "startNumber");
+    if (startNumber is { } firstNumber)
+    {
+      if (firstNumber < 1 || (long)firstNumber + pointsNode.Count - 1 > uint.MaxValue)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "startNumber must be 1 or more, with room for every point.");
+      }
+
+      // Checked before the user is asked: setting a number another point has fails inside Civil 3D with a bare error.
+      var taken = await CivilExecution.ReadAsync<List<uint>>((doc, civilDoc, database, transaction) =>
+        Enumerable.Range(0, pointsNode.Count).Select(offset => (uint)(firstNumber + offset))
+          .Where(number => civilDoc.CogoPoints.Contains(number)).ToList());
+      if (taken.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Point number{(taken.Count == 1 ? "" : "s")} {string.Join(", ", taken.Take(10))}{(taken.Count > 10 ? ", ..." : "")} already exist{(taken.Count == 1 ? "s" : "")}: choose another startNumber or leave it out to use the next free numbers. Nothing was created.");
+      }
+    }
+
     var first = pointsNode.OfType<JsonObject>().FirstOrDefault();
     await PointCreationGate.RequireAsync($"{pointsNode.Count} COGO point{(pointsNode.Count == 1 ? "" : "s")}"
       + (first != null ? $", the first at E {first["x"]}, N {first["y"]}, elevation {first["z"]}" : "")
@@ -114,7 +139,14 @@ public static class PointCommands
 
         if (startNumber.HasValue)
         {
-          point.PointNumber = (uint)(startNumber.Value + index);
+          var wanted = (uint)(startNumber.Value + index);
+          // Checked again here: another point may have taken the number while the user was being asked.
+          if (civilDoc.CogoPoints.Contains(wanted))
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Point number {wanted} was taken while waiting; nothing was created. Try again with another startNumber.");
+          }
+
+          point.PointNumber = wanted;
         }
 
         createdNumbers.Add(point.PointNumber);

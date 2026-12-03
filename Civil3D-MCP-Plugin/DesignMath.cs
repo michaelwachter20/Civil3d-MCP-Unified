@@ -1,7 +1,9 @@
-// Pure design arithmetic and text shared by the QC, detention, parcel, quantity and cost commands, in the drawing's own
-// units: a rough minimum curve radius per design speed, detention storage and orifice size, area conversions, pay-item
-// unit names, and RFC 4180 CSV fields with dot decimals.
-// Used by QcCommands (qcCheckAlignment), DetentionCommands (calculateDetentionBasinSize), ParcelEditingCommands
+// Pure design arithmetic and text shared by the QC, superelevation, detention, parcel, quantity and cost commands, in
+// the drawing's own units: AASHTO 2018 geometric limits (minimum radius from the side friction table, superelevation
+// runoff, minimum vertical curve length, broken-back tangent length; tables from arihov/civil3d-mcp-bridge's review,
+// checked against AASHTO), detention storage and orifice size, area conversions, pay-item unit names, and RFC 4180
+// CSV fields with dot decimals.
+// Used by QcCommands (qcCheckAlignment, qcCheckProfile), SuperelevationCommands (checkSuperelevationDesign), DetentionCommands (calculateDetentionBasinSize), ParcelEditingCommands
 // (reportParcels), QuantityCommands (qtyParcelAreas, qtyExportToCsv) and CostEstimationCommands (exportPayItems,
 // calculateMaterialCostEstimate). Serves no JSON-RPC method itself.
 // No Autodesk types, no drawing or file access: tests/FileBoundaryHarness compiles and tests it without Civil 3D.
@@ -47,17 +49,122 @@ public static class DesignMath
   /// <summary>The design speed unit of a drawing: mph in feet, km/h otherwise.</summary>
   public static string SpeedUnit(string linearUnits) => linearUnits == "feet" ? "mph" : "km/h";
 
+  /// <summary>Where the design limits below come from, for answers to name (project criteria govern).</summary>
+  public const string AashtoBasis = "AASHTO A Policy on Geometric Design of Highways and Streets (2018); the project's own criteria govern where they differ.";
+
+  // AASHTO 2018 Table 3-7: side friction factor f_max by design speed, km/h and mph.
+  private static readonly double[] FrictionSpeedsKmh = [15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
+  private static readonly double[] FrictionKmh = [0.40, 0.35, 0.28, 0.23, 0.19, 0.17, 0.15, 0.14, 0.13, 0.12, 0.11, 0.09, 0.08];
+  private static readonly double[] FrictionSpeedsMph = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+  private static readonly double[] FrictionMph = [0.38, 0.32, 0.27, 0.23, 0.20, 0.18, 0.16, 0.15, 0.14, 0.13, 0.12, 0.11, 0.10, 0.09, 0.08];
+
+  // AASHTO 2018 Table 3-15: maximum relative gradient (percent) for superelevation runoff, km/h and mph.
+  private static readonly double[] GradientSpeedsKmh = [20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
+  private static readonly double[] GradientKmh = [0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50, 0.47, 0.44, 0.41, 0.38, 0.35];
+  private static readonly double[] GradientSpeedsMph = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+  private static readonly double[] GradientMph = [0.78, 0.74, 0.70, 0.66, 0.62, 0.58, 0.54, 0.50, 0.47, 0.45, 0.43, 0.40, 0.38, 0.35];
+
+  /// <summary>Whether a drawing's design speeds are in mph (a feet drawing) rather than km/h (anything else).</summary>
+  public static bool SpeedInMph(string linearUnits) => linearUnits == "feet";
+
   /// <summary>
-  /// A rough minimum horizontal curve radius for a design speed, R = V² / (127 (e + f)) in km/h and meters or
-  /// V² / (15 (e + f)) in mph and feet, with e + f fixed at 15/127 (so V² / 15 in metric). A sanity check that flags a
-  /// curve far too tight for the speed, not a design check: real e and f depend on the speed and the agency.
+  /// A value from an AASHTO table by design speed, straight between rows. A speed outside the table is refused
+  /// (CIVIL3D.INVALID_INPUT naming the range and the unit) rather than extrapolated.
   /// </summary>
-  public static double RoughMinimumRadius(double designSpeed, string linearUnits)
+  private static double ByDesignSpeed(double speed, double[] speeds, double[] values, string unit, string what)
   {
-    const double sideFriction = 15.0 / 127.0;
-    return linearUnits == "feet"
-      ? designSpeed * designSpeed / (15.0 * sideFriction)
-      : designSpeed * designSpeed / (127.0 * sideFriction);
+    if (double.IsNaN(speed) || speed < speeds[0] - 1e-9 || speed > speeds[^1] + 1e-9)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Design speed {speed} {unit} is outside AASHTO's {what} table ({speeds[0]}-{speeds[^1]} {unit}). Speeds are in mph in a drawing in feet, km/h otherwise.");
+    }
+
+    var upper = Array.FindIndex(speeds, row => row >= speed - 1e-9);
+    if (upper <= 0 || Math.Abs(speeds[upper] - speed) < 1e-9) return values[Math.Max(upper, 0)];
+    var ratio = (speed - speeds[upper - 1]) / (speeds[upper] - speeds[upper - 1]);
+    return values[upper - 1] + ratio * (values[upper] - values[upper - 1]);
+  }
+
+  /// <summary>AASHTO 2018's maximum side friction factor f_max for a design speed (Table 3-7), mph or km/h.</summary>
+  public static double MaxSideFriction(double designSpeed, bool mph) => mph
+    ? ByDesignSpeed(designSpeed, FrictionSpeedsMph, FrictionMph, "mph", "side friction")
+    : ByDesignSpeed(designSpeed, FrictionSpeedsKmh, FrictionKmh, "km/h", "side friction");
+
+  /// <summary>
+  /// The minimum horizontal curve radius for a design speed at maximum superelevation <paramref name="maxSuperelevationPercent"/>,
+  /// R = V² / (127 (e + f_max)) in km/h and metres, V² / (15 (e + f_max)) in mph and feet, f_max from AASHTO 2018
+  /// Table 3-7. 80 km/h at 8 % gives 229 m and 50 mph 758 ft, as AASHTO's Table 3-8. A drawing in feet is worked in mph
+  /// and feet, any other in km/h and metres. Before this, e + f was fixed at 0.118 at every speed, about twice too strict.
+  /// </summary>
+  public static double MinimumRadius(double designSpeed, string linearUnits, double maxSuperelevationPercent)
+  {
+    if (maxSuperelevationPercent is < 0 or > 16)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"maxSuperelevation {maxSuperelevationPercent} % is out of range: give it in percent (8 for 8 %), 0 to 16.");
+    }
+
+    var mph = SpeedInMph(linearUnits);
+    var sum = maxSuperelevationPercent / 100.0 + MaxSideFriction(designSpeed, mph);
+    return designSpeed * designSpeed / ((mph ? 15.0 : 127.0) * sum);
+  }
+
+  /// <summary>AASHTO 2018's maximum relative gradient for superelevation runoff (Table 3-15), in percent.</summary>
+  public static double MaxRelativeGradientPercent(double designSpeed, bool mph) => mph
+    ? ByDesignSpeed(designSpeed, GradientSpeedsMph, GradientMph, "mph", "maximum relative gradient")
+    : ByDesignSpeed(designSpeed, GradientSpeedsKmh, GradientKmh, "km/h", "maximum relative gradient");
+
+  /// <summary>
+  /// AASHTO 2018's adjustment factor b_w for the number of lanes rotated (Eq. 3-23 and Table 3-16): (1 + 0.5 (n1 - 1)) / n1,
+  /// which gives 1.00, 0.83, 0.75, 0.70, 0.67 and 0.64 for 1, 1.5, 2, 2.5, 3 and 3.5 lanes.
+  /// </summary>
+  public static double LanesRotatedFactor(double lanesRotated)
+  {
+    if (lanesRotated is < 1 or > 6)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"lanesRotated {lanesRotated} is out of range (1 to 6).");
+    }
+
+    return (1.0 + 0.5 * (lanesRotated - 1.0)) / lanesRotated;
+  }
+
+  /// <summary>
+  /// The minimum superelevation runoff length, AASHTO 2018 Eq. 3-23: L_r = w n1 e_d b_w / Δ, with w the lane width (in
+  /// the drawing's units), n1 the lanes rotated, e_d the design superelevation in percent and Δ the maximum relative
+  /// gradient in percent. 100 km/h, one 3.6 m lane at 8 % gives 65.5 m.
+  /// </summary>
+  public static double RunoffLength(double laneWidth, double lanesRotated, double designSuperelevationPercent, double designSpeed, bool mph) =>
+    laneWidth * lanesRotated * Math.Abs(designSuperelevationPercent) * LanesRotatedFactor(lanesRotated)
+      / MaxRelativeGradientPercent(designSpeed, mph);
+
+  /// <summary>The tangent runout length, AASHTO 2018 Eq. 3-24: L_t = (e_NC / e_d) L_r, both slopes in percent.</summary>
+  public static double TangentRunoutLength(double normalCrownPercent, double designSuperelevationPercent, double runoffLength) =>
+    Math.Abs(designSuperelevationPercent) < 1e-9 ? 0 : Math.Abs(normalCrownPercent / designSuperelevationPercent) * runoffLength;
+
+  /// <summary>AASHTO's minimum length of a vertical curve for appearance: 0.6 V metres (km/h), 3 V feet (mph).</summary>
+  public static double MinimumVerticalCurveLength(double designSpeed, bool mph) => mph ? 3.0 * designSpeed : 0.6 * designSpeed;
+
+  /// <summary>
+  /// The distance travelled in <paramref name="seconds"/> at a design speed, in feet for mph and metres for km/h. A
+  /// tangent between two curves turning the same way that is shorter than about 6 s of travel makes a broken-back
+  /// curve (a guideline AASHTO describes, not a hard limit).
+  /// </summary>
+  public static double TravelDistance(double designSpeed, bool mph, double seconds) =>
+    mph ? designSpeed * 5280.0 / 3600.0 * seconds : designSpeed / 3.6 * seconds;
+
+  /// <summary>
+  /// An azimuth in decimal degrees as DDD°MM'SS.S" text. Worked in tenths of a second and rounded once, so seconds
+  /// carry into minutes and minutes into degrees, and 360° wraps to 000°: CogoCommands' old DecimalToDms truncated and print 59'60.0".
+  /// </summary>
+  public static string AzimuthDms(double degrees)
+  {
+    const long TenthsPerTurn = 360L * 36000L;
+    var tenths = (long)Math.Round(degrees * 36000.0, MidpointRounding.AwayFromZero);
+    tenths = ((tenths % TenthsPerTurn) + TenthsPerTurn) % TenthsPerTurn;
+    var d = tenths / 36000;
+    var m = tenths % 36000 / 600;
+    var s = tenths % 600 / 10.0;
+    return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{d:D3}°{m:D2}'{s:00.0}\"");
   }
 
   /// <summary>

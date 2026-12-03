@@ -18,16 +18,38 @@ public static class SightMath
   private static readonly double[] PassingSpeeds = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
   private static readonly double[] PassingFeet = [400, 450, 500, 550, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400];
 
-  /// <summary>Stopping sight distance in feet. <paramref name="gradePercent"/> is negative downhill.</summary>
+  /// <summary>The steepest grade (either way, percent) the stopping formula is used for: AASHTO's grade-adjusted values
+  /// stop at 9 %, and at -34.8 % with the design friction the braking term divides by zero and then goes negative.</summary>
+  public const double MaxGradePercent = 20;
+
+  /// <summary>
+  /// Refuses a grade the formula can't take: steeper than <see cref="MaxGradePercent"/> either way, or one that leaves
+  /// friction plus grade at 0.05 or less (the braking distance would blow up or go negative). CIVIL3D.INVALID_INPUT.
+  /// </summary>
+  public static void CheckGrade(double gradePercent, double? friction = null)
+  {
+    if (double.IsNaN(gradePercent) || Math.Abs(gradePercent) > MaxGradePercent
+        || (friction ?? DesignFriction) + gradePercent / 100.0 <= 0.05)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Grade {gradePercent} % is outside what the stopping-distance formula is used for (within ±{MaxGradePercent} %, in percent: -6 for a 6 % downgrade).");
+    }
+  }
+
+  /// <summary>Stopping sight distance in feet. <paramref name="gradePercent"/> is negative downhill (checked by
+  /// <see cref="CheckGrade"/>).</summary>
   public static double StoppingFeet(double mph, double gradePercent = 0, double reactionSeconds = 2.5, double? friction = null)
   {
+    CheckGrade(gradePercent, friction);
     var distance = 1.47 * mph * reactionSeconds + mph * mph / (30.0 * ((friction ?? DesignFriction) + gradePercent / 100.0));
     return RoundedForDesign(distance, gradePercent, friction);
   }
 
-  /// <summary>Stopping sight distance in metres. <paramref name="gradePercent"/> is negative downhill.</summary>
+  /// <summary>Stopping sight distance in metres. <paramref name="gradePercent"/> is negative downhill (checked by
+  /// <see cref="CheckGrade"/>).</summary>
   public static double StoppingMetres(double kmh, double gradePercent = 0, double reactionSeconds = 2.5, double? friction = null)
   {
+    CheckGrade(gradePercent, friction);
     var distance = 0.278 * kmh * reactionSeconds + kmh * kmh / (254.0 * ((friction ?? DesignFriction) + gradePercent / 100.0));
     return RoundedForDesign(distance, gradePercent, friction);
   }

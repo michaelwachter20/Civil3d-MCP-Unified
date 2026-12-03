@@ -117,6 +117,7 @@ public static class CorridorEditingCommands
       }
 
       string? corridorSurfaceName = null;
+      string? extentsBoundary = null;
       if (!string.IsNullOrWhiteSpace(corridorSurface))
       {
         // Link codes exist only once the corridor has been built ("Code is not a link code" live); this in-transaction
@@ -124,6 +125,7 @@ public static class CorridorEditingCommands
         corridor.Rebuild();
         var surface = corridor.CorridorSurfaces.Add(corridorSurface);
         surface.AddLinkCode(linkCode, true);
+        extentsBoundary = AddExtentsBoundary(surface);
         corridorSurfaceName = surface.Name;
       }
 
@@ -149,6 +151,7 @@ public static class CorridorEditingCommands
         ["surfaceTargetsSet"] = surfaceTargets,
         ["surfaceTargetsNotSet"] = targets.Count(info => info.TargetType == SubassemblyLogicalNameType.Surface) - surfaceTargets,
         ["corridorSurface"] = corridorSurfaceName,
+        ["corridorSurfaceBoundary"] = extentsBoundary,
       };
     });
 
@@ -166,7 +169,8 @@ public static class CorridorEditingCommands
   /// <summary>
   /// corridorAddSurface: adds corridor surface <c>surfaceName</c> to corridor <c>corridorName</c> from the link codes
   /// <c>linkCodes</c> (all required; idea from Jjo37/new-acad), each added as breaklines unless <c>asBreaklines</c> is
-  /// false, with <c>overhangCorrection</c> none (default), top_links or bottom_links, then rebuilds the corridor. The
+  /// false, with <c>overhangCorrection</c> none (default), top_links or bottom_links and an outer boundary at the
+  /// corridor's extents (AddExtentsBoundary; the answer's <c>boundary</c>), then rebuilds the corridor. The
   /// codes must be ones the built corridor has (Corridor.GetLinkCodes; a never-built corridor has none, so it must be
   /// rebuilt first). Choosing every code is allowed but warned about: such a surface mixes top, datum and side links,
   /// so its area and volumes mean nothing (their test: 12.7% too much area). CIVIL3D.CONFLICT for a surface name the
@@ -225,6 +229,7 @@ public static class CorridorEditingCommands
       }
 
       surface.OverhangCorrection = overhang;
+      var extentsBoundary = AddExtentsBoundary(surface);
       corridor.Rebuild();
       var allCodes = available.All(code => codes.Contains(code, StringComparer.OrdinalIgnoreCase));
       PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"corridor surface {surfaceName} with {codes.Count} link code(s)",
@@ -237,12 +242,26 @@ public static class CorridorEditingCommands
         ["linkCodes"] = surface.LinkCodes(),
         ["asBreaklines"] = asBreaklines,
         ["overhangCorrection"] = overhang.ToString(),
+        ["boundary"] = extentsBoundary,
         ["corridorLinkCodes"] = available,
         ["warning"] = allCodes && available.Length > 1
           ? "This surface uses every link code, so it mixes top, datum and side links: its area and volumes mean nothing. Use Top for finished grade or Datum for subgrade."
           : null,
       };
     });
+  }
+
+  /// <summary>
+  /// Gives a new corridor surface an outside boundary at the corridor's extents and returns its name. Without one the
+  /// surface triangulates across the gaps (inside curves, between baselines), so its area and volumes include ground the
+  /// corridor doesn't cover (idea from the review of arihov/civil3d-mcp-bridge, MIT). The name is the one Civil 3D's
+  /// own "Corridor extents as outer boundary" gives.
+  /// </summary>
+  private static string AddExtentsBoundary(CorridorSurface surface)
+  {
+    const string name = "Corridor Extents";
+    surface.Boundaries.AddCorridorExtentsBoundary(name);
+    return name;
   }
 
   /// <summary>The assembly named <paramref name="assemblyName"/> (ignoring case), or CIVIL3D.OBJECT_NOT_FOUND.</summary>

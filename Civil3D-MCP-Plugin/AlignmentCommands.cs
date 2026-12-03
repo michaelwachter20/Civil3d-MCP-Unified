@@ -98,6 +98,14 @@ public static class AlignmentCommands
         ["dependentProfiles"] = dependentProfiles,
         ["dependentCorridors"] = CorridorsUsing(civilDoc, transaction, alignment.ObjectId),
         ["isReference"] = CivilObjectUtils.GetPropertyValue<bool?>(alignment, "IsReferenceObject") ?? false,
+        // Read back so a station equation's direction can be checked (it was set wrong once and nothing showed it).
+        ["stationEquations"] = alignment.StationEquations.Cast<StationEquation>().Select(equation => new Dictionary<string, object?>
+        {
+          ["rawStationBack"] = equation.RawStationBack,
+          ["stationBack"] = equation.StationBack,
+          ["stationAhead"] = equation.StationAhead,
+          ["type"] = equation.EquationType.ToString(),
+        }).ToList(),
       };
     });
   }

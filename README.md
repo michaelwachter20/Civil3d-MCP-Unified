@@ -930,7 +930,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `civil3d_alignment_add_spiral` | Appends a spiral (transition curve) to an alignment |
 | `civil3d_alignment_delete_entity` | Deletes a tangent/curve/spiral entity by index |
 | `civil3d_alignment_offset_create` | Creates a new offset alignment at a constant distance |
-| `civil3d_alignment_set_station_equation` | Adds a station equation to an alignment |
+| `civil3d_alignment_set_station_equation` | Adds a station equation to an alignment (`direction` after it, increasing by default) |
 | `civil3d_alignment_widen_transition` | Creates a variable-offset widening/narrowing transition region |
 
 </details>
@@ -960,7 +960,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 |------|-------------|
 | `civil3d_superelevation_get` | Retrieve superelevation design data for an alignment |
 | `civil3d_superelevation_set` | Apply superelevation using AASHTO attainment method |
-| `civil3d_superelevation_design_check` | Validate max superelevation rates and attainment lengths |
+| `civil3d_superelevation_design_check` | Checks lane slopes against a maximum, and runoff and tangent runout lengths against AASHTO 2018 (with `laneWidth`) |
 | `civil3d_superelevation_report` | Generate formatted superelevation report |
 
 </details>
@@ -1127,8 +1127,8 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_qc_check_alignment` | QC alignment: tangent lengths, curve radii, spirals, design-speed compliance |
-| `civil3d_qc_check_profile` | QC profile: max grade, K-values, sight distance requirements |
+| `civil3d_qc_check_alignment` | QC alignment: zero-length pieces, curve radii against AASHTO 2018's minimum, broken-back curves, short reverse tangents |
+| `civil3d_qc_check_profile` | QC profile (grades in percent): max and min grade, K-values, minimum curve length, grade breaks without a curve |
 | `civil3d_qc_check_corridor` | QC corridor: invalid regions, missing targets, assembly gaps, rebuild errors |
 | `civil3d_qc_check_pipe_network` | QC pipe network: cover depth, slope, velocity, connectivity |
 | `civil3d_qc_check_surface` | QC TIN surface: elevation spikes, flat triangles, crossing breaklines |
@@ -1159,12 +1159,13 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 </details>
 
 <details>
-<summary><strong>Quantity Takeoff (8 tools)</strong></summary>
+<summary><strong>Quantity Takeoff (9 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
 | `civil3d_qty_surface_volume` | Cut/fill volumes between surfaces (with corridor or region scope) |
-| `civil3d_qty_earthwork_summary` | Running earthwork cut/fill summary table |
+| `civil3d_qty_earthwork_summary` | Whole-surface cut/fill between two surfaces (TIN volume) |
+| `civil3d_qty_earthwork_by_sections` | Average-end-area cut/fill along an alignment with mass ordinates, no sample lines needed |
 | `civil3d_qty_pipe_network_lengths` | Total pipe lengths for a gravity pipe network |
 | `civil3d_qty_pressure_network_lengths` | Total pipe lengths for a pressure network |
 | `civil3d_qty_alignment_lengths` | Total length for one or more alignments |

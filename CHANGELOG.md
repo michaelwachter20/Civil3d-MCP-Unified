@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+- **From the review of arihov/civil3d-mcp-bridge (MIT): bugs it showed, fixed, and its design checks, built.**
+  - **Minimum radius:** `civil3d_qc check_alignment` used a "rough" radius with e + f fixed at 0.118, about twice too
+    strict (80 km/h: 427 m against AASHTO's 229 m), so good curves were flagged. It now uses AASHTO 2018's side
+    friction table and `maxSuperelevation` (percent, default 8).
+  - **Grouped alignment entities:** the alignment check now reads every piece (spiral-curve-spiral,
+    curve-line-curve, ...) per sub-entity, so a group no longer reads as radius 0.
+  - **New alignment checks:** with `designSpeed`, broken-back curves (a tangent between same-direction curves shorter
+    than `brokenBackSeconds`, default 6, of travel). With `minReverseTangent`, short tangents between reverse curves.
+  - **Profile grades are in percent:** `check_profile`'s `maxGrade` was a fraction, which nothing told the AI, so 6
+    for 6 % found nothing. It is now percent.
+  - **New profile checks:**
+    - `minGrade` (drainage)
+    - AASHTO's minimum vertical curve length with `designSpeed`
+    - grade breaks with no vertical curve above `maxGradeBreak` (default 0.5 %), skipped on ground profiles
+  - **Results say what was checked:** each check's answer carries `criteria`, with what was checked and on what basis.
+  - **Station equations:** they were set "decreasing" whenever the ahead station was lower than the back one, so an
+    ordinary overlap equation made stationing count down. The direction is now explicit (`direction`, default
+    increasing), and the equations are read back in the answer and in `civil3d_alignment get`.
+  - **Superelevation runoff:** `design_check` checked only the maximum slope and refused the length checks. With
+    `laneWidth` (and `lanesRotated`) it now checks each transition's runoff against AASHTO 2018 Eq. 3-23 and its
+    tangent runout against Eq. 3-24, using the critical stations Civil 3D calculated. Leaving the switches out no
+    longer throws.
+  - **Superelevation set_station:** it couldn't add normal crown, level crown, reverse crown or full super stations,
+    because Civil 3D needs to know whether each belongs to the curve's entry or exit (found while testing live). It
+    now takes `region` (entry or exit).
+  - **Average end area:** new `civil3d_quantity_takeoff earthwork_by_sections` computes cut and fill along an
+    alignment between two surfaces, with no sample lines.
+    - Sections are sampled exactly at every triangle edge and split where ground and design cross.
+    - Answers include volumes, cumulative totals and mass ordinates, with cut and fill factors.
+  - **Volume method:** `volume_calculate` accepted `average_end_area` and `prismoidal`, then answered with the TIN
+    volume under that name. Those methods are now refused, naming the new action.
+  - **Earthwork summary:** `earthwork_summary` sent a station interval of 50 when none was given, which the plugin
+    refuses, so every call failed. It is now sent only when given.
+  - **Corridor surfaces:** new corridor surfaces get an outer boundary at the corridor's extents, so their areas and
+    volumes no longer include ground across the gaps.
+  - **Point numbers:** creating points with a `startNumber` now checks every number is free first, before you are
+    asked, and refuses with `CIVIL3D.CONFLICT` instead of a raw Civil 3D error. An entry that isn't an object is
+    refused rather than skipped.
+  - **DMS text:** azimuths printed as DMS could show 59'60.0" and 360°; seconds now carry and 360 wraps to 000.
+  - **Units the AI is now told:**
+    - COGO directions are azimuths in decimal degrees clockwise from north.
+    - A positive offset is to the right (checked live).
+  - **Stopping sight distance:** grades beyond ±20 % are refused; at -34.8 % the formula divided by zero and then
+    went negative.
+  - **Claude Desktop config backup:** the installer's backup from before the first install is no longer overwritten
+    by later installs.
+  - **Stale comments:** comments that said only one Civil 3D window can connect are corrected.
+
 - **Ribbon: centred rows and an About button.** Every row of the Civil 3D MCP tab is now centred in its panel (the
   ribbon has no alignment setting, so each row gets an empty spacer of half the spare width, worked out again when a
   row's text changes). A label with a status dot is given room for the dot, its gap and its text, so "AI may: Edit +

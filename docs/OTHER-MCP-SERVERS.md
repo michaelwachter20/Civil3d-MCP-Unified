@@ -106,12 +106,61 @@ approves, test, commit, then delete the clone.
 - **Not better:** the persistent script session, the propose-to-palette flow, user-editable serializers run unsandboxed
   at load, retry after a broken pipe (can run a call twice).
 
+### arihov/civil3d-mcp-bridge - built 2026-12-03
+
+- <https://github.com/arihov/civil3d-mcp-bridge>, MIT, reviewed at commit dd7f0a7 (2026-10-30, Civil 3D 2025-2027).
+  Python MCP server over HTTP to a C# plugin, 128 tools, offline AASHTO calculators. Its plugin code is thin (writes
+  aren't one undo step, arguments ignored, mass haul a stub), but its AASHTO arithmetic is right and showed bugs in ours.
+- **It showed bugs in ours** (all checked; fixed and tested live on 2027):
+  - our minimum radius was about twice AASHTO's
+  - grouped alignment entities read as radius 0
+  - profile `maxGrade` was a fraction the AI was never told about
+  - station equations reversed on an ordinary overlap
+  - a volume method only echoed
+  - `earthwork_summary` failed on every call (it always sent an interval the plugin refuses)
+  - corridor surfaces had no outer boundary
+  - point numbers weren't checked before setting
+  - DMS showed 59'60"
+  - azimuths and the offset sign weren't told to the AI
+  - stopping distance had no grade limit
+  - a Claude Desktop config backup was overwritten
+  - stale comments
+
+  Live testing found one more: superelevation `set_station` couldn't add the region-dependent station types.
+- **Built** (our own implementations):
+  - AASHTO 2018 limits in `DesignMath`
+  - alignment and profile design checks in `GeometricDesignChecks.cs`: broken-back curves, short reverse tangents,
+    grade breaks without a curve, minimum grade, minimum vertical curve length
+  - superelevation runoff and tangent runout checks (Eq. 3-23 and 3-24)
+  - average-end-area earthwork along an alignment with mass ordinates (`earthwork_by_sections`, `EarthworkMath.cs`)
+- **Not built, on purpose** (things to ask for when needed; C# does them):
+  - slope-band areas
+  - block insertion at a station and offset
+  - polyline lengths and areas by layer
+  - an alignment from a polyline that keeps its arcs
+  - setting design speeds
+  - a point group as surface data
+  - Bowditch traverse adjustment
+  - section views laid out in a grid
+  - offline calculators
+- **Not better:**
+  - their threading
+  - `Origin: null` accepted
+  - autostart
+  - points created without asking and CSV imported by hand
+  - blind `UNDO n`
+  - "saved" reported before the save
+  - CSV written to any path
+  - K computed from unrounded SSD (2-7 % low)
+  - silent session choice
+  - swapped roundabout offsets
+  - culvert size match
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-5. arihov/civil3d-mcp-bridge (MIT) - 128 tools, AASHTO checks
 6. medmonie/civil3d-mcp (no clear license: ideas only) - plan and profile sheets, SewerGEMS import, confirm window
 7. LuiccianDev/autocad-mcp (Apache-2.0) - .NET 10 gateway for AutoCAD 2027 and Civil 3D, plotting
 8. bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad (Apache-2.0) - AutoCAD 2022-2027 gateway, response budgets

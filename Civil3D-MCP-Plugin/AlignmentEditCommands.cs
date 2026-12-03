@@ -263,14 +263,24 @@ public static class AlignmentEditCommands
 
   /// <summary>
   /// alignmentSetStationEquation: adds a station equation at <c>rawStation</c> (back) whose ahead station is
-  /// <c>nominalStation</c> on alignment <c>alignmentName</c> (all required). Increasing when ahead >= back, else
-  /// decreasing. Changes the drawing. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment.
+  /// <c>nominalStation</c> on alignment <c>alignmentName</c> (all required), counting in <c>direction</c> after it
+  /// ("increasing", the default, or "decreasing"). Civil 3D's equation type is the direction stationing runs AFTER the
+  /// equation, not a comparison of back and ahead: this used to pick decreasing whenever ahead &lt; back, so an ordinary
+  /// overlap equation made stationing count down. The answer reads every equation back (<c>equations</c>). Changes the
+  /// drawing. CIVIL3D.INVALID_INPUT for another direction, CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment.
   /// </summary>
   public static Task<object?> SetStationEquationAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var rawStation = PluginRuntime.GetRequiredDouble(parameters, "rawStation");
     var nominalStation = PluginRuntime.GetRequiredDouble(parameters, "nominalStation");
+    var direction = PluginRuntime.GetOptionalString(parameters, "direction") ?? "increasing";
+    var equationType = direction.Trim().ToLowerInvariant() switch
+    {
+      "increasing" => StationEquationType.Increasing,
+      "decreasing" => StationEquationType.Decreasing,
+      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"direction '{direction}' must be increasing or decreasing."),
+    };
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -279,9 +289,6 @@ public static class AlignmentEditCommands
       var writeAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
         transaction, alignment.ObjectId, OpenMode.ForWrite);
 
-      var equationType = nominalStation >= rawStation
-        ? StationEquationType.Increasing
-        : StationEquationType.Decreasing;
       writeAlignment.StationEquations.Add(rawStation, nominalStation, equationType);
 
       return new Dictionary<string, object?>
@@ -290,6 +297,13 @@ public static class AlignmentEditCommands
         ["rawStation"] = rawStation,
         ["nominalStation"] = nominalStation,
         ["equationType"] = equationType.ToString(),
+        ["equations"] = writeAlignment.StationEquations.Cast<StationEquation>().Select(equation => new Dictionary<string, object?>
+        {
+          ["rawStationBack"] = equation.RawStationBack,
+          ["stationBack"] = equation.StationBack,
+          ["stationAhead"] = equation.StationAhead,
+          ["type"] = equation.EquationType.ToString(),
+        }).ToList(),
         ["success"] = true,
       };
     });

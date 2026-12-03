@@ -466,7 +466,7 @@ const SurfaceVolumeCalculateArgsSchema = z.object({
   action: z.literal("volume_calculate"),
   baseSurface: z.string(),
   comparisonSurface: z.string(),
-  method: z.enum(["tin_volume", "average_end_area", "prismoidal"]).optional(),
+  method: z.enum(["tin_volume", "average_end_area", "prismoidal"]).optional().describe("Only tin_volume is computed (the exact difference of the two TIN surfaces); average_end_area and prismoidal are refused. Average end area along an alignment: civil3d_quantity_takeoff action=earthwork_by_sections."),
 });
 
 const SurfaceVolumeReportArgsSchema = z.object({
@@ -1249,7 +1249,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         baseSurface: z.string(),
         comparisonSurface: z.string(),
-        method: z.enum(["tin_volume", "average_end_area", "prismoidal"]).optional(),
+        method: z.enum(["tin_volume", "average_end_area", "prismoidal"]).optional().describe("Only tin_volume is computed (the exact difference of the two TIN surfaces); average_end_area and prismoidal are refused. Average end area along an alignment: civil3d_quantity_takeoff action=earthwork_by_sections."),
       },
       supportedActions: ["volume_calculate"],
       resolveAction: (rawArgs) => ({

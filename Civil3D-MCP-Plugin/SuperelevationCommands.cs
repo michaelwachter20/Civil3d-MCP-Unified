@@ -103,7 +103,8 @@ public static class SuperelevationCommands
   /// Sets the cross slopes at one critical station, adding the station if it isn't one yet. Slopes are percent, as the
   /// table reads them. A road without a median has no inner lanes, so a side's slope goes on whichever segments it has.
   /// <c>setSuperelevationStation</c>: reads <c>alignmentName</c>, <c>station</c> (required), <c>stationType</c> (a
-  /// SuperelevationCriticalStationType name, default Manual) and at least one of <c>leftLaneSlope</c>,
+  /// SuperelevationCriticalStationType name, default Manual), <c>region</c> (entry or exit of the curve; normal crown,
+  /// level crown, reverse crown and full super stations need it, which this didn't pass before) and at least one of <c>leftLaneSlope</c>,
   /// <c>rightLaneSlope</c>, <c>leftShoulderSlope</c>, <c>rightShoulderSlope</c>. Changes the drawing (WriteAsync, one
   /// undo step). CIVIL3D.INVALID_INPUT (bad type, no slope, station off the alignment), CIVIL3D.OBJECT_NOT_FOUND.
   /// </summary>
@@ -116,6 +117,17 @@ public static class SuperelevationCommands
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{typeName}' isn't a critical station type: {string.Join(", ", Enum.GetNames<SuperelevationCriticalStationType>())}.");
     }
+
+    // Normal crown, level crown, reverse crown and full super stations belong to the entry or the exit of a curve: Civil
+    // 3D refuses them without it ("can not be added with ending attainment region type", seen live on 2027).
+    var regionName = PluginRuntime.GetOptionalString(parameters, "region");
+    SuperelevationAttainmentRegionType? region = regionName?.Trim().ToLowerInvariant() switch
+    {
+      null or "" => null,
+      "entry" => SuperelevationAttainmentRegionType.BeginingAttainmentRegion,
+      "exit" => SuperelevationAttainmentRegionType.EndingAttainmentRegion,
+      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"region '{regionName}' must be entry or exit."),
+    };
 
     var slopes = new (string Name, SuperelevationCrossSegmentType[] Segments)[]
     {
@@ -144,7 +156,19 @@ public static class SuperelevationCommands
       alignment.UpgradeOpen();
       var stations = alignment.SuperelevationCriticalStations;
       var added = !stations.IsCriticalStation(station, tolerance);
-      if (added) stations.Add(station, stationType);
+      if (added)
+      {
+        try
+        {
+          if (region is { } attainment) stations.Add(station, stationType, attainment);
+          else stations.Add(station, stationType);
+        }
+        catch (ArgumentException exception)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Civil 3D refused a {stationType} station at {station}{(region == null ? " without a region" : "")}: {exception.Message} Give region entry (before the curve's full super) or exit (after it).");
+        }
+      }
       var critical = stations.GetCriticalStationAt(station, tolerance);
 
       var written = 0;
@@ -181,35 +205,49 @@ public static class SuperelevationCommands
   // checkSuperelevationDesign
   // -------------------------------------------------------------------------
 
-  /// <summary><c>checkSuperelevationDesign</c>: compares each critical station's largest lane cross slope (percent)
-  /// with <c>maxSuperelevation</c> (required, same units, engineer-approved). Reads <c>alignmentName</c>,
-  /// <c>designSpeed</c> (required, echoed only) and <c>checkAttainmentLength</c> / <c>checkRunoffLength</c> (default
-  /// true; both must be false, as the API can't verify them). Read-only. Throws CIVIL3D.INVALID_INPUT (no max),
-  /// CIVIL3D.API_ERROR (length checks asked for, no calculated stations, a station with no lane slope),
-  /// CIVIL3D.OBJECT_NOT_FOUND.</summary>
+  /// <summary>
+  /// <c>checkSuperelevationDesign</c> (read-only) on alignment <c>alignmentName</c> at <c>designSpeed</c> (both
+  /// required; mph in a feet drawing, km/h otherwise), slopes in percent:
+  /// - with <c>maxSuperelevation</c>: each critical station's largest lane cross slope against it;
+  /// - with <c>checkRunoffLength</c>: each transition's runoff (level crown to full super) against AASHTO 2018's
+  ///   L_r = w n1 e_d b_w / Δ (DesignMath.RunoffLength), e_d read at the full-super station;
+  /// - with <c>checkAttainmentLength</c>: each transition's tangent runout (normal crown to level crown) against
+  ///   L_t = (e_NC / e_d) L_r.
+  /// The length checks need <c>laneWidth</c> (drawing units) and take <c>lanesRotated</c> (default 1). A transition
+  /// without the stations a check needs is listed in <c>notChecked</c>, never passed. The length checks used to be
+  /// refused (and their switches defaulted to on, so leaving them out threw); the formula needs only the table Civil 3D
+  /// already calculated (idea from the review of arihov/civil3d-mcp-bridge, MIT). CIVIL3D.INVALID_INPUT (nothing to
+  /// check, no laneWidth for a length check, a speed outside AASHTO's table), CIVIL3D.API_ERROR (no calculated stations,
+  /// a station with no lane slope), CIVIL3D.OBJECT_NOT_FOUND.
+  /// </summary>
   public static Task<object?> CheckSuperelevationDesignAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var designSpeed = PluginRuntime.GetRequiredDouble(parameters, "designSpeed");
-    var maxSuperelevation = PluginRuntime.GetOptionalDouble(parameters, "maxSuperelevation")
-      ?? throw new JsonRpcDispatchException(
-        "CIVIL3D.INVALID_INPUT",
-        "checkSuperelevationDesign requires an engineer-approved 'maxSuperelevation'; the plugin does not assume a design standard.");
-    var checkAttainmentLength = PluginRuntime.GetOptionalBool(parameters, "checkAttainmentLength") ?? true;
-    var checkRunoffLength = PluginRuntime.GetOptionalBool(parameters, "checkRunoffLength") ?? true;
+    var maxSuperelevation = PluginRuntime.GetOptionalDouble(parameters, "maxSuperelevation");
+    var checkAttainmentLength = PluginRuntime.GetOptionalBool(parameters, "checkAttainmentLength") ?? false;
+    var checkRunoffLength = PluginRuntime.GetOptionalBool(parameters, "checkRunoffLength") ?? false;
+    var laneWidth = PluginRuntime.GetOptionalDouble(parameters, "laneWidth");
+    var lanesRotated = PluginRuntime.GetOptionalDouble(parameters, "lanesRotated") ?? 1.0;
+    if (!maxSuperelevation.HasValue && !checkRunoffLength && !checkAttainmentLength)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "Nothing to check: give an engineer-approved maxSuperelevation (percent), and/or checkRunoffLength / checkAttainmentLength with laneWidth.");
+    }
+
+    if ((checkRunoffLength || checkAttainmentLength) && laneWidth is not > 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "The runoff and tangent runout checks need laneWidth, the width of one lane in drawing units (3.6 m, 12 ft), and take lanesRotated (default 1).");
+    }
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var mph = DesignMath.SpeedInMph(CivilObjectUtils.LinearUnits(database));
       var violations = new List<Dictionary<string, object?>>();
-      var passed = true;
-
-      if (checkAttainmentLength || checkRunoffLength)
-      {
-        throw new JsonRpcDispatchException(
-          "CIVIL3D.API_ERROR",
-          "The managed Civil 3D API does not expose enough criteria data to verify attainment or runoff length. Set both checks to false to evaluate only the explicit maximum cross-slope limit.");
-      }
+      var transitions = new List<Dictionary<string, object?>>();
+      var notChecked = new List<Dictionary<string, object?>>();
 
       var rawTable = ReadSuperelevationTable(alignment);
       if (rawTable.Count == 0)
@@ -219,32 +257,124 @@ public static class SuperelevationCommands
           $"Alignment '{alignmentName}' has no calculated superelevation critical stations to check.");
       }
 
-      // Check each station for violations
-      foreach (var row in rawTable)
+      if (maxSuperelevation is { } maximum)
       {
-        var leftSlope = row["leftSlope"] as double?;
-        var rightSlope = row["rightSlope"] as double?;
-        var station = Convert.ToDouble(row["station"]);
-
-        if (!leftSlope.HasValue && !rightSlope.HasValue)
+        foreach (var row in rawTable)
         {
-          throw new JsonRpcDispatchException(
-            "CIVIL3D.API_ERROR",
-            $"No lane cross-slope is defined at station {station} on alignment '{alignmentName}'.");
-        }
+          var leftSlope = row["leftSlope"] as double?;
+          var rightSlope = row["rightSlope"] as double?;
+          var station = Convert.ToDouble(row["station"]);
 
-        if ((leftSlope.HasValue && Math.Abs(leftSlope.Value) > maxSuperelevation)
-          || (rightSlope.HasValue && Math.Abs(rightSlope.Value) > maxSuperelevation))
-        {
-          passed = false;
-          violations.Add(new Dictionary<string, object?>
+          if (!leftSlope.HasValue && !rightSlope.HasValue)
           {
-            ["station"] = station,
-            ["violationType"] = "MAX_SUPERELEVATION_EXCEEDED",
-            ["leftSlope"] = leftSlope,
-            ["rightSlope"] = rightSlope,
-            ["maxAllowed"] = maxSuperelevation,
-          });
+            throw new JsonRpcDispatchException(
+              "CIVIL3D.API_ERROR",
+              $"No lane cross-slope is defined at station {station} on alignment '{alignmentName}'.");
+          }
+
+          if ((leftSlope.HasValue && Math.Abs(leftSlope.Value) > maximum)
+            || (rightSlope.HasValue && Math.Abs(rightSlope.Value) > maximum))
+          {
+            violations.Add(new Dictionary<string, object?>
+            {
+              ["station"] = station,
+              ["violationType"] = "MAX_SUPERELEVATION_EXCEEDED",
+              ["leftSlope"] = leftSlope,
+              ["rightSlope"] = rightSlope,
+              ["maxAllowed"] = maximum,
+            });
+          }
+        }
+      }
+      if (checkRunoffLength || checkAttainmentLength)
+      {
+        foreach (SuperelevationCurve curve in alignment.SuperelevationCurves)
+        {
+          var stations = curve.CriticalStations.Cast<SuperelevationCriticalStation>().ToList();
+          foreach (var region in new[] { SuperelevationTransitionRegionType.In, SuperelevationTransitionRegionType.Out })
+          {
+            var entry = region == SuperelevationTransitionRegionType.In;
+            SuperelevationCriticalStation? Find(SuperelevationCriticalStationType type) =>
+              stations.FirstOrDefault(station => station.StationType == type && station.TransitionRegionType == region);
+            var full = Find(entry ? SuperelevationCriticalStationType.BeginFullSuper : SuperelevationCriticalStationType.EndFullSuper);
+            var level = Find(SuperelevationCriticalStationType.LevelCrown);
+            var normal = Find(entry ? SuperelevationCriticalStationType.EndNormalCrown : SuperelevationCriticalStationType.BeginNormalCrown);
+            var side = entry ? "entry" : "exit";
+            if (full == null || level == null)
+            {
+              notChecked.Add(new Dictionary<string, object?>
+              {
+                ["curveName"] = curve.Name,
+                ["transition"] = side,
+                ["reason"] = "No level crown or full super station in this transition (not calculated, or the curve doesn't reach full super).",
+              });
+              continue;
+            }
+
+            var designSuper = LaneSlopeMagnitude(full);
+            if (designSuper is not > 0)
+            {
+              notChecked.Add(new Dictionary<string, object?> { ["curveName"] = curve.Name, ["transition"] = side, ["reason"] = "No lane slope at the full super station." });
+              continue;
+            }
+
+            var required = DesignMath.RunoffLength(laneWidth!.Value, lanesRotated, designSuper.Value, designSpeed, mph);
+            var runoff = Math.Abs(full.Station - level.Station);
+            var transition = new Dictionary<string, object?>
+            {
+              ["curveName"] = curve.Name,
+              ["transition"] = side,
+              ["designSuperelevation"] = Math.Round(designSuper.Value, 3),
+              ["levelCrownStation"] = level.Station,
+              ["fullSuperStation"] = full.Station,
+              ["runoffLength"] = Math.Round(runoff, 3),
+              ["requiredRunoffLength"] = Math.Round(required, 3),
+            };
+
+            if (checkRunoffLength && runoff < required - 0.005)
+            {
+              violations.Add(new Dictionary<string, object?>
+              {
+                ["station"] = Math.Min(full.Station, level.Station),
+                ["violationType"] = "RUNOFF_TOO_SHORT",
+                ["curveName"] = curve.Name,
+                ["transition"] = side,
+                ["length"] = Math.Round(runoff, 3),
+                ["required"] = Math.Round(required, 3),
+              });
+            }
+
+            if (checkAttainmentLength)
+            {
+              var normalCrown = normal == null ? null : LaneSlopeMagnitude(normal);
+              if (normal == null || normalCrown is not > 0)
+              {
+                notChecked.Add(new Dictionary<string, object?> { ["curveName"] = curve.Name, ["transition"] = side, ["reason"] = "No normal crown station (or slope) for the tangent runout." });
+              }
+              else
+              {
+                var runout = Math.Abs(level.Station - normal.Station);
+                var requiredRunout = DesignMath.TangentRunoutLength(normalCrown.Value, designSuper.Value, required);
+                transition["normalCrownStation"] = normal.Station;
+                transition["tangentRunoutLength"] = Math.Round(runout, 3);
+                transition["requiredTangentRunout"] = Math.Round(requiredRunout, 3);
+                if (runout < requiredRunout - 0.005)
+                {
+                  violations.Add(new Dictionary<string, object?>
+                  {
+                    ["station"] = Math.Min(level.Station, normal.Station),
+                    ["violationType"] = "TANGENT_RUNOUT_TOO_SHORT",
+                    ["curveName"] = curve.Name,
+                    ["transition"] = side,
+                    ["length"] = Math.Round(runout, 3),
+                    ["required"] = Math.Round(requiredRunout, 3),
+                  });
+                }
+              }
+            }
+
+            transitions.Add(transition);
+          }
         }
       }
 
@@ -252,12 +382,32 @@ public static class SuperelevationCommands
       {
         ["alignmentName"] = alignmentName,
         ["designSpeed"] = designSpeed,
+        ["speedUnit"] = mph ? "mph" : "km/h",
         ["maxSuperelevation"] = maxSuperelevation,
-        ["passed"] = passed,
+        ["laneWidth"] = laneWidth,
+        ["lanesRotated"] = checkRunoffLength || checkAttainmentLength ? lanesRotated : null,
+        ["maxRelativeGradientPercent"] = checkRunoffLength || checkAttainmentLength ? DesignMath.MaxRelativeGradientPercent(designSpeed, mph) : null,
+        ["basis"] = checkRunoffLength || checkAttainmentLength ? DesignMath.AashtoBasis + " Runoff L_r = w n1 e_d b_w / Δ (Eq. 3-23), tangent runout L_t = (e_NC / e_d) L_r (Eq. 3-24)." : null,
+        ["passed"] = violations.Count == 0 && notChecked.Count == 0,
         ["violationCount"] = violations.Count,
         ["violations"] = violations,
+        ["transitions"] = transitions,
+        ["notChecked"] = notChecked,
       };
     });
+  }
+
+  /// <summary>The largest lane cross slope magnitude at a critical station, in percent, or null when it has none.</summary>
+  private static double? LaneSlopeMagnitude(SuperelevationCriticalStation station)
+  {
+    var slopes = new[]
+    {
+      TryGetSlopePercent(station, SuperelevationCrossSegmentType.LeftOutLaneCrossSlope),
+      TryGetSlopePercent(station, SuperelevationCrossSegmentType.LeftInLaneCrossSlope),
+      TryGetSlopePercent(station, SuperelevationCrossSegmentType.RightOutLaneCrossSlope),
+      TryGetSlopePercent(station, SuperelevationCrossSegmentType.RightInLaneCrossSlope),
+    }.Where(slope => slope.HasValue).Select(slope => Math.Abs(slope!.Value)).ToList();
+    return slopes.Count == 0 ? null : slopes.Max();
   }
 
   // -------------------------------------------------------------------------

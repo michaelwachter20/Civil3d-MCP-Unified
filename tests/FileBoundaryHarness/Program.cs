@@ -323,6 +323,7 @@ try
 
   // HGL over a network's topology, units, detention sizing and CSV quoting (NetworkMathChecks.cs).
   NetworkMathChecks.Run();
+DesignCheckChecks.Run();
 
   // A section keeps its ends and thins evenly (StationMath.EvenIndices).
   Assert(StationMath.EvenIndices(5, 200).SequenceEqual(new[] { 0, 1, 2, 3, 4 }), "A short section is left alone.");

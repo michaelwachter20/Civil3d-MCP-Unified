@@ -29,6 +29,7 @@ import { SURVEY_DOMAIN_DEFINITION } from "./surveyDomain.js";
  *     workflow action, which therefore declares the capabilities of everything it may do.
  */
 const SurfaceVolumeMethodSchema = z.enum(["tin_volume", "average_end_area", "prismoidal"]);
+const SURFACE_VOLUME_METHOD_NOTE = "Only tin_volume is computed (the exact difference of the two TIN surfaces); average_end_area and prismoidal are refused. Average end area along an alignment: civil3d_quantity_takeoff action=earthwork_by_sections.";
 const WorkflowDataShortcutObjectTypeSchema = z.enum([
   "surface",
   "alignment",
@@ -118,7 +119,7 @@ const canonicalWorkflowInputShape = {
   includeLabels: z.boolean().optional(),
   baseSurface: z.string().optional(),
   comparisonSurface: z.string().optional(),
-  method: SurfaceVolumeMethodSchema.optional(),
+  method: SurfaceVolumeMethodSchema.optional().describe(SURFACE_VOLUME_METHOD_NOTE),
   format: WorkflowVolumeReportFormatSchema.optional(),
   objectType: WorkflowDataShortcutObjectTypeSchema.optional(),
   objectName: z.string().optional(),
@@ -189,7 +190,7 @@ const GradingSurfaceVolumeArgsSchema = z.object({
   action: z.literal("grading_surface_volume"),
   baseSurface: z.string(),
   comparisonSurface: z.string(),
-  method: SurfaceVolumeMethodSchema.optional(),
+  method: SurfaceVolumeMethodSchema.optional().describe(SURFACE_VOLUME_METHOD_NOTE),
 });
 
 const SurfaceComparisonReportArgsSchema = z.object({
@@ -860,7 +861,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         baseSurface: z.string(),
         comparisonSurface: z.string(),
-        method: SurfaceVolumeMethodSchema.optional(),
+        method: SurfaceVolumeMethodSchema.optional().describe(SURFACE_VOLUME_METHOD_NOTE),
       },
       supportedActions: ["grading_surface_volume"],
       resolveAction: (rawArgs) => ({

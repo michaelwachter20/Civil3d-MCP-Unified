@@ -201,7 +201,9 @@ public static class CogoCommands
       ["chord"] = C,
       ["externalDistance"] = E,
       ["middleOrdinate"] = M,
-      ["degree"] = 5729.578 / R, // degree of curve (arc definition)
+      // Degree of curve, arc definition: the angle a 100-unit arc subtends (100-ft stations in a feet drawing).
+      ["degree"] = 5729.578 / R,
+      ["degreeDefinition"] = "arc, per 100 drawing units",
     });
   }
 
@@ -224,7 +226,7 @@ public static class CogoCommands
       ["toY"] = y2,
       ["distance"] = distance,
       ["bearingDegrees"] = bearingDeg,
-      ["bearingDms"] = DecimalToDms(bearingDeg),
+      ["bearingDms"] = DesignMath.AzimuthDms(bearingDeg),
       ["deltaX"] = dx,
       ["deltaY"] = dy,
     };
@@ -243,15 +245,5 @@ public static class CogoCommands
     // atan2(dx, dy) gives angle from North, but we want clockwise
     var deg = atan2Result * 180.0 / Math.PI;
     return ((deg % 360) + 360) % 360;
-  }
-
-  /// <summary>Decimal degrees as DDD°MM'SS.S" text (truncates, so 59.96" can show as 60.0").</summary>
-  private static string DecimalToDms(double degrees)
-  {
-    var d = (int)degrees;
-    var mFrac = (degrees - d) * 60;
-    var m = (int)mFrac;
-    var s = (mFrac - m) * 60;
-    return $"{d:D3}°{m:D2}'{s:00.0}\"";
   }
 }

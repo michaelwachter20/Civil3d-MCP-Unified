@@ -1,0 +1,146 @@
+// Average-end-area earthwork arithmetic behind civil3d_quantity_takeoff earthwork_by_sections
+// (QuantityCommands.QtyEarthworkBySectionsAsync): the cut and fill area between a ground and a design section line,
+// split exactly where the two cross, and the volumes, cumulative totals and mass ordinates between stations. The
+// idea of sampling two surfaces across an alignment, with no sample lines, comes from the review of
+// arihov/civil3d-mcp-bridge (MIT); written for this plugin. No Autodesk types and no drawing access:
+// tests/FileBoundaryHarness compiles and tests this file without Civil 3D.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>The cut and fill area of one cross section, and the offsets both surfaces cover there.</summary>
+public sealed record SectionAreas(double Cut, double Fill, double CoveredFrom, double CoveredTo)
+{
+  /// <summary>The width both lines cover (0 when they don't overlap).</summary>
+  public double CoveredWidth => double.IsNaN(CoveredFrom) ? 0 : CoveredTo - CoveredFrom;
+}
+
+/// <summary>A station's section areas, the input to <see cref="EarthworkMath.AverageEndArea"/>.</summary>
+public sealed record StationAreas(double Station, double CutArea, double FillArea);
+
+/// <summary>One row of an average-end-area table: the section at <paramref name="Station"/> and the volumes from the
+/// previous station to it (0 on the first row), with running totals and the mass ordinate.</summary>
+public sealed record EarthworkRow(
+  double Station, double CutArea, double FillArea, double CutVolume, double FillVolume,
+  double CumulativeCut, double CumulativeFill, double MassOrdinate);
+
+/// <summary>Section areas and average-end-area volumes, in the drawing's units (areas in square units, volumes cubed).</summary>
+public static class EarthworkMath
+{
+  /// <summary>
+  /// The cut and fill area between <paramref name="ground"/> and <paramref name="design"/>, each a list of (offset,
+  /// elevation) along the same section line. Only where both lines exist is counted; between their points both are
+  /// straight. Cut is ground above design, fill design above ground; a segment where they cross is split at the
+  /// crossing, so neither is netted against the other. Both areas are positive.
+  /// </summary>
+  public static SectionAreas Areas(IReadOnlyList<(double Offset, double Elevation)> ground, IReadOnlyList<(double Offset, double Elevation)> design)
+  {
+    var g = Clean(ground);
+    var d = Clean(design);
+    if (g.Count < 2 || d.Count < 2) return new SectionAreas(0, 0, double.NaN, double.NaN);
+    var from = Math.Max(g[0].Offset, d[0].Offset);
+    var to = Math.Min(g[^1].Offset, d[^1].Offset);
+    if (to - from <= 1e-9) return new SectionAreas(0, 0, double.NaN, double.NaN);
+
+    var offsets = g.Select(p => p.Offset).Concat(d.Select(p => p.Offset))
+      .Where(offset => offset > from && offset < to)
+      .Append(from).Append(to)
+      .OrderBy(offset => offset)
+      .ToList();
+
+    double cut = 0, fill = 0;
+    for (var i = 1; i < offsets.Count; i++)
+    {
+      var left = offsets[i - 1];
+      var right = offsets[i];
+      var width = right - left;
+      if (width <= 1e-12) continue;
+      var a = At(d, left) - At(g, left);   // design above ground: + is fill
+      var b = At(d, right) - At(g, right);
+      if (a >= 0 && b >= 0) fill += (a + b) / 2 * width;
+      else if (a <= 0 && b <= 0) cut += -(a + b) / 2 * width;
+      else
+      {
+        // The lines cross inside this segment: two triangles either side of the crossing.
+        var crossing = width * a / (a - b);
+        var first = a * crossing / 2;
+        var second = b * (width - crossing) / 2;
+        if (a > 0) { fill += first; cut += -second; }
+        else { cut += -first; fill += second; }
+      }
+    }
+
+    return new SectionAreas(cut, fill, from, to);
+  }
+
+  /// <summary>
+  /// Average-end-area volumes between consecutive stations (sorted here): (A1 + A2) / 2 times the distance, cut and
+  /// fill apart. The mass ordinate is cumulative cut times <paramref name="cutFactor"/> minus cumulative fill times
+  /// <paramref name="fillFactor"/> (shrink or swell factors, 1 for none): rising where cut is left over, falling where
+  /// fill must be brought in. No curvature correction.
+  /// </summary>
+  public static List<EarthworkRow> AverageEndArea(IReadOnlyList<StationAreas> sections, double cutFactor = 1.0, double fillFactor = 1.0)
+  {
+    var sorted = sections.OrderBy(section => section.Station).ToList();
+    var rows = new List<EarthworkRow>(sorted.Count);
+    double cumulativeCut = 0, cumulativeFill = 0;
+    for (var i = 0; i < sorted.Count; i++)
+    {
+      double cutVolume = 0, fillVolume = 0;
+      if (i > 0)
+      {
+        var length = sorted[i].Station - sorted[i - 1].Station;
+        cutVolume = (sorted[i - 1].CutArea + sorted[i].CutArea) / 2 * length;
+        fillVolume = (sorted[i - 1].FillArea + sorted[i].FillArea) / 2 * length;
+      }
+
+      cumulativeCut += cutVolume;
+      cumulativeFill += fillVolume;
+      rows.Add(new EarthworkRow(sorted[i].Station, sorted[i].CutArea, sorted[i].FillArea, cutVolume, fillVolume,
+        cumulativeCut, cumulativeFill, cumulativeCut * cutFactor - cumulativeFill * fillFactor));
+    }
+
+    return rows;
+  }
+
+  /// <summary>
+  /// The stations to section: <paramref name="start"/>, every <paramref name="interval"/> after it, and
+  /// <paramref name="end"/> (no near-duplicate at the end).
+  /// </summary>
+  public static List<double> Stations(double start, double end, double interval)
+  {
+    var stations = new List<double>();
+    for (var k = 0; ; k++)
+    {
+      var station = start + k * interval;
+      if (station > end - 1e-6) break;
+      stations.Add(station);
+    }
+
+    stations.Add(end);
+    return stations;
+  }
+
+  /// <summary>Points sorted by offset, with exact duplicates of an offset dropped.</summary>
+  private static List<(double Offset, double Elevation)> Clean(IReadOnlyList<(double Offset, double Elevation)> points) =>
+    points.Where(p => !double.IsNaN(p.Elevation) && !double.IsInfinity(p.Elevation))
+      .OrderBy(p => p.Offset)
+      .Aggregate(new List<(double Offset, double Elevation)>(), (list, p) =>
+      {
+        if (list.Count == 0 || p.Offset - list[^1].Offset > 1e-9) list.Add(p);
+        return list;
+      });
+
+  /// <summary>The line's elevation at <paramref name="offset"/>, straight between its points (inside its range).</summary>
+  private static double At(List<(double Offset, double Elevation)> line, double offset)
+  {
+    if (offset <= line[0].Offset) return line[0].Elevation;
+    if (offset >= line[^1].Offset) return line[^1].Elevation;
+    var upper = line.FindIndex(p => p.Offset >= offset);
+    var (o1, e1) = line[upper - 1];
+    var (o2, e2) = line[upper];
+    return e1 + (e2 - e1) * (offset - o1) / (o2 - o1);
+  }
+}

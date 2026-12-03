@@ -31,6 +31,8 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\DeviationMath.cs" Link="DeviationMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\VerificationChecks.cs" Link="VerificationChecks.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\GeoMath.cs" Link="GeoMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\GeometricDesignChecks.cs" Link="GeometricDesignChecks.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\EarthworkMath.cs" Link="EarthworkMath.cs" />
   </ItemGroup>
 
   <ItemGroup>

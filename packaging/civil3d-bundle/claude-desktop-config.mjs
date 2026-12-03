@@ -67,7 +67,13 @@ for (const file of files) {
     process.exit(1);
   }
   config.mcpServers = servers;
-  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-civil3d-mcp.bak`);
+  if (fs.existsSync(file)) {
+    // The copy from before the very first install is kept for good (it used to be overwritten by every later install
+    // or uninstall); the latest state before this change goes to a second copy.
+    const original = `${file}.before-civil3d-mcp.bak`;
+    if (!fs.existsSync(original)) fs.copyFileSync(file, original);
+    fs.copyFileSync(file, `${file}.civil3d-mcp-last.bak`);
+  }
   fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   changed++;
 }

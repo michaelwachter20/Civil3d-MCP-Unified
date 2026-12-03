@@ -61,6 +61,12 @@ const AlignmentDetailResponseSchema = z.object({
   dependentProfiles: z.array(z.string()),
   dependentCorridors: z.array(z.string()),
   isReference: z.boolean(),
+  stationEquations: z.array(z.object({
+    rawStationBack: z.number(),
+    stationBack: z.number(),
+    stationAhead: z.number(),
+    type: z.string(),
+  })).optional(),
 });
 
 const AlignmentStationToPointResponseSchema = z.object({
@@ -115,6 +121,9 @@ const AlignmentReportResponseSchema = z.object({
  * Every argument any `civil3d_alignment` action takes, all optional except `action`: the single input schema MCP
  * clients see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
  */
+/** The offset sign, checked live on 2027 (PointLocation, StationOffset, offset alignments): the AI was never told it. */
+const OFFSET_DESCRIPTION = "Offset from the alignment in drawing units: positive to the RIGHT, negative to the left, looking up-station.";
+
 const canonicalAlignmentInputShape = {
   action: z.enum([
     "list",
@@ -135,7 +144,7 @@ const canonicalAlignmentInputShape = {
   ]),
   name: z.string().optional(),
   station: z.number().optional(),
-  offset: z.number().optional(),
+  offset: z.number().optional().describe(OFFSET_DESCRIPTION),
   x: z.number().optional(),
   y: z.number().optional(),
   points: z.array(Point2DSchema).optional(),
@@ -164,8 +173,9 @@ const canonicalAlignmentInputShape = {
   endRadius: z.number().optional(),
   length: z.number().positive().optional(),
   entityIndex: z.number().int().min(0).optional(),
-  rawStation: z.number().optional(),
-  nominalStation: z.number().optional(),
+  rawStation: z.number().optional().describe("set_station_equation: the back station, where the equation is (as measured along the alignment)"),
+  nominalStation: z.number().optional().describe("set_station_equation: the ahead station, what stationing reads from there on"),
+  direction: z.enum(["increasing", "decreasing"]).optional().describe("set_station_equation: which way stationing counts AFTER the equation (default increasing). An ahead station lower than the back one is still increasing: it is an overlap, not a reversal."),
   offsetName: z.string().optional(),
   side: z.enum(["left", "right"]).optional(),
   startStation: z.number().optional(),
@@ -187,7 +197,7 @@ const AlignmentStationToPointArgsSchema = z.object({
   action: z.literal("station_to_point"),
   name: z.string(),
   station: z.number(),
-  offset: z.number().optional(),
+  offset: z.number().optional().describe(OFFSET_DESCRIPTION),
 });
 
 const AlignmentPointToStationArgsSchema = z.object({
@@ -274,11 +284,17 @@ const AlignmentDeleteEntityArgsSchema = z.object({
   entityIndex: z.number().int().min(0),
 });
 
+/**
+ * `set_station_equation`: back station `rawStation`, ahead station `nominalStation`, and `direction`, the way stationing
+ * counts after the equation (default increasing). It used to be decreasing whenever the ahead station was lower than
+ * the back one, so an ordinary overlap equation (back 10+50 = ahead 10+00) made stationing count down from there on.
+ */
 const AlignmentSetStationEquationArgsSchema = z.object({
   action: z.literal("set_station_equation"),
   name: z.string(),
   rawStation: z.number(),
   nominalStation: z.number(),
+  direction: z.enum(["increasing", "decreasing"]).optional(),
 });
 
 const AlignmentGetStationOffsetArgsSchema = z.object({
@@ -292,7 +308,7 @@ const AlignmentOffsetCreateArgsSchema = z.object({
   action: z.literal("offset_create"),
   name: z.string(),
   offsetName: z.string(),
-  offset: z.number(),
+  offset: z.number().describe(OFFSET_DESCRIPTION),
   style: z.string().optional(),
   layer: z.string().optional(),
   labelSet: z.string().optional(),
@@ -595,6 +611,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
           alignmentName: args.name,
           rawStation: args.rawStation,
           nominalStation: args.nominalStation,
+          direction: args.direction ?? "increasing",
         }),
       ),
     },
@@ -690,7 +707,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         alignmentName: z.string(),
         interval: z.number().positive().optional(),
-        offset: z.number().optional(),
+        offset: z.number().optional().describe(OFFSET_DESCRIPTION),
         maximumSamples: z.number().int().positive().max(200).optional(),
       },
       supportedActions: ["report"],
@@ -778,11 +795,12 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_alignment_set_station_equation",
       displayName: "Civil 3D Alignment Set Station Equation",
-      description: "Adds a station equation to a Civil 3D alignment, allowing the nominal station to differ from the raw measured station.",
+      description: "Adds a station equation to a Civil 3D alignment: at back station rawStation, stationing reads nominalStation (the ahead station) and counts in direction (default increasing, also when the ahead station is lower: an overlap).",
       inputShape: {
         alignmentName: z.string(),
         rawStation: z.number(),
         nominalStation: z.number(),
+        direction: z.enum(["increasing", "decreasing"]).optional(),
       },
       supportedActions: ["set_station_equation"],
       resolveAction: (rawArgs) => ({
@@ -792,6 +810,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
           name: rawArgs.alignmentName,
           rawStation: rawArgs.rawStation,
           nominalStation: rawArgs.nominalStation,
+          direction: rawArgs.direction,
         },
       }),
     },
@@ -822,7 +841,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         alignmentName: z.string(),
         offsetName: z.string(),
-        offset: z.number(),
+        offset: z.number().describe(OFFSET_DESCRIPTION),
         style: z.string().optional(),
         layer: z.string().optional(),
         labelSet: z.string().optional(),

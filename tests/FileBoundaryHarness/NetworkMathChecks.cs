@@ -60,11 +60,10 @@ public static class NetworkMathChecks
 
   private static void CheckUnits()
   {
-    // The rough minimum radius is the same curve in either system: 50 km/h (31.07 mph) gives about 166.7 m.
-    var metric = DesignMath.RoughMinimumRadius(50, "meters");
-    var feet = DesignMath.RoughMinimumRadius(50 / 1.609344, "feet");
-    Assert(Math.Abs(metric - 2500.0 / 15.0) < 1e-9, $"Metric rough minimum radius is V²/15: {metric}.");
-    Assert(Math.Abs(feet * 0.3048 - metric) / metric < 0.01, $"mph and feet give the same radius: {feet * 0.3048} m vs {metric} m.");
+    // The minimum radius follows the drawing's units: 80 km/h in metres, 50 mph in feet (AASHTO's own values are
+    // checked in DesignCheckChecks). It used to be a "rough" V²/15, about twice AASHTO's.
+    Assert(Math.Abs(DesignMath.MinimumRadius(80, "meters", 8) - 229.06) < 0.01, $"80 km/h: {DesignMath.MinimumRadius(80, "meters", 8)} m.");
+    Assert(Math.Abs(DesignMath.MinimumRadius(50, "feet", 8) - 757.58) < 0.01, $"50 mph: {DesignMath.MinimumRadius(50, "feet", 8)} ft.");
     Assert(DesignMath.SpeedUnit("feet") == "mph" && DesignMath.SpeedUnit("meters") == "km/h", "Design speed unit follows the drawing.");
 
     // Detention: (Qin - Qout) t 60, half for the triangular hydrograph; the orifice from Q = Cd A sqrt(2 g h).

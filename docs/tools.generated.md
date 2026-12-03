@@ -2,7 +2,7 @@
 
 Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 
-- Catalog entries: 209
+- Catalog entries: 210
 - Domains: 31
 
 | Tool | Domain | Operations | Plugin methods | Safe retry |
@@ -147,6 +147,7 @@ Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 | `civil3d_qc_report_generate` | qc | — | qcReportGenerate | no |
 | `civil3d_qty_alignment_lengths` | quantity_takeoff | — | qtyAlignmentLengths | yes |
 | `civil3d_qty_corridor_volumes` | quantity_takeoff | — | qtyCorridorVolumes | yes |
+| `civil3d_qty_earthwork_by_sections` | quantity_takeoff | — | qtyEarthworkBySections | yes |
 | `civil3d_qty_earthwork_summary` | quantity_takeoff | — | qtyEarthworkSummary | yes |
 | `civil3d_qty_export_to_csv` | quantity_takeoff | — | qtyExportToCsv | no |
 | `civil3d_qty_material_lists` | quantity_takeoff | — | qtyMaterialListGet | yes |
@@ -155,7 +156,7 @@ Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 | `civil3d_qty_point_count_by_group` | quantity_takeoff | — | qtyPointCountByGroup | yes |
 | `civil3d_qty_pressure_network_lengths` | quantity_takeoff | — | qtyPressureNetworkLengths | yes |
 | `civil3d_qty_surface_volume` | quantity_takeoff | — | qtySurfaceVolume | yes |
-| `civil3d_quantity_takeoff` | quantity_takeoff | surface_volume, pipe_network_lengths, pressure_network_lengths, parcel_areas, alignment_lengths, point_count_by_group, export_to_csv, earthwork_summary, corridor_volumes, material_lists | qtySurfaceVolume, qtyPipeNetworkLengths, qtyPressureNetworkLengths, qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv, qtyEarthworkSummary, qtyCorridorVolumes, qtyMaterialListGet | no |
+| `civil3d_quantity_takeoff` | quantity_takeoff | surface_volume, pipe_network_lengths, pressure_network_lengths, parcel_areas, alignment_lengths, point_count_by_group, export_to_csv, earthwork_summary, earthwork_by_sections, corridor_volumes, material_lists | qtySurfaceVolume, qtyPipeNetworkLengths, qtyPressureNetworkLengths, qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv, qtyEarthworkSummary, qtyEarthworkBySections, qtyCorridorVolumes, qtyMaterialListGet | no |
 | `civil3d_report` | report | list, page | — | yes |
 | `acad_command` | scripting | — | runAcadCommand | no |
 | `civil3d_execute` | scripting | — | executeCode | no |

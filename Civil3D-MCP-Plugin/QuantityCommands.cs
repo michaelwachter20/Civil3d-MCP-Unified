@@ -1,7 +1,7 @@
 // Quantity takeoff on the open drawing: surface-to-surface volumes, gravity and pressure pipe lengths, parcel areas,
 // alignment lengths, point counts per point group, and a CSV export of several of these.
 // JSON-RPC methods (CommandDispatcher.cs): qtySurfaceVolume, qtyPipeNetworkLengths, qtyPressureNetworkLengths,
-// qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv and qtyEarthworkSummary serve
+// qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv, qtyEarthworkSummary and qtyEarthworkBySections serve
 // civil3d_quantity_takeoff (src/tools/domains/quantityTakeoffDomain.ts), as do qtyCorridorVolumes and
 // qtyMaterialListGet (its corridor_volumes and material_lists): they read the QTO material lists of the sample-line
 // groups on a corridor's alignments (CostEstimationCommands reuses CorridorMaterialLists for corridor pay items).
@@ -14,6 +14,7 @@ using System.Collections;
 using System.Text;
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.ApplicationServices;
 using Autodesk.Civil.DatabaseServices;
 using AcDbObject = Autodesk.AutoCAD.DatabaseServices.DBObject;
@@ -885,6 +886,151 @@ public static class QuantityCommands
         ["note"] = "Exact whole-surface TinVolumeSurface quantities; station breakdown is not exposed by this API path.",
       };
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // qtyEarthworkBySections
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// Average-end-area earthwork along alignment <c>alignmentName</c> between <c>baseSurface</c> (existing ground) and
+  /// <c>designSurface</c> (all required), with no sample lines: at <c>startStation</c> (default the alignment's start),
+  /// every <c>interval</c> (required, drawing units) and <c>endStation</c> (default its end), a section line from
+  /// <c>leftWidth</c> left to <c>rightWidth</c> right (both required) is sampled on each surface exactly
+  /// (SampleElevations gives every triangle edge it crosses), and EarthworkMath turns the two lines into cut and fill
+  /// areas and the volumes between stations. <c>cutFactor</c> and <c>fillFactor</c> (default 1) weight the mass
+  /// ordinate. Rows come back with <c>includeStations</c> (default true). Read-only, nothing is created.
+  /// An independent check on a TIN volume (qtyEarthworkSummary): the two differ by the method and by the swath.
+  /// CIVIL3D.INVALID_INPUT (missing or bad values, the same surface twice, a volume or other non-TIN/grid surface, an
+  /// alignment with station equations, more than 5,000 stations), CIVIL3D.OBJECT_NOT_FOUND.
+  /// </summary>
+  public static Task<object?> QtyEarthworkBySectionsAsync(JsonObject? parameters)
+  {
+    var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
+    var baseSurfaceName = PluginRuntime.GetRequiredString(parameters, "baseSurface");
+    var designSurfaceName = PluginRuntime.GetRequiredString(parameters, "designSurface");
+    var interval = PluginRuntime.GetRequiredDouble(parameters, "interval");
+    var leftWidth = PluginRuntime.GetRequiredDouble(parameters, "leftWidth");
+    var rightWidth = PluginRuntime.GetRequiredDouble(parameters, "rightWidth");
+    var startStation = PluginRuntime.GetOptionalDouble(parameters, "startStation");
+    var endStation = PluginRuntime.GetOptionalDouble(parameters, "endStation");
+    var cutFactor = PluginRuntime.GetOptionalDouble(parameters, "cutFactor") ?? 1.0;
+    var fillFactor = PluginRuntime.GetOptionalDouble(parameters, "fillFactor") ?? 1.0;
+    var includeStations = PluginRuntime.GetOptionalBool(parameters, "includeStations") ?? true;
+    if (interval <= 0 || leftWidth < 0 || rightWidth < 0 || leftWidth + rightWidth <= 0 || cutFactor <= 0 || fillFactor <= 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "interval must be above 0, leftWidth and rightWidth 0 or more (not both 0), and cutFactor / fillFactor above 0.");
+    }
+
+    // Taken here: the main-thread callback doesn't see the request's context.
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      if (alignment.StationEquations.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Alignment '{alignment.Name}' has station equations; sections by station aren't supported on it yet (the stations would be ambiguous). Use an alignment without equations, or sample lines and QTO.");
+      }
+
+      var baseSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, baseSurfaceName, OpenMode.ForRead);
+      var designSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, designSurfaceName, OpenMode.ForRead);
+      CivilObjectUtils.RequireDifferentSurfaces(baseSurface, designSurface);
+      var from = startStation ?? alignment.StartingStation;
+      var to = endStation ?? alignment.EndingStation;
+      if (from < alignment.StartingStation - 1e-6 || to > alignment.EndingStation + 1e-6 || to - from <= 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Stations {from:F3} to {to:F3} must run forward within the alignment ({alignment.StartingStation:F3} to {alignment.EndingStation:F3}).");
+      }
+
+      var stations = EarthworkMath.Stations(from, to, interval);
+      if (stations.Count > 5000)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"That is {stations.Count} sections; use a larger interval or a shorter range (5,000 at most).");
+      }
+
+      var sections = new List<StationAreas>(stations.Count);
+      var partial = new List<double>();
+      var swath = leftWidth + rightWidth;
+      foreach (var station in stations)
+      {
+        cancellation.ThrowIfCancellationRequested();
+        double lx = 0, ly = 0, rx = 0, ry = 0;
+        alignment.PointLocation(station, -leftWidth, ref lx, ref ly);
+        alignment.PointLocation(station, rightWidth, ref rx, ref ry);
+        var left = new Point3d(lx, ly, 0);
+        var right = new Point3d(rx, ry, 0);
+        var areas = EarthworkMath.Areas(SectionLine(baseSurface, left, right, leftWidth), SectionLine(designSurface, left, right, leftWidth));
+        if (areas.CoveredWidth < swath - Math.Max(0.01, swath * 1e-4)) partial.Add(station);
+        sections.Add(new StationAreas(station, areas.Cut, areas.Fill));
+      }
+
+      var rows = EarthworkMath.AverageEndArea(sections, cutFactor, fillFactor);
+      var last = rows[^1];
+      return new Dictionary<string, object?>
+      {
+        ["alignmentName"] = alignment.Name,
+        ["baseSurface"] = baseSurface.Name,
+        ["designSurface"] = designSurface.Name,
+        ["method"] = "average_end_area",
+        ["startStation"] = from,
+        ["endStation"] = to,
+        ["interval"] = interval,
+        ["leftWidth"] = leftWidth,
+        ["rightWidth"] = rightWidth,
+        ["sectionCount"] = rows.Count,
+        ["totalCut"] = last.CumulativeCut,
+        ["totalFill"] = last.CumulativeFill,
+        ["cutFactor"] = cutFactor,
+        ["fillFactor"] = fillFactor,
+        ["adjustedNet"] = last.MassOrdinate,
+        ["volumeUnits"] = CivilObjectUtils.VolumeUnits(database),
+        ["partialSections"] = partial.Count,
+        ["partialSectionStations"] = partial.Take(50).ToList(),
+        ["note"] = (partial.Count > 0
+          ? $"{partial.Count} section(s) aren't covered by both surfaces across the whole width; only the covered part is counted. "
+          : string.Empty)
+          + "Average end area between sections, no curvature correction; a TIN volume (earthwork_summary) of the same ground differs by the method and the swath.",
+        ["stations"] = includeStations
+          ? rows.Select(row => new Dictionary<string, object?>
+            {
+              ["station"] = Math.Round(row.Station, 4),
+              ["cutArea"] = Math.Round(row.CutArea, 4),
+              ["fillArea"] = Math.Round(row.FillArea, 4),
+              ["cutVolume"] = Math.Round(row.CutVolume, 3),
+              ["fillVolume"] = Math.Round(row.FillVolume, 3),
+              ["cumulativeCut"] = Math.Round(row.CumulativeCut, 3),
+              ["cumulativeFill"] = Math.Round(row.CumulativeFill, 3),
+              ["massOrdinate"] = Math.Round(row.MassOrdinate, 3),
+            }).ToList()
+          : null,
+      };
+    });
+  }
+
+  /// <summary>
+  /// A surface's elevations along the section line from <paramref name="left"/> to <paramref name="right"/>, as (offset
+  /// from the alignment, elevation): negative left. TIN and grid surfaces give a point at every edge they cross; any
+  /// other kind (a volume surface) is refused.
+  /// </summary>
+  private static List<(double Offset, double Elevation)> SectionLine(CivilSurface surface, Point3d left, Point3d right, double leftWidth)
+  {
+    var points = surface switch
+    {
+      TinSurface tin => tin.SampleElevations(left, right),
+      GridSurface grid => grid.SampleElevations(left, right),
+      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Surface '{surface.Name}' is a {surface.GetType().Name}: sections need a TIN or grid surface (existing ground, finished grade or a corridor surface)."),
+    };
+    var line = new List<(double Offset, double Elevation)>(points.Count);
+    foreach (Point3d point in points)
+    {
+      line.Add((new Point2d(point.X, point.Y).GetDistanceTo(new Point2d(left.X, left.Y)) - leftWidth, point.Z));
+    }
+
+    return line;
   }
 
   // -------------------------------------------------------------------------

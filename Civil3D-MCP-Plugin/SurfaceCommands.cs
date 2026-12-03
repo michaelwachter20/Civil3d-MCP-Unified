@@ -521,14 +521,22 @@ public static class SurfaceCommands
   // ─── New analysis methods ───────────────────────────────────────────────
 
   /// <summary>
-  /// Same volumes as ComputeSurfaceVolumeAsync, with the surface names and <c>method</c> in the answer. The method
-  /// (tin_volume, average_end_area, prismoidal) is only echoed: the value always comes from a TIN volume surface.
+  /// Same volumes as ComputeSurfaceVolumeAsync, with the surface names and <c>method</c> in the answer. Only
+  /// tin_volume is computed here (a TIN volume surface, the exact difference of the two surfaces). average_end_area and
+  /// prismoidal used to be accepted and echoed while the number was still the TIN volume, so the answer named a method
+  /// it hadn't used; they are now refused (CIVIL3D.INVALID_INPUT) with where average end area is computed
+  /// (civil3d_quantity_takeoff earthwork_by_sections, QuantityCommands.QtyEarthworkBySectionsAsync).
   /// </summary>
   public static Task<object?> CalculateSurfaceVolumeAsync(JsonObject? parameters)
   {
     var baseSurfaceName = PluginRuntime.GetRequiredString(parameters, "baseSurface");
     var comparisonSurfaceName = PluginRuntime.GetRequiredString(parameters, "comparisonSurface");
     var method = PluginRuntime.GetOptionalString(parameters, "method") ?? "tin_volume";
+    if (!string.Equals(method, "tin_volume", StringComparison.OrdinalIgnoreCase))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"method '{method}' isn't computed by a surface-to-surface volume: it is always the TIN volume (method tin_volume). For average end area along an alignment, use civil3d_quantity_takeoff action=earthwork_by_sections.");
+    }
 
     return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {

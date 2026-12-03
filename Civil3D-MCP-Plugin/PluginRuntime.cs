@@ -1,6 +1,7 @@
 // The plugin's request runtime, between the TCP listener and the handlers.
 // Lifecycle: PluginEntry.TurnOn (C3DMCPSTART, the ribbon toggle, CIVIL3D_MCP_AUTOSTART) calls StartServer, which
-// starts RpcTcpServer on 127.0.0.1:8080 and a 30 s timer that logs long calls; TurnOff and plugin unload call
+// starts RpcTcpServer on the first free port of 127.0.0.1:8080-8089 (one session per Civil 3D window) and a 30 s
+// timer that logs long calls; TurnOff and plugin unload call
 // StopServer. RpcTcpServer hands each request's text to HandleRawRequestAsync, which checks the JSON-RPC envelope,
 // sets the per-request context (method, id, cancellation, expected drawing) in AsyncLocals, calls
 // CommandDispatcher.DispatchAsync and turns the result or exception into the JSON-RPC answer (JsonRpcProtocol).

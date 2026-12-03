@@ -36,13 +36,18 @@ const canonicalQcInputShape = {
   ]),
   exampleLimit: z.number().int().min(0).max(200).optional(),
   name: z.string().optional(),
-  designSpeed: z.number().optional().describe("check_alignment: mph in a drawing in feet, km/h otherwise"),
+  designSpeed: z.number().optional().describe("check_alignment, check_profile: design speed, mph in a drawing in feet, km/h otherwise"),
+  maxSuperelevation: z.number().optional().describe("check_alignment: maximum superelevation in PERCENT for the AASHTO minimum radius (default 8)"),
+  minReverseTangent: z.number().optional().describe("check_alignment: shortest tangent allowed between reverse curves, drawing units"),
+  brokenBackSeconds: z.number().optional().describe("check_alignment: broken-back guideline in seconds of travel (default 6)"),
   checkTangents: z.boolean().optional(),
   checkCurves: z.boolean().optional(),
   checkSpirals: z.boolean().optional(),
   alignmentName: z.string().optional(),
   profileName: z.string().optional(),
-  maxGrade: z.number().optional(),
+  maxGrade: z.number().optional().describe("check_profile: steepest grade allowed, in PERCENT (6 for 6 %)"),
+  minGrade: z.number().optional().describe("check_profile: flattest tangent grade allowed for drainage, in PERCENT (0.5 for 0.5 %)"),
+  maxGradeBreak: z.number().optional().describe("check_profile: largest grade change allowed without a vertical curve, in PERCENT (default 0.5)"),
   minKValue: z.number().optional(),
   minCover: z.number().optional(),
   maxSlope: z.number().optional(),
@@ -73,28 +78,40 @@ const QcAuditDrawingArgsSchema = z.object({
 });
 
 /**
- * `check_alignment`: zero-length or invalid entities, and with `designSpeed` (mph in a drawing in feet, km/h
- * otherwise) curves under a rough minimum radius (a sanity check, not a design check). Findings carry `speedUnit`.
+ * `check_alignment`: zero-length or invalid lines, curves and spirals, read per sub-entity. With `designSpeed` (mph in
+ * a drawing in feet, km/h otherwise): curves under AASHTO 2018's minimum radius at `maxSuperelevation` percent
+ * (default 8) and broken-back curves (a tangent between same-direction curves shorter than `brokenBackSeconds`,
+ * default 6, of travel). With `minReverseTangent`: short tangents between reverse curves. The answer's `criteria`
+ * says what was checked and on what basis.
  */
 const QcAlignmentArgsSchema = z.object({
   action: z.literal("check_alignment"),
   name: z.string(),
   designSpeed: z.number().positive().optional(),
+  maxSuperelevation: z.number().min(0).max(16).optional(),
+  minReverseTangent: z.number().nonnegative().optional(),
+  brokenBackSeconds: z.number().positive().max(30).optional(),
   checkTangents: z.boolean().optional(),
   checkCurves: z.boolean().optional(),
   checkSpirals: z.boolean().optional(),
 });
 
 /**
- * `check_profile`: grades above `maxGrade` and vertical curves with K below `minKValue`. The plugin compares grades
- * as the API gives them, a fraction, so 6 % is `maxGrade: 0.06`, not 6.
+ * `check_profile`, grades in PERCENT (6 for 6 %; it used to be a fraction, which nothing told the AI, so 6 found
+ * nothing): grades above `maxGrade`, tangents flatter than `minGrade` (drainage), vertical curves with K below
+ * `minKValue`, with `designSpeed` curves shorter than AASHTO's minimum (0.6 V m, 3 V ft), and tangents meeting with a
+ * grade change above `maxGradeBreak` (default 0.5) and no vertical curve. A ground (EG) profile skips the minimum
+ * grade and grade breaks.
  */
 const QcProfileArgsSchema = z.object({
   action: z.literal("check_profile"),
   alignmentName: z.string(),
   profileName: z.string(),
-  maxGrade: z.number().positive().optional(),
+  maxGrade: z.number().positive().max(100).optional(),
+  minGrade: z.number().nonnegative().max(100).optional(),
+  maxGradeBreak: z.number().nonnegative().max(100).optional(),
   minKValue: z.number().positive().optional(),
+  designSpeed: z.number().positive().optional(),
 });
 
 /** `check_corridor`: checks one corridor by name (qcCheckCorridor); no limits to pass. */
@@ -178,6 +195,9 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("qcCheckAlignment", {
           name: args.name,
           designSpeed: args.designSpeed ?? null,
+          maxSuperelevation: args.maxSuperelevation ?? null,
+          minReverseTangent: args.minReverseTangent ?? null,
+          brokenBackSeconds: args.brokenBackSeconds ?? null,
           checkTangents: args.checkTangents ?? true,
           checkCurves: args.checkCurves ?? true,
           checkSpirals: args.checkSpirals ?? true,
@@ -196,8 +216,11 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("qcCheckProfile", {
           alignmentName: args.alignmentName,
           profileName: args.profileName,
-          maxGrade: args.maxGrade ?? null,
+          maxGradePercent: args.maxGrade ?? null,
+          minGradePercent: args.minGrade ?? null,
+          maxGradeBreakPercent: args.maxGradeBreak ?? null,
           minKValue: args.minKValue ?? null,
+          designSpeed: args.designSpeed ?? null,
         }),
       ),
     },
@@ -292,10 +315,13 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_check_alignment",
       displayName: "Civil 3D QC Check Alignment",
-      description: "Runs QC checks on a Civil 3D alignment.",
+      description: "Checks a Civil 3D alignment: zero-length or invalid pieces, and with designSpeed AASHTO 2018 minimum radius and broken-back curves; with minReverseTangent short tangents between reverse curves.",
       inputShape: {
         name: z.string(),
         designSpeed: z.number().positive().optional().describe("mph in a drawing in feet, km/h otherwise"),
+        maxSuperelevation: z.number().min(0).max(16).optional().describe("maximum superelevation in PERCENT for the minimum radius (default 8)"),
+        minReverseTangent: z.number().nonnegative().optional().describe("shortest tangent allowed between reverse curves, drawing units"),
+        brokenBackSeconds: z.number().positive().max(30).optional().describe("broken-back guideline in seconds of travel (default 6)"),
         checkTangents: z.boolean().optional(),
         checkCurves: z.boolean().optional(),
         checkSpirals: z.boolean().optional(),
@@ -307,6 +333,9 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
           action: "check_alignment",
           name: rawArgs.name,
           designSpeed: rawArgs.designSpeed,
+          maxSuperelevation: rawArgs.maxSuperelevation,
+          minReverseTangent: rawArgs.minReverseTangent,
+          brokenBackSeconds: rawArgs.brokenBackSeconds,
           checkTangents: rawArgs.checkTangents,
           checkCurves: rawArgs.checkCurves,
           checkSpirals: rawArgs.checkSpirals,
@@ -316,12 +345,15 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_check_profile",
       displayName: "Civil 3D QC Check Profile",
-      description: "Runs QC checks on a Civil 3D profile.",
+      description: "Checks a Civil 3D profile, grades in PERCENT: steepest and flattest grades, K values, with designSpeed AASHTO's minimum vertical curve length, and grade breaks without a vertical curve.",
       inputShape: {
         alignmentName: z.string(),
         profileName: z.string(),
-        maxGrade: z.number().positive().optional(),
+        maxGrade: z.number().positive().max(100).optional().describe("steepest grade allowed, in PERCENT (6 for 6 %)"),
+        minGrade: z.number().nonnegative().max(100).optional().describe("flattest tangent grade allowed for drainage, in PERCENT"),
+        maxGradeBreak: z.number().nonnegative().max(100).optional().describe("largest grade change allowed without a vertical curve, in PERCENT (default 0.5)"),
         minKValue: z.number().positive().optional(),
+        designSpeed: z.number().positive().optional().describe("mph in a drawing in feet, km/h otherwise"),
       },
       supportedActions: ["check_profile"],
       resolveAction: (rawArgs) => ({
@@ -331,7 +363,10 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
           alignmentName: rawArgs.alignmentName,
           profileName: rawArgs.profileName,
           maxGrade: rawArgs.maxGrade,
+          minGrade: rawArgs.minGrade,
+          maxGradeBreak: rawArgs.maxGradeBreak,
           minKValue: rawArgs.minKValue,
+          designSpeed: rawArgs.designSpeed,
         },
       }),
     },
