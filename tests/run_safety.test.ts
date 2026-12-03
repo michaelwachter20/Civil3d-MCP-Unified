@@ -314,6 +314,25 @@ describe("the AI can look at the drawing", () => {
   });
 });
 
+describe("a request that keeps nothing leaves the drawing unmarked", () => {
+  it("puts DBMOD back after a query, a preview and a picture, only when nothing new is left", () => {
+    const engine = plugin("ScriptEngine.cs");
+    expect(engine).toContain("var markGuard = write && !preview ? null : ModifiedMarkGuard.Remember(database);");
+    expect(engine.indexOf("markGuard?.RestoreIfNothingKept();")).toBeGreaterThan(engine.indexOf("transaction.Abort();"));
+    expect(plugin("ViewImageCommands.cs")).toContain("markGuard.RestoreIfNothingKept();");
+    const guard = plugin("ScriptChangeList.cs");
+    expect(guard).toContain("if (!NothingLeft()) return false;");
+    expect(guard).toContain("Civil3DCompatibility.TrySetDrawingModifiedFlag(_database, before)");
+  });
+
+  it("keeps the native lookup inside the compatibility boundary", () => {
+    expect(plugin("Civil3DCompatibility.cs")).toContain('"?acdbSetDbmod@@YAHPEAVAcDbDatabase@@H@Z"');
+    for (const file of ["ScriptChangeList.cs", "ScriptEngine.cs", "ViewImageCommands.cs"]) {
+      expect(plugin(file)).not.toMatch(/NativeLibrary|GetDelegateForFunctionPointer/);
+    }
+  });
+});
+
 describe("compile errors come with hints", () => {
   it("adds hints for missing members and namespaces without reflection", () => {
     const hints = plugin("ScriptCompileHints.cs");

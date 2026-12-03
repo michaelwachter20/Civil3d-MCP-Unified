@@ -264,6 +264,8 @@ internal static class ScriptEngine
     var database = document.Database;
 
     using DocumentLock? documentLock = lockDocument ? document.LockDocument() : null;
+    // A run that keeps nothing (query, preview) must not leave the drawing marked modified (ModifiedMarkGuard).
+    var markGuard = write && !preview ? null : ModifiedMarkGuard.Remember(database);
     using var viewChanges = ViewFollower.Track(database);
     // What the write (or preview) did, read from the drawing (ScriptChangeList); started before the transaction.
     using var changeList = write ? ScriptChangeList.Start(database) : null;
@@ -304,6 +306,7 @@ internal static class ScriptEngine
         // A preview's new objects exist only in the open transaction: describe them before it is aborted.
         if (preview) changes = changeList?.DescribeOpenTransaction(transaction, changeItems);
         transaction.Abort();
+        markGuard?.RestoreIfNothingKept();
       }
 
       return new ScriptRunResult(json, context.Output.ToList(), write && !preview, stopwatch.ElapsedMilliseconds, compiled.Warnings, false,

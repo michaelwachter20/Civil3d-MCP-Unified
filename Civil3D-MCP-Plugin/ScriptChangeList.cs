@@ -343,3 +343,126 @@ internal sealed class ScriptChangeList : IDisposable
     };
   }
 }
+
+/// <summary>
+/// Keeps a request that must keep nothing (a civil3d_query run, a preview, a view picture) from leaving the drawing
+/// marked as modified. AutoCAD raises DBMOD for a rolled-back transaction or a plot too (seen live: 0 to 1 after a
+/// preview, then 5 after a picture); the drawing would then ask to be saved, and a write with requireSaved would be
+/// refused, although nothing changed. Remember before the request; RestoreIfNothingKept afterwards puts DBMOD back to
+/// its earlier value (never below it, so the user's own unsaved work stays marked) when no object the request created
+/// is still in the drawing. Main thread only; never throws.
+/// </summary>
+internal sealed class ModifiedMarkGuard
+{
+  private const long MaxHandleScan = 1_000_000;
+  private readonly Database _database;
+  private readonly int? _before;
+  private readonly long _firstNewHandle;
+
+  private ModifiedMarkGuard(Database database, int? before, long firstNewHandle)
+  {
+    _database = database;
+    _before = before;
+    _firstNewHandle = firstNewHandle;
+  }
+
+  /// <summary>Notes DBMOD and the handle seed of the active drawing before the request.</summary>
+  public static ModifiedMarkGuard Remember(Database database)
+  {
+    long seed = 0;
+    try { seed = database.Handseed.Value; } catch (Exception) { }
+    return new ModifiedMarkGuard(database, ReadDbmod(), seed);
+  }
+
+  /// <summary>Puts DBMOD back when it rose during the request and nothing new is left; true when it did.</summary>
+  public bool RestoreIfNothingKept()
+  {
+    try
+    {
+      if (_before is not int before || ReadDbmod() is not int now || now == before) return false;
+      if (!NothingLeft()) return false;
+      var restored = Civil3DCompatibility.TrySetDrawingModifiedFlag(_database, before);
+      if (restored) PluginLog.Info("ModifiedMarkGuard", $"Put DBMOD back from {now} to {before}: the request kept nothing.");
+      return restored;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  private static int? ReadDbmod()
+  {
+    try
+    {
+      return Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("DBMOD"), System.Globalization.CultureInfo.InvariantCulture);
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>
+  /// True when no object created since the start is still in the drawing. A new handle that isn't marked erased isn't
+  /// enough: after an aborted transaction a sub-object (a 3D polyline's end marker) can keep a live-looking id while
+  /// its owner is gone. So an object counts only when it opens, isn't erased, and its owner still holds it. Any doubt
+  /// counts as left, so a doubt never clears the mark.
+  /// </summary>
+  private bool NothingLeft()
+  {
+    var seedNow = _database.Handseed.Value;
+    if (seedNow - _firstNewHandle > MaxHandleScan) return false;
+    using var reader = _database.TransactionManager.StartOpenCloseTransaction();
+    for (var value = _firstNewHandle; value < seedNow; value++)
+    {
+      if (StillThere(reader, value, depth: 0)) return false;
+    }
+
+    reader.Commit();
+    return true;
+  }
+
+  private bool StillThere(Transaction reader, long handle, int depth)
+  {
+    ObjectId id;
+    try
+    {
+      if (!_database.TryGetObjectId(new Handle(handle), out id) || id.IsNull || id.IsErased) return false;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+
+    try
+    {
+      var opened = reader.GetObject(id, OpenMode.ForRead, true, true);
+      if (opened == null || opened.IsErased) return false;
+      var owner = opened.OwnerId;
+      if (owner.IsNull || owner.Database != _database) return true;
+      if (owner.Handle.Value >= _firstNewHandle)
+      {
+        // Part of something the request created: left only if that is.
+        return depth < 16 && StillThere(reader, owner.Handle.Value, depth + 1);
+      }
+
+      return reader.GetObject(owner, OpenMode.ForRead, true, true) switch
+      {
+        BlockTableRecord block => block.Cast<ObjectId>().Contains(id),
+        SymbolTable table => table.Has(id),
+        DBDictionary dictionary => dictionary.Contains(id),
+        _ => true,
+      };
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception exception) when (exception.ErrorStatus is Autodesk.AutoCAD.Runtime.ErrorStatus.WasErased
+      or Autodesk.AutoCAD.Runtime.ErrorStatus.PermanentlyErased or Autodesk.AutoCAD.Runtime.ErrorStatus.NullObjectId)
+    {
+      return false;
+    }
+    catch (Exception)
+    {
+      return true;
+    }
+  }
+}

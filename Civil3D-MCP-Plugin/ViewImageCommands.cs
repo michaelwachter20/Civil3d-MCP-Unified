@@ -96,6 +96,8 @@ public static class ViewImageCommands
       var info = new PlotInfo { Layout = layout.ObjectId, OverrideSettings = settings };
       new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled }.Validate(info);
 
+      // A plot raises DBMOD though no object changes (seen live); put it back afterwards (ModifiedMarkGuard).
+      var markGuard = ModifiedMarkGuard.Remember(database);
       var path = FileBoundary.NewTemporaryPath(".png");
       var previousBackground = App.GetSystemVariable("BACKGROUNDPLOT");
       try
@@ -149,6 +151,7 @@ public static class ViewImageCommands
       {
         App.SetSystemVariable("BACKGROUNDPLOT", previousBackground);
         FileBoundary.DeleteTemporaryFile(path);
+        markGuard.RestoreIfNothingKept();
       }
     });
   }

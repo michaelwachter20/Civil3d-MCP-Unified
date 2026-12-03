@@ -27,6 +27,10 @@
   modified and erased, counted by type and the first ones named (handle, type, layer, name; `changeItems` 0-100,
   default 10), read back from the drawing after the commit, so a script that says "done" but changed nothing shows.
   Tables, dictionaries, layout blocks and draw-order lists are counted apart as bookkeeping.
+- **Requests that keep nothing no longer mark the drawing modified**: AutoCAD raised DBMOD after a rolled-back
+  `civil3d_query` or preview and after a `view_image` plot (seen live: 0, then 1, then 5), so the drawing asked to be
+  saved and `requireSaved` refused. The plugin now puts the mark back to its earlier value when nothing new is left
+  (`ModifiedMarkGuard`, through AutoCAD's own `acdbSetDbmod`, looked up in `Civil3DCompatibility`).
 - **Preview**: `civil3d_execute` with `preview: true` runs the code with write access and rolls everything back; no
   approval needed. `changes` lists what it would add, modify and erase. Commands, saves, file writes, opening drawings
   and system variables are refused in a preview, as in `civil3d_query`.
