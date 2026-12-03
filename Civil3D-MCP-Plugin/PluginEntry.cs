@@ -3,8 +3,8 @@
 // captures the main-thread context for CivilExecution, starts CommandLineMonitor and adds the McpRibbon tab, but does
 // NOT open the TCP listener: AI clients can't connect until the user turns the AI connection on with C3DMCPSTART or
 // the ribbon toggle (or CIVIL3D_MCP_AUTOSTART=true). Turning it on calls PluginRuntime.StartServer, which binds
-// RpcTcpServer to 127.0.0.1:8080 (exclusive, so only one Civil 3D window can have it on); C3DMCPSTOP and plugin
-// unload (Terminate) close it. C3DMCPSTATUS and the ribbon's Details button show the queue state that civil3d_health
+// RpcTcpServer to the first free port of 127.0.0.1:8080-8089 (one session per Civil 3D window, numbered 1-10) and writes
+// the session file with its key (SessionAccess); C3DMCPSTOP and plugin unload (Terminate) close both. C3DMCPSTATUS and the ribbon's Details button show the queue state that civil3d_health
 // also reports. Every step is logged to PluginLog (%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log).
 // Other commands: C3DMCPFOLLOW (ViewFollower on/off), MCPRUN and MCPSCRIPTS (saved .csx scripts, ScriptCommands).
 // No drawing is read or changed here.
@@ -93,13 +93,13 @@ public sealed class PluginEntry : IExtensionApplication
     {
       PluginRuntime.StartServer();
       PluginLog.Info("PluginEntry", $"Listener started on port {PluginRuntime.Port}.");
-      WriteMessage($"Civil3D MCP: AI connection is ON (port {PluginRuntime.Port}). Type C3DMCPSTOP or use the ribbon to turn it off.");
+      WriteMessage($"Civil3D MCP: AI connection is ON - session {SessionAccess.SessionNumber}, port {PluginRuntime.Port}. Type C3DMCPSTOP or use the ribbon to turn it off.");
     }
     catch (System.Exception ex)
     {
       PluginLog.Error("PluginEntry", "Starting the listener failed", ex);
-      var message = $"Civil3D MCP could not start on port {PluginRuntime.Port}: {ex.Message}\n" +
-        "Another Civil 3D window may already have the AI connection on; turn it off there first.";
+      var message = $"Civil3D MCP could not turn the AI connection on: {ex.Message}\n" +
+        $"Up to {PluginRuntime.MaxSessions} Civil 3D windows can have it on at once (ports {PluginRuntime.BasePort}-{PluginRuntime.BasePort + PluginRuntime.MaxSessions - 1}).";
       WriteMessage(message);
       if (App.DocumentManager.MdiActiveDocument == null) App.ShowAlertDialog(message);
     }
@@ -131,7 +131,7 @@ public sealed class PluginEntry : IExtensionApplication
   {
     var status = PluginRuntime.GetStatus();
     var message = status.IsRunning
-      ? $"Civil3D MCP: AI connection is ON (port {PluginRuntime.Port}). Queued: {status.QueueDepth}; working: {(status.OperationInProgress ? (status.CurrentOperation ?? "yes") + (status.CurrentStage is { } stage ? $" ({stage})" : string.Empty) : "idle")}."
+      ? $"Civil3D MCP: AI connection is ON - session {SessionAccess.SessionNumber}, port {PluginRuntime.Port}. Queued: {status.QueueDepth}; working: {(status.OperationInProgress ? (status.CurrentOperation ?? "yes") + (status.CurrentStage is { } stage ? $" ({stage})" : string.Empty) : "idle")}."
       : "Civil3D MCP: AI connection is OFF. Use C3DMCPSTART or the Civil 3D MCP ribbon tab to turn it on.";
     WriteMessage(message);
     if (App.DocumentManager.MdiActiveDocument == null) App.ShowAlertDialog(message);

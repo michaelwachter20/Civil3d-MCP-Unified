@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Session key: only the MCP server can drive Civil 3D.** Turning the AI connection on now makes a random key and a
+  session file in the Windows user's own profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`, the plugin's
+  `SessionAccess.cs`). Every request must carry the key; without it the plugin answers only a limited health reply
+  (`CIVIL3D.AUTH_REQUIRED` for anything else). The MCP server reads the file by itself. Before, any program or
+  Windows user on the PC could send C# to Civil 3D on port 8080. `CIVIL3D_MCP_REQUIRE_KEY=0` turns it off for an old
+  server.
+- **Several Civil 3D windows at once.** Each window that turns the connection on takes the first free port of
+  8080-8089 and is a numbered session, shown on the ribbon ("Session 2 - port 8081") and in `civil3d_health`. New
+  `civil3d_session` (`list`, `use`): one session is used automatically; with several the call is refused, nothing
+  sent, until the AI asks the user which. Approval tokens are bound to the session as well as the drawing.
+- **The local HTTP bridge is off by default** (`MCP_HTTP_ENABLED=true` starts it); nothing in the normal setup uses it.
+
 - **Long runs are safer** (ideas from a survey of other Civil 3D MCP servers, chiefly nezolder/civil3d-mcp-roslyn,
   MIT; re-implemented for this code):
   - A `civil3d_execute` run (or a saved write script run) that goes past its time limit, or whose caller has gone,

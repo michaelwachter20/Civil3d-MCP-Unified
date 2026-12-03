@@ -11,6 +11,11 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const HealthResponseSchema = z.object({
   connected: z.boolean(),
+  /** Which Civil 3D session answered (the number on its ribbon tab) and its port; see civil3d_session. */
+  authorized: z.boolean().optional(),
+  sessionNumber: z.number().optional(),
+  port: z.number().optional(),
+  protocol: z.number().optional(),
   civil3dVersion: z.string().optional(),
   pluginVersion: z.string().optional(),
   drawingLoaded: z.boolean(),
@@ -66,6 +71,12 @@ export const PLUGIN_DOMAIN_DEFINITION: DomainToolDefinition = {
         const health = await withApplicationConnection(
           async (appClient) => await appClient.sendCommand("getCivil3DHealth", {}),
         );
+        // A session that didn't accept this server's key answers only who it is (SessionAccess.LimitedHealth).
+        if (health && typeof health === "object" && (health as { authorized?: unknown }).authorized === false) {
+          throw Object.assign(new Error(String((health as { note?: unknown }).note ??
+            "This Civil 3D session didn't accept the session key; turn the AI connection off and on in Civil 3D.")),
+            { code: "CIVIL3D.AUTH_REQUIRED" });
+        }
         let knowledge: ReturnType<typeof knowledgeStatus> | undefined;
         try {
           knowledge = knowledgeStatus();

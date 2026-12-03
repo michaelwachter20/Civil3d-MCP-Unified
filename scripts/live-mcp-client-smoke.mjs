@@ -14,7 +14,7 @@ const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["./build/index.js"],
   cwd: process.cwd(),
-  env: { ...process.env, MCP_HTTP_HOST: "127.0.0.1", MCP_HTTP_PORT: "0" },
+  env: { ...process.env, MCP_HTTP_ENABLED: "true", MCP_HTTP_HOST: "127.0.0.1", MCP_HTTP_PORT: "0" },
   stderr: "pipe",
 });
 const client = new Client({ name: "civil3d-live-smoke", version: "1.0.0" });

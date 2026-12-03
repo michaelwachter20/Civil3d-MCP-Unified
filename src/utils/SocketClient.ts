@@ -102,9 +102,13 @@ export class ApplicationClientConnection {
   // in a large answer isn't turned into replacement characters.
   private decoder = new StringDecoder("utf8");
 
-  constructor(host: string, port: number) {
+  /** This session's key (sessionRegistry.ts), sent as the request's `auth` member; undefined for an older plugin. */
+  key?: string;
+
+  constructor(host: string, port: number, key?: string) {
     this.host = host;
     this.port = port;
+    this.key = key;
     this.socket = new net.Socket();
     this.setupSocketListeners();
   }
@@ -254,6 +258,8 @@ export class ApplicationClientConnection {
         method: command,
         params,
         id: requestId,
+        // The session key (SessionAccess.cs): without it the plugin refuses everything but a limited health answer.
+        ...(this.key ? { auth: this.key } : {}),
       };
 
       const timeoutMs = commandTimeoutMs(command, params);

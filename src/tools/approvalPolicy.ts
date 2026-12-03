@@ -13,6 +13,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { withApplicationConnection } from "../utils/ConnectionManager.js";
+import { resolveTarget } from "../utils/sessionRegistry.js";
 import type { ToolCapability } from "./toolMetadata.js";
 
 type JsonObject = Record<string, unknown>;
@@ -139,13 +140,18 @@ export function hasApprovalRisk(target: ApprovalTarget): boolean {
 }
 
 /**
- * A hash of the plugin's getDrawingInfo answer (file, units, coordinate system, the unsaved-changes flag, object
- * counts). Any change in it changes the fingerprint: another drawing, but also an edit in the same drawing between
+ * A hash of the Civil 3D session and the plugin's getDrawingInfo answer (file, units, coordinate system, the
+ * unsaved-changes flag, object counts). Any change in it changes the fingerprint: another drawing, but also an edit in the same drawing between
  * approval and call, after which the token is refused and has to be requested again.
  */
 export async function getActiveDrawingFingerprint(): Promise<string> {
+  // Bound to the Civil 3D session too (its process and port, sessionRegistry.ts): a token approved for a drawing in
+  // one Civil 3D window is refused in another, even for a drawing of the same name and state.
+  const target = resolveTarget();
   const drawingInfo = await withApplicationConnection((client) => client.sendCommand("getDrawingInfo", {}));
-  return createHash("sha256").update(stableJson(drawingInfo)).digest("hex");
+  return createHash("sha256")
+    .update(stableJson({ session: `${target.port}:${target.sessionNumber ?? 0}:${target.key?.slice(0, 16) ?? ""}`, drawingInfo }))
+    .digest("hex");
 }
 
 /** Whether the fingerprint failed only because no drawing is open (allowed for actions that don't need one). */

@@ -361,7 +361,8 @@ The AI connection is **off** whenever Civil 3D starts; AI assistants can only re
 it on there.
 
 - **Ribbon:** the **Civil 3D MCP** tab has an **AI Connection: ON / OFF** toggle, and under it a status line
-  with a green dot (**Running**) or red dot (**Off**). **Details** shows what it's doing.
+  with a green dot and the session (**Session 1 - port 8080**) or a red dot (**Off**). **Details** shows what it's
+  doing.
 - **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (state).
 - Set `CIVIL3D_MCP_AUTOSTART=true` in the environment that launches Civil 3D to turn it on automatically
   whenever the plugin loads (the old behavior).
@@ -375,9 +376,15 @@ it on there.
 - **It acts on the active drawing** of the Civil 3D session that loaded the plugin.
   If you switch drawings while a request is queued, the request fails instead of
   writing to the wrong file.
-- **One Civil 3D window at a time.** The connection holds port 8080 exclusively. With several Civil 3D windows
-  open, only one can have it on; turning it on in another reports that the port is in use. Turn it off in the
-  first window, then on in the one you want (its status turns green).
+- **Several Civil 3D windows.** Each window that turns the connection on is a numbered session on its own port
+  (Session 1 on 8080, Session 2 on 8081, ... up to 10), shown on its ribbon tab. With one session the AI uses it
+  automatically; with several it asks you which number to work in (`civil3d_session action=use`). That also lets a
+  test copy of the plugin run in a second Civil 3D next to your working one.
+- **Only the MCP server can drive it.** Turning the connection on makes a random session key, saved in a session
+  file in your own Windows profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`); every request must carry it, and the
+  MCP server reads it by itself. Other programs and other Windows users on the PC that can't read your profile can't
+  connect (a program running under your own account still could; nothing local can stop that). Turning the
+  connection off deletes the key. The approval step is separate: it stops the AI changing the drawing by accident.
 - **One change = one undo.** Each write from the AI (a fixed tool, `civil3d_execute`,
   or a saved script) is recorded as one undo group, so `UNDO 1` reverts exactly that change.
 - **Reads leave no trace.** Read-only requests run on Civil 3D's main thread
@@ -1315,7 +1322,11 @@ The Node MCP server reads the following variables at startup. All are optional; 
 | Variable | Default | Purpose |
 |---|---|---|
 | `CIVIL3D_HOST` | `localhost` | Host the Civil 3D plugin's JSON-RPC TCP server binds to. |
-| `CIVIL3D_PORT` | `8080` | TCP port the MCP server connects to. The plugin always listens on 8080 (`PluginRuntime.Port`). |
+| `CIVIL3D_PORT` | *(unset)* | Forces the port the MCP server connects to. Unset, the server finds the running Civil 3D sessions and their keys in the session files (one is used automatically; with several, `civil3d_session action=use`). |
+| `CIVIL3D_MCP_PORT` | *(unset)* | In Civil 3D's environment: a fixed port for the plugin instead of the first free one of 8080-8089. |
+| `CIVIL3D_MCP_REQUIRE_KEY` | `1` | In Civil 3D's environment: `0` accepts requests without the session key (only for an MCP server older than the session key). |
+| `CIVIL3D_SESSIONS_DIR` | `%LOCALAPPDATA%\Civil3DMcpPlugin\sessions` | Where the MCP server looks for session files (tests). |
+| `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge. It is off by default: nothing in the normal setup uses it. |
 | `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Milliseconds the server waits for a TCP connection to the plugin before giving up. |
 | `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Milliseconds any single JSON-RPC command may run before the Node side rejects the call. Increase for heavy corridor rebuilds. |
 | `CIVIL3D_MAX_RESPONSE_BYTES` | `8388608` | Maximum buffered response size accepted from the Civil 3D plugin. |

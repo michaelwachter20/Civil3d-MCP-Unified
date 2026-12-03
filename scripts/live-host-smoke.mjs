@@ -1,5 +1,6 @@
 // Live end-to-end smoke test that CHANGES a drawing: through the running MCP server's HTTP bridge
-// (CIVIL3D_MCP_HTTP_URL, default http://127.0.0.1:3000, bearer MCP_HTTP_TOKEN if set) it opens a new drawing, makes and
+// (CIVIL3D_MCP_HTTP_URL, default http://127.0.0.1:3000, bearer MCP_HTTP_TOKEN if set; that server must run with
+// MCP_HTTP_ENABLED=true, since the bridge is off by default) it opens a new drawing, makes and
 // deletes two surfaces (and checks a volume's temporary surface is rolled back), draws and undoes a line, creates and
 // deletes one COGO point, and starts, cancels and completes bulk-QC background jobs that write a report under
 // CIVIL3D_LIVE_SMOKE_QC_PATH (a .txt path inside the plugin's allowed export roots). Every write goes through

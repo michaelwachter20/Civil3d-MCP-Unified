@@ -1,7 +1,8 @@
 // The one way TypeScript code reaches the Civil 3D plugin: `withApplicationConnection(client => client.sendCommand(...))`.
 // Used by every domain action's execute, the orchestrator (ProjectContextService.ts), approvalPolicy.ts (the drawing
 // fingerprint), the knowledge tools (best-effort release/drawing lookups) and verify-live-plugin.mjs. Each
-// sendCommand opens its own TCP connection (SocketClient.ts) to CIVIL3D_HOST:CIVIL3D_PORT (default localhost:8080),
+// sendCommand opens its own TCP connection (SocketClient.ts) to the Civil 3D session sessionRegistry.ts picks (its port
+// and key come from the session file the plugin writes; CIVIL3D_PORT forces a port; with no session file, 8080),
 // waits at most CIVIL3D_CONNECT_TIMEOUT ms (default 5000) to connect, sends one request and closes. The caller's abort
 // signal (requestContext.ts) destroys the socket and turns the failure into CIVIL3D.CANCELLED. No approval or
 // validation happens here: that is domainRuntime.ts's job before execute runs.
@@ -9,11 +10,10 @@ import { ApplicationClientConnection, Civil3DRpcError } from "./SocketClient.js"
 import { createLogger } from "./logger.js";
 import { currentAbortSignal } from "./requestContext.js";
 import { withOutcome } from "./callOutcome.js";
+import { resolveTarget } from "./sessionRegistry.js";
 
 const log = createLogger("ConnectionManager");
 
-const CIVIL3D_HOST = process.env.CIVIL3D_HOST ?? "localhost";
-const CIVIL3D_PORT = parseInt(process.env.CIVIL3D_PORT ?? "8080", 10);
 const CONNECT_TIMEOUT_MS = parseInt(process.env.CIVIL3D_CONNECT_TIMEOUT ?? "5000", 10);
 
 /** What a domain action sees: send a plugin method (a CommandDispatcher.cs name) with params, get its `result`. */
@@ -44,7 +44,11 @@ export async function withApplicationConnection<T>(
  * aborted socket reported).
  */
 async function sendSingleCommand(command: string, params: unknown): Promise<any> {
-  const appClient = new ApplicationClientConnection(CIVIL3D_HOST, CIVIL3D_PORT);
+  // Which Civil 3D session, and its key (sessionRegistry.ts); throws, sending nothing, when the user must choose.
+  const target = resolveTarget();
+  const CIVIL3D_HOST = target.host;
+  const CIVIL3D_PORT = target.port;
+  const appClient = new ApplicationClientConnection(CIVIL3D_HOST, CIVIL3D_PORT, target.key);
   const signal = currentAbortSignal();
   const cancellationError = new Civil3DRpcError(
     `Civil 3D command '${command}' was cancelled by the caller.`,

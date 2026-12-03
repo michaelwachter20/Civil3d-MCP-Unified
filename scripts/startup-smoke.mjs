@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 
 const port = process.env.MCP_HTTP_PORT ?? "31999";
 const child = spawn(process.execPath, ["./build/index.js"], {
-  env: { ...process.env, MCP_HTTP_PORT: port, MCP_HTTP_HOST: "127.0.0.1" },
+  env: { ...process.env, MCP_HTTP_ENABLED: "true", MCP_HTTP_PORT: port, MCP_HTTP_HOST: "127.0.0.1" },
   stdio: ["ignore", "ignore", "pipe"],
 });
 let stderr = "";

@@ -65,9 +65,10 @@ internal static class McpRibbon
     _toggle.IsChecked = running;
     _toggle.Text = running ? "AI Connection: ON" : "AI Connection: OFF";
     _toggle.ToolTip = running
-      ? $"AI assistants can work in this Civil 3D session (port {PluginRuntime.Port}). Click to turn off."
+      ? $"AI assistants can work in this Civil 3D session (session {SessionAccess.SessionNumber}, port {PluginRuntime.Port}). Click to turn off."
       : "AI assistants can't reach this Civil 3D session. Click to turn on.";
-    _status.Text = running ? "Running" : "Off";
+    // The session number is how the user tells the AI which Civil 3D window to work in when several are on.
+    _status.Text = running ? $"Session {SessionAccess.SessionNumber} - port {PluginRuntime.Port}" : "Off";
     _status.Image = running ? OnDot.Value : OffDot.Value;
   }
 

@@ -54,8 +54,31 @@ public sealed class JsonRpcDispatchException : Exception
 /// </summary>
 public static class PluginRuntime
 {
-  /// <summary>The loopback port the listener binds; the TS server's CIVIL3D_PORT default matches it.</summary>
-  public const int Port = 8080;
+  /// <summary>The first port a session tries; session N uses BasePort + N - 1.</summary>
+  public const int BasePort = 8080;
+
+  /// <summary>How many Civil 3D windows can have the AI connection on at once (ports 8080-8089).</summary>
+  public const int MaxSessions = 10;
+
+  private static int _port = BasePort;
+
+  /// <summary>The port this session listens on (the one it last used while off). The MCP server finds it in the
+  /// session file (SessionAccess), so it needn't be 8080.</summary>
+  public static int Port { get { lock (Sync) return _port; } }
+
+  /// <summary>
+  /// The ports to try, in order: CIVIL3D_MCP_PORT when set in Civil 3D's environment (a fixed port, as before), else
+  /// 8080 to 8089, so each Civil 3D window that turns the connection on gets the first free one.
+  /// </summary>
+  private static IEnumerable<int> CandidatePorts()
+  {
+    if (int.TryParse(Environment.GetEnvironmentVariable("CIVIL3D_MCP_PORT"), out var fixedPort) && fixedPort is > 0 and < 65536)
+    {
+      return new[] { fixedPort };
+    }
+
+    return Enumerable.Range(BasePort, MaxSessions);
+  }
 
   private static readonly object Sync = new();
   private static RpcTcpServer? _server;
@@ -73,8 +96,11 @@ public static class PluginRuntime
   private static long? _currentStageStartedAtUnixMs;
   private static Timer? _longCallLog;
 
-  /// <summary>Starts the listener (C3DMCPSTART, the ribbon toggle, or CIVIL3D_MCP_AUTOSTART). Throws when the port is
-  /// in use, e.g. by another Civil 3D window; nothing is kept then, so a later start can retry.</summary>
+  /// <summary>
+  /// Starts the listener (C3DMCPSTART, the ribbon toggle, or CIVIL3D_MCP_AUTOSTART) on the first free port of
+  /// <see cref="CandidatePorts"/>, then opens the session (key and session file, SessionAccess). Throws when every port
+  /// is taken or the session file can't be written; nothing is kept then, so a later start can retry.
+  /// </summary>
   public static void StartServer()
   {
     lock (Sync)
@@ -84,11 +110,40 @@ public static class PluginRuntime
         return;
       }
 
-      // Only keep the server once it is listening, so a failed start (port in use) can be retried.
-      var server = new RpcTcpServer(Port, HandleRawRequestAsync);
-      server.Start();
-      _server = server;
-      _longCallLog = new Timer(_ => LogLongCall(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+      Exception? lastFailure = null;
+      foreach (var port in CandidatePorts())
+      {
+        // Only keep the server once it is listening, so a failed start (port in use) can be retried.
+        var server = new RpcTcpServer(port, HandleRawRequestAsync);
+        try
+        {
+          server.Start();
+        }
+        catch (System.Net.Sockets.SocketException exception)
+        {
+          lastFailure = exception;
+          server.Stop();
+          continue;
+        }
+
+        try
+        {
+          SessionAccess.Open(port, port - BasePort + 1);
+        }
+        catch
+        {
+          server.Stop();
+          throw;
+        }
+
+        _server = server;
+        _port = port;
+        _longCallLog = new Timer(_ => LogLongCall(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+        return;
+      }
+
+      throw new InvalidOperationException(
+        $"No free port for the AI connection ({string.Join(", ", CandidatePorts())} are all taken): {lastFailure?.Message}");
     }
   }
 
@@ -99,6 +154,7 @@ public static class PluginRuntime
     {
       _server?.Stop();
       _server = null;
+      SessionAccess.Close();
       _longCallLog?.Dispose();
       _longCallLog = null;
       _currentOperation = null;
@@ -176,6 +232,20 @@ public static class PluginRuntime
       return JsonRpcProtocol.SerializeError(id, -32602, "CIVIL3D.INVALID_INPUT", "JSON-RPC params must be an object when provided.");
     }
     var parameters = request["params"] as JsonObject;
+
+    // Only callers that present this session's key may run anything (SessionAccess); health without it says which
+    // session this is and why nothing more is answered.
+    if (!SessionAccess.IsAuthorized(request))
+    {
+      if (method == "getCivil3DHealth")
+      {
+        return JsonRpcProtocol.SerializeResult(id, SessionAccess.LimitedHealth());
+      }
+
+      PluginLog.Warn("Dispatch", $"Refused {method}: no valid session key.");
+      var refusal = SessionAccess.Refusal();
+      return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(refusal.Code), refusal.Code, refusal.Message);
+    }
 
     var previousOperation = CurrentRequestOperation.Value;
     var previousRequestId = CurrentRequestId.Value;

@@ -1,0 +1,64 @@
+// Session domain: the `civil3d_session` tool, listed in MIGRATED_DOMAIN_DEFINITIONS (toolManifest.ts) as its own
+// definition under the "plugin" domain, so compact mode shows it next to civil3d_health. Each Civil 3D window that turns
+// the AI connection on is a numbered session with its own port and key (the plugin's SessionAccess.cs writes a session
+// file; src/utils/sessionRegistry.ts reads them). list shows the running sessions; use pins this server's calls to one,
+// which is how the AI works in the window the user names when several are on. Neither changes a drawing, so neither
+// needs approval; the keys are never shown.
+import { z } from "zod";
+import type { DomainToolDefinition } from "../domainRuntime.js";
+import { chooseSession, chosenSession, describeSession, listSessions, sessionsDirectory } from "../../utils/sessionRegistry.js";
+
+const GenericResponseSchema = z.object({}).passthrough();
+const ListArgs = z.object({ action: z.literal("session_list") });
+const UseArgs = z.object({ action: z.literal("session_use"), sessionNumber: z.number().int().min(1).max(100) });
+
+export const SESSION_DOMAIN_DEFINITION: DomainToolDefinition = {
+  domain: "plugin",
+  actions: {
+    session_list: {
+      action: "session_list", inputSchema: ListArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["query", "inspect"], requiresActiveDrawing: false, safeForRetry: true,
+      execute: async () => {
+        const sessions = listSessions();
+        const chosen = chosenSession();
+        return {
+          sessions: sessions.map(describeSession),
+          chosenSessionNumber: chosen ?? null,
+          inUse: chosen ?? (sessions.length === 1 ? sessions[0].sessionNumber : null),
+          sessionsFolder: sessionsDirectory(),
+          note: sessions.length === 0
+            ? "No Civil 3D window has the AI connection on. Ask the user to turn it on (Civil 3D MCP ribbon tab, or C3DMCPSTART)."
+            : sessions.length > 1 && chosen === undefined
+              ? "Several Civil 3D windows have the AI connection on: ask the user which session number to work in (it's on the Civil 3D MCP ribbon tab), then action=use."
+              : null,
+        };
+      },
+    },
+    session_use: {
+      action: "session_use", inputSchema: UseArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["manage"], requiresActiveDrawing: false, safeForRetry: true,
+      execute: async (args) => ({ using: describeSession(chooseSession(args.sessionNumber as number)) }),
+    },
+  },
+  exposures: [
+    {
+      toolName: "civil3d_session",
+      displayName: "Civil 3D Session",
+      description:
+        "Chooses which Civil 3D window to work in. Every Civil 3D window that turns the AI connection on is a numbered " +
+        "session (shown on its Civil 3D MCP ribbon tab: 'Session 2 - port 8081'). action=list shows the running sessions " +
+        "and which one is in use; action=use (sessionNumber) makes every later call go to that session. With one session " +
+        "it's used automatically; with several, calls are refused until the user says which, so ask them. Changes nothing " +
+        "in any drawing.",
+      inputShape: {
+        action: z.enum(["list", "use"]),
+        sessionNumber: z.number().int().min(1).max(100).optional().describe("action=use: the session number from the ribbon."),
+      },
+      supportedActions: ["session_list", "session_use"],
+      resolveAction: (rawArgs) => {
+        const action = `session_${String(rawArgs.action ?? "")}`;
+        return { action, args: { ...rawArgs, action } };
+      },
+    },
+  ],
+};

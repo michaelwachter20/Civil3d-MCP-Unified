@@ -12,6 +12,9 @@ parameters: []
 ## Before you touch anything
 
 - The user must turn the AI connection on in Civil 3D (ribbon **Civil 3D MCP → AI Connection**, or `C3DMCPSTART`).
+  Each Civil 3D window that has it on is a numbered session ("Session 2 - port 8081" on its ribbon tab). With one
+  session it is used automatically; when several are on, calls are refused until you ask the user which session to
+  work in and call `civil3d_session action=use` with that number.
   If tools report that Civil 3D can't be reached, ask them to turn it on rather than retrying.
 - You act on the drawing that is active in that Civil 3D window. Confirm which drawing it is (`civil3d_health` or a
   `civil3d_query` returning `Document.Name`) before changing anything, and say which drawing you're about to change.

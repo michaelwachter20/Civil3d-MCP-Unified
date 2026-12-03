@@ -1,7 +1,8 @@
 // Entry point of the Civil 3D MCP server (build/index.js, started by the AI client over stdio).
 // Builds the McpServer with the instructions from serverInstructions.ts, sweeps temp files a killed write left in the
 // knowledge folders, registers every tool (tools/register.ts), starts the local HTTP bridge (httpBridge.ts,
-// 127.0.0.1:3000) and connects the stdio transport. Nothing here touches a drawing: tools reach Civil 3D only through
+// 127.0.0.1:3000) only when MCP_HTTP_ENABLED=true (nothing in the normal setup uses it, so it isn't left open), and
+// connects the stdio transport. Nothing here touches a drawing: tools reach Civil 3D only through
 // the plugin over JSON-RPC (utils/ConnectionManager.ts). stdout belongs to the MCP protocol, so all logging goes to
 // stderr (utils/logger.ts). SIGINT/SIGTERM close the bridge (at most 2 s) and the server, then exit.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -28,7 +29,8 @@ async function main() {
   // Temp files a crashed or killed write left in the knowledge folders (older than an hour).
   sweepKnowledgeTemporaryFiles();
   await registerTools(server);
-  const httpServer = startHttpBridge();
+  // Off unless asked for: one less way into Civil 3D (the smoke scripts and HTTP clients set MCP_HTTP_ENABLED=true).
+  const httpServer = process.env.MCP_HTTP_ENABLED === "true" ? startHttpBridge() : undefined;
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -44,6 +46,7 @@ async function main() {
 
     try {
       await new Promise<void>((resolve) => {
+        if (!httpServer) return resolve();
         httpServer.close(() => resolve());
         // Stop accepting new connections but don't let lingering sockets block exit.
         setTimeout(() => resolve(), 2000).unref();

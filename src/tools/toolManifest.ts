@@ -41,6 +41,7 @@ import { DRAWING_RUNTIME_DOMAIN_DEFINITION } from "./domains/drawingRuntimeDomai
 import { COORDINATE_SYSTEM_DOMAIN_DEFINITION } from "./domains/coordinateSystemDomain.js";
 import { JOB_DOMAIN_DEFINITION } from "./domains/jobDomain.js";
 import { PLUGIN_DOMAIN_DEFINITION } from "./domains/pluginDomain.js";
+import { SESSION_DOMAIN_DEFINITION } from "./domains/sessionDomain.js";
 import { DOCS_DOMAIN_DEFINITION } from "./domains/docsDomain.js";
 import { WORKFLOW_DOMAIN_DEFINITION } from "./domains/workflowDomain.js";
 import { SCRIPTING_DOMAIN_DEFINITION } from "./domains/scriptingDomain.js";
@@ -82,6 +83,7 @@ export const MIGRATED_DOMAIN_DEFINITIONS = [
   JOB_DOMAIN_DEFINITION,
   WORKFLOW_DOMAIN_DEFINITION,
   PLUGIN_DOMAIN_DEFINITION,
+  SESSION_DOMAIN_DEFINITION,
   DOCS_DOMAIN_DEFINITION,
   SCRIPTING_DOMAIN_DEFINITION,
 ];

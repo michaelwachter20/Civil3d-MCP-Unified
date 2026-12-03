@@ -56,12 +56,16 @@ HTTP client --HTTP 127.0.0.1:3000-> src/httpBridge.ts
    an identical call for two minutes and refuses the same key with different parameters.
 6. **Execute.** The action's `execute` calls `withApplicationConnection(client => client.sendCommand(method, params))`
    (`src/utils/ConnectionManager.ts`). Each `sendCommand` opens its own TCP connection to `CIVIL3D_HOST:CIVIL3D_PORT`
-   (default `localhost:8080`), writes one JSON-RPC request, reads one response, and closes. A composite action calls
+   (the Civil 3D session `src/utils/sessionRegistry.ts` picks from the plugin's session files, with that session's key
+   as the request's `auth` member; with no session file, `localhost:8080`), writes one JSON-RPC request, reads one
+   response, and closes. A composite action calls
    several plugin methods in sequence and combines the answers in TypeScript (for example the surface comparison and
    pipe sizing actions). If the caller aborts, the socket is destroyed, and the plugin cancels the request.
-7. **Plugin side.** `RpcTcpServer` accepts on loopback only (exclusive port, so only one Civil 3D window can have the
-   connection on), reads one JSON object (at most 1 MiB, within 30 s, strict UTF-8) and watches for the client
-   disconnecting. `PluginRuntime.HandleRawRequestAsync` checks the JSON-RPC envelope, records the method and request id
+7. **Plugin side.** `RpcTcpServer` accepts on loopback only (an exclusive port, the first free one of 8080-8089: one
+   numbered session per Civil 3D window, whose key and port `SessionAccess.cs` writes to a session file in the user's
+   profile), reads one JSON object (at most 1 MiB, within 30 s, strict UTF-8) and watches for the client
+   disconnecting. `PluginRuntime.HandleRawRequestAsync` checks the JSON-RPC envelope and the session key (a request without it gets
+   only a limited health answer or `CIVIL3D.AUTH_REQUIRED`), records the method and request id
    for health and logs, and calls `CommandDispatcher.DispatchAsync`, a single `switch` from method name to handler.
 8. **The host gate.** A handler does its drawing work inside `CivilExecution.ReadAsync` or `WriteAsync`. Both go
    through one `SemaphoreSlim`: at most 64 operations wait (`CIVIL3D.HOST_BUSY` beyond that) and one runs at a time.

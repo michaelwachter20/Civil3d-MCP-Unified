@@ -63,6 +63,10 @@ public static class DrawingCommands
     object response = new Dictionary<string, object?>
     {
       ["connected"] = true,
+      ["authorized"] = true,
+      ["sessionNumber"] = SessionAccess.SessionNumber,
+      ["port"] = PluginRuntime.Port,
+      ["protocol"] = SessionAccess.ProtocolVersion,
       ["mainThreadResponsive"] = responsive,
       ["note"] = responsive ? null : HealthNote(status),
       ["civil3dVersion"] = _lastVersion,
