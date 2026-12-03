@@ -55,7 +55,7 @@ AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RP
 | `tests/` | Vitest tests (`*.test.ts`), `fixtures/` (copies of Project Analyzer's made-up job), `integration/`, `FileBoundaryHarness/` (.NET) |
 | `scripts/` | Build helpers, the tool-docs generator, version sync, live smoke tests, packaging and release |
 | `packaging/`, `prebuilt/` | Release bundle and Claude Desktop extension files; the prebuilt plugin DLL committed for the release workflow |
-| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `tools.md` (extended reference), `tools.generated.md` (generated, don't edit) |
+| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `tools.md` (extended reference), `tools.generated.md` (generated, don't edit), `OTHER-MCP-SERVERS.md` (other MCP servers reviewed, what we took, the queue: check it before reviewing one) |
 
 ## Checking a change
 

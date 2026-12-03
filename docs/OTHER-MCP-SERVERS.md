@@ -1,0 +1,54 @@
+# Other AutoCAD / Civil 3D MCP servers: what we reviewed and took
+
+We study other MCP servers for AutoCAD and Civil 3D one at a time and adopt only what they do **better** than this
+repository, re-implemented for our code (not copied), crediting the idea in a code comment. Check this list before
+reviewing a repository, so none is done twice. Update it when a review ends.
+
+How a review goes: clone into a scratch folder outside this repository (never run its scripts or install its
+dependencies), read it end to end, compare with ours, list what is better, implement only the items the user
+approves, test, commit, then delete the clone.
+
+## Reviewed
+
+### nezolder/civil3d-mcp-roslyn - done 2026-12-03
+
+- <https://github.com/nezolder/civil3d-mcp-roslyn>, MIT, reviewed at its `main` of 2026-12-03 (Civil 3D 2025). Same
+  lineage as ours (barbosaihan/civil3d-mcp): three tools (execute, query, skills) over Roslyn code execution.
+- **Adopted** (our own implementations; commits 62a5633, fdcf6a0, c50c007, 66ae3eb, 0c71dff):
+  - no commit after a script's time limit or once the caller has gone (`ScriptEngine.ThrowIfPastDeadline`)
+  - `await` refused in scripts (`ScriptLoopGuard.ThrowIfAwait`)
+  - per-call `timeoutSeconds`, with the server waiting to match (`SocketClient.commandTimeoutMs`)
+  - `outcome` (not_started / failed / unknown) on every error (`src/utils/callOutcome.ts`)
+  - the running call's stage in health (`PluginRuntime.SetOperationStage`)
+  - compile-error hints from Roslyn symbols (`ScriptCompileHints.cs`)
+  - `requireSaved` / `backup` / command-line echo before writes (`WriteSafety.cs`)
+  - API lookup from Roslyn symbols (`ScriptApiLookup.cs`, `civil3d_script action=api`)
+  - change list of a write (`ScriptChangeList.cs`), `preview: true`
+  - pictures of the drawing for the AI (`ViewImageCommands.cs`, `civil3d_drawing action=view_image`)
+  - putting DBMOD back after requests that keep nothing (`ModifiedMarkGuard`, `acdbSetDbmod`)
+  - the per-session key idea, grown into our own sessions + optional password design (c09cf0a, 4d10c96)
+- **Not taken:** the write journal (our plugin log covers it), plugin-side idempotency keys (our single-use approval
+  tokens cover it), the modal-command route into Civil 3D (a different way to the same goal; risky to switch),
+  C3DMCPRESET (can't stop a running script), multi-instance discovery as they built it (we did our own), their PDF
+  plotting skill (we have `PdfPublisher` and jobs).
+
+## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
+
+Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
+never copy code.
+
+1. ctrlxbruce/Autocad-Civil3D-MCP (MIT) - 157 tools + C# exec, drawing lock, change log, "undo that never touches your work"
+2. HorizunGroup/horizun-civil3d-mcp (Apache-2.0) - typed, dry-run, confirmed and re-verified writes
+3. Jjo37/new-acad (MIT) - AutoCAD/Civil 3D, 274 tools, in-app AI palette, file channel
+4. shtirlitsDva/cad-mcp (no license: ideas only) - Roslyn + named-pipe kernel for AutoCAD/Civil 3D and Revit
+5. arihov/civil3d-mcp-bridge (MIT) - 128 tools, AASHTO checks
+6. medmonie/civil3d-mcp (no clear license: ideas only) - plan and profile sheets, SewerGEMS import, confirm window
+7. LuiccianDev/autocad-mcp (Apache-2.0) - .NET 10 gateway for AutoCAD 2027 and Civil 3D, plotting
+8. bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad (Apache-2.0) - AutoCAD 2022-2027 gateway, response budgets
+9. ed-fos/autocad-mcp (Apache-2.0) - AutoCAD 2027 in-process add-in, 150+ tools
+10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations
+11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),
+    lianzheduohuanxi/acad-mcp-loop (MIT, dev loop), antonhofstader/Civil3D-mcp-python-COM (MIT, COM)
+
+Not on the list on purpose: Sacred-G/Civil3D-mcp and barbosaihan/civil3d-mcp (already merged into this repository),
+forks, release-only or empty repositories, and CAD tools other than AutoCAD/Civil 3D.
