@@ -184,6 +184,8 @@ public static class DrawingCommands
         ["pointGroups"] = Names(civilDoc.PointGroups.Cast<ObjectId>()),
         ["assemblies"] = Names(civilDoc.AssemblyCollection.Cast<ObjectId>()),
       };
+      // Counted before any names are cut: a cut list of names must not shrink the count (seen live: 4 surfaces read 2).
+      var civilCounts = civil.ToDictionary(pair => pair.Key, pair => pair.Value.Count);
 
       var xrefs = new List<Dictionary<string, object?>>();
       try
@@ -222,7 +224,7 @@ public static class DrawingCommands
         ["byLayer"] = byLayer,
         ["layerNote"] = byLayer == null ? $"{ids.Count} objects: per-layer counts left out (over {SummaryLayerScanLimit})." : null,
         ["layerTable"] = new Dictionary<string, object?> { ["layers"] = layers, ["frozen"] = frozen, ["off"] = off, ["locked"] = locked },
-        ["civil"] = civil.ToDictionary(pair => pair.Key, pair => (object?)new Dictionary<string, object?> { ["count"] = pair.Value.Count, ["names"] = pair.Value }),
+        ["civil"] = civil.ToDictionary(pair => pair.Key, pair => (object?)new Dictionary<string, object?> { ["count"] = civilCounts[pair.Key], ["names"] = pair.Value }),
         ["xrefs"] = xrefs,
         ["layouts"] = layouts,
         ["trimmed"] = trimmed,

@@ -78,7 +78,9 @@ export async function adviseOnFailure(
 
   const advice: FailureAdvice = {};
   try {
-    const lessons = lessonsRelevantTo([tool, action, ...pluginMethods, code, message].join(" "), cachedRelease(), 3);
+    // The message only: tool, action and method names ("addLabel") matched every lesson about labels (seen live).
+    void pluginMethods;
+    const lessons = lessonsRelevantTo(message, cachedRelease(), 3);
     if (lessons.length > 0) advice.relatedLessons = lessons;
   } catch {
     // No lessons is fine.

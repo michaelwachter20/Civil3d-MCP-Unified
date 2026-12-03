@@ -33,7 +33,7 @@
     area means nothing).
   - `civil3d_drawing summary`: a whole-drawing picture (types, layers, Civil 3D objects, xrefs, layouts) within a byte
     budget, listing what was trimmed.
-  - Big answers: at most about 256 KB inline (`CIVIL3D_MAX_INLINE_KB`; it was 2 MiB); longer lists are cut to a
+  - Big answers: at most about 48 KB inline (`CIVIL3D_MAX_INLINE_KB`; it was 2 MiB, and Claude Code refuses a tool answer over about 25,000 tokens); longer lists are cut to a
     prefix and `cutLists` says what each kept and had. The new `civil3d_report` lists kept answers and pages through
     them.
   - A failed call carries the lessons its message mentions, and a note when the same call keeps failing the same way.

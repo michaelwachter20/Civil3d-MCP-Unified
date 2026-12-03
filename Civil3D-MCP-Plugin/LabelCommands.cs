@@ -169,7 +169,7 @@ public static class LabelCommands
         var styles = ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).Styles.LabelStyles.AlignmentLabelStyles;
         var (majorId, minorId, increment, minorIncrement) = StationLabelInputs(parameters, transaction,
           styles.MajorStationLabelStyles, styles.MinorStationLabelStyles);
-        var groupId = Autodesk.Civil.DatabaseServices.AlignmentStationLabelGroup.Create(majorId, alignment.ObjectId, increment);
+        var groupId = Autodesk.Civil.DatabaseServices.AlignmentStationLabelGroup.CreateMajor(majorId, alignment.ObjectId, increment);
         var minorGroupId = minorIncrement is { } minorStep
           ? Autodesk.Civil.DatabaseServices.AlignmentMinorStationLabelGroup.Create(minorId, groupId, minorStep)
           : ObjectId.Null;
@@ -243,7 +243,7 @@ public static class LabelCommands
         ObjectId groupId = ObjectId.Null, minorGroupId = ObjectId.Null;
         foreach (var viewId in viewIds)
         {
-          groupId = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.Create(viewId, profile.ObjectId, majorId, increment);
+          groupId = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.CreateMajor(viewId, profile.ObjectId, majorId, increment);
           if (minorIncrement is { } minorStep)
           {
             minorGroupId = Autodesk.Civil.DatabaseServices.ProfileMinorStationLabelGroup.Create(minorId, groupId, minorStep);
@@ -604,7 +604,11 @@ public static class LabelCommands
     var items = new List<(Autodesk.Civil.DatabaseServices.Styles.LabelStyleType Type, ObjectId Style, double Increment)>();
     foreach (Autodesk.Civil.DatabaseServices.Styles.ProfileLabelSetItem item in set)
     {
-      items.Add((item.LabelStyleType, item.LabelStyleId, item.Increment));
+      // Increment exists only on station items: reading it on a line, grade-break or curve item throws "Operation is
+      // not valid due to the current state of the object" (seen live on a set of those four).
+      var stationItem = item.LabelStyleType is Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMajorStation
+        or Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMinorStation;
+      items.Add((item.LabelStyleType, item.LabelStyleId, stationItem ? item.Increment : 0));
     }
 
     var views = ProfileViewIds(transaction, profile);
@@ -628,7 +632,7 @@ public static class LabelCommands
         switch (type)
         {
           case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMajorStation:
-            lastMajor = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.Create(viewId, profile.ObjectId, style, increment);
+            lastMajor = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.CreateMajor(viewId, profile.ObjectId, style, increment);
             created++;
             break;
           case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMinorStation when !lastMajor.IsNull:

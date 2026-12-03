@@ -34,7 +34,7 @@ describe("bugs the review found in our code", () => {
     const labels = plugin("LabelCommands.cs");
     expect(labels).not.toContain("\"LabelSetId\"");
     expect(labels).toContain("alignment.ImportLabelSet(labelSetId);");
-    expect(labels).toContain("ProfileStationLabelGroup.Create(viewId, profile.ObjectId, style, increment)");
+    expect(labels).toContain("ProfileStationLabelGroup.CreateMajor(viewId, profile.ObjectId, style, increment)");
     expect(plugin("QcCommands.cs")).toContain("alignment.GetAlignmentLabelGroupIds().Count == 0");
     const schema = schemaOf(STANDARDS_DOMAIN_DEFINITION, "label_add");
     expect(schema.parse({ action: "label_add", objectType: "alignment", objectName: "CL", labelType: "station_labels", increment: 100, minorIncrement: 20 }))

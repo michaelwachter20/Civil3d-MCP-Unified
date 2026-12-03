@@ -2,8 +2,9 @@
  * Keeps big answers from flooding the AI's context or ending the session. An MCP client drops the whole connection when
  * a single message passes its limit (10 MiB in the SDK), and a message carries the answer twice, as text and as
  * structured content; long before that, a few hundred KB of rows costs the AI most of its context. Past the inline
- * budget (CIVIL3D_MAX_INLINE_KB, default 256 KB) the answer keeps its shape, but its longest lists are cut to a prefix
- * that fits, and `truncated` says exactly which lists were cut and how many items each kept and had, so a cut list never
+ * budget (CIVIL3D_MAX_INLINE_KB, default 48 KB: Claude Code refuses a tool answer over about 25,000 tokens, and a cut
+ * answer of 146,000 characters was refused live) the answer keeps its shape, but its longest lists are cut to a
+ * prefix that fits, and `truncated` says exactly which lists were cut and how many items each kept and had, so a cut list never
  * reads as complete (idea from Jjo37/new-acad's ResultSummarizer, written for this repo). The whole answer is kept as a
  * report (reportResourceStore.ts) when it can be, and civil3d_report pages through it.
  * Called by domainRuntime.ts for every tool result, after the result was offered to reportResourceStore.ts.
@@ -12,11 +13,11 @@
 /** The most an answer may take inline, in bytes. */
 export function maxInlineBytes(): number {
   const kilobytes = Number(process.env.CIVIL3D_MAX_INLINE_KB);
-  return Number.isFinite(kilobytes) && kilobytes >= 16 ? Math.floor(kilobytes * 1024) : 256 * 1024;
+  return Number.isFinite(kilobytes) && kilobytes >= 16 ? Math.floor(kilobytes * 1024) : MAX_INLINE_BYTES;
 }
 
-/** Kept for callers and tests that name the old constant: the default budget. */
-export const MAX_INLINE_BYTES = 256 * 1024;
+/** The default inline budget, in bytes. */
+export const MAX_INLINE_BYTES = 48 * 1024;
 const LONGEST_STRING = 2000;
 const NESTED_ITEMS_WALKED = 20;
 
@@ -100,8 +101,8 @@ export function fitAnswer(result: unknown, serialized: string, resourceUri?: str
     return { result, text: serialized };
   }
 
-  // Trimmed against compact JSON; the text is indented, which adds about a third, so aim well under the budget.
-  const { value, cut } = trimToBudget(result, Math.floor(budget * 0.6));
+  // Trimmed against compact JSON, and the cut answer is sent compact too: indenting added about a third.
+  const { value, cut } = trimToBudget(result, Math.floor(budget * 0.85));
   const kilobytes = Math.round(bytes / 1024);
   const shortened = {
     truncated: true,
@@ -115,5 +116,5 @@ export function fitAnswer(result: unknown, serialized: string, resourceUri?: str
     ...(resourceUri ? { resourceUri } : {}),
     answer: value,
   };
-  return { result: shortened, text: JSON.stringify(shortened, null, 2) };
+  return { result: shortened, text: JSON.stringify(shortened) };
 }

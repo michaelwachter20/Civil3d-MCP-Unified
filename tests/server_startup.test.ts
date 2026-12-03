@@ -115,10 +115,13 @@ describe("MCP server startup", () => {
     );
 
     expect(result.isError).toBeUndefined();
+    // The whole catalog is over the 48 KB inline budget (largeAnswer.ts): it comes back cut, shape kept, with the
+    // whole answer kept as a report.
     expect(result.structuredContent).toMatchObject({
       action: "list_tool_capabilities",
-      result: { domains: expect.any(Array), tools: expect.any(Array) },
+      result: { truncated: true, answer: { domains: expect.any(Array), tools: expect.any(Array) } },
     });
+    expect((result.structuredContent as any).result.cutLists.length).toBeGreaterThan(0);
     expect(notifications).toHaveLength(3);
     expect(notifications).toEqual(expect.arrayContaining([
       expect.objectContaining({
