@@ -123,7 +123,8 @@ export function describeSession(session: Civil3DSession) {
     startedAtUtc: session.startedAtUtc,
     pluginVersion: session.pluginVersion,
     passwordRequired: session.passwordRequired ?? false,
-    unlocked: grants.has(session.key),
+    // Only meaningful while a password is set; a grant kept from before a Clear says nothing.
+    unlocked: (session.passwordRequired ?? false) && grants.has(session.key),
     chosen: session.sessionNumber === chosenSessionNumber,
   };
 }
