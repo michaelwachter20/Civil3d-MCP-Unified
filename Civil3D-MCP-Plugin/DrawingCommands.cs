@@ -323,7 +323,7 @@ public static class DrawingCommands
     }
 
     AiPermissions.RequireDrawingWrite();
-    return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
+    return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
       var template = string.IsNullOrWhiteSpace(templatePath) ? DefaultTemplate() : templatePath;
       var createdDocument = App.DocumentManager.Add(template ?? string.Empty);
@@ -358,7 +358,7 @@ public static class DrawingCommands
       AiPermissions.RequireDrawingWrite();
     }
 
-    return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
+    return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
       var manager = App.DocumentManager;
       foreach (Document open in manager)

@@ -26,6 +26,16 @@ internal static class ScriptToolChecks
     VerificationVerdictsAreHonest();
     CurveFitIsChecked();
     GeoreferenceFactorsAreRight();
+    TimeOfConcentrationIsInHours();
+  }
+
+  /// <summary>TR-55 sheet flow and the NRCS lag are hours (they were reported as minutes, 60 times too small).</summary>
+  private static void TimeOfConcentrationIsInHours()
+  {
+    var sheet = DesignMath.Tr55SheetFlowHours(0.24, 100, 3.6, 0.01);
+    Assert(Math.Abs(sheet - 0.30) < 0.01, $"TR-55 Example 3-1 sheet flow is 0.30 h, not {sheet}.");
+    var lag = DesignMath.NrcsLagHours(4000, 75, 4);
+    Assert(Math.Abs(lag - 0.559) < 0.002, $"NRCS lag for 4000 ft, CN 75, 4% is about 0.559 h, not {lag}.");
   }
 
   /// <summary>

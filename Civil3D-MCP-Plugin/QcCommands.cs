@@ -921,7 +921,9 @@ public static class QcCommands
           foreach (ObjectId alignId in civilDoc.GetAlignmentIds())
           {
             var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignId, OpenMode.ForRead);
-            if (checkMissing && CivilObjectUtils.GetPropertyValue<ObjectId?>(alignment, "LabelSetId") is not { IsNull: false })
+            // Civil 3D 2027 has no Alignment.LabelSetId (reading it flagged every alignment): an alignment is labelled
+            // when it has label groups (what a label set makes).
+            if (checkMissing && alignment.GetAlignmentLabelGroupIds().Count == 0)
             {
               findings.Add(new Dictionary<string, object?>
               {
@@ -929,7 +931,7 @@ public static class QcCommands
                 ["type"] = "alignment_no_label_set",
                 ["objectName"] = alignment.Name,
                 ["objectType"] = "alignment",
-                ["message"] = $"Alignment '{alignment.Name}' has no label set assigned.",
+                ["message"] = $"Alignment '{alignment.Name}' has no station or geometry labels (no label groups): apply a label set.",
               });
             }
 

@@ -19,7 +19,6 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal static class Civil3DCompatibility
 {
-  internal readonly record struct ParameterShape(Type Type);
   private sealed record CachedProperty(PropertyInfo? Value);
   private sealed record CachedMethods(MethodInfo[] Values);
   private sealed record CachedField(FieldInfo? Value);
@@ -232,12 +231,24 @@ internal static class Civil3DCompatibility
     }
   }
 
-  /// <summary>Every readable, non-indexed string, bool, int or double property of <paramref name="target"/> by name; getters that throw are left out.</summary>
+  /// <summary>
+  /// Properties never read by <see cref="GetReadableScalarProperties"/>. Some Civil 3D getters crash acad.exe with an
+  /// AccessViolationException that no catch can stop: reflecting IsEditable on a Profile does
+  /// (AeccFeatureUtils.isEditableDbFeature), as found by Jjo37/new-acad. Getters that compute rather than read state
+  /// belong here too.
+  /// </summary>
+  private static readonly HashSet<string> NeverReflected = new(StringComparer.Ordinal)
+  {
+    "IsEditable",
+  };
+
+  /// <summary>Every readable, non-indexed string, bool, int or double property of <paramref name="target"/> by name,
+  /// except those in <see cref="NeverReflected"/>; getters that throw are left out.</summary>
   public static IReadOnlyDictionary<string, object?> GetReadableScalarProperties(object target)
   {
     var properties = ScalarPropertyCache.GetOrAdd(target.GetType(), static type =>
       type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-        .Where(property => property.CanRead && property.GetIndexParameters().Length == 0)
+        .Where(property => property.CanRead && property.GetIndexParameters().Length == 0 && !NeverReflected.Contains(property.Name))
         .Where(property =>
         {
           var propertyType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
@@ -298,64 +309,6 @@ internal static class Civil3DCompatibility
   public static bool TryInvokeStaticMethod(Type type, string methodName, out object? result, params object?[] arguments)
   {
     return TryInvokeCandidates(type, null, methodName, isStatic: true, arguments, out result);
-  }
-
-  /// <summary>
-  /// Tries every public static overload of <paramref name="methodName"/>, fewest parameters first: for each,
-  /// <paramref name="argumentBuilder"/> gets the parameter types and returns the arguments (or null to skip it). The
-  /// first call that succeeds wins; <paramref name="invokedArguments"/> returns the array used, so by-ref outputs can
-  /// be read. Overloads that reject their arguments, including by throwing inside, are skipped.
-  /// </summary>
-  public static bool TryInvokeStaticOverloads(
-    Type type,
-    string methodName,
-    Func<ParameterShape[], object?[]?> argumentBuilder,
-    out object? result,
-    out object?[]? invokedArguments)
-  {
-    result = null;
-    invokedArguments = null;
-    var key = new MethodFamilyKey(type, methodName, IsStatic: true);
-    var methods = MethodFamilyCache.GetOrAdd(key, static item =>
-      new CachedMethods(item.Type.GetMethods(BindingFlags.Public | BindingFlags.Static)
-        .Where(method => method.Name == item.Name)
-        .OrderBy(method => method.GetParameters().Length)
-        .ToArray())).Values;
-
-    foreach (var method in methods)
-    {
-      var shapes = method.GetParameters()
-        .Select(parameter => new ParameterShape(
-          parameter.ParameterType.IsByRef
-            ? parameter.ParameterType.GetElementType()!
-            : parameter.ParameterType))
-        .ToArray();
-      var arguments = argumentBuilder(shapes);
-      if (arguments == null)
-      {
-        continue;
-      }
-
-      try
-      {
-        result = method.Invoke(null, arguments);
-        invokedArguments = arguments;
-        return true;
-      }
-      catch (ArgumentException)
-      {
-      }
-      catch (TargetParameterCountException)
-      {
-      }
-      catch (TargetInvocationException)
-      {
-        // The runtime-selected overload rejected its synthesized defaults.
-        // Continue so another compatible Civil 3D overload can be attempted.
-      }
-    }
-
-    return false;
   }
 
   /// <summary>

@@ -125,5 +125,8 @@ internal static class JsonRpcProtocol
   {
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     WriteIndented = false,
+    // Answers go to our own Node server, never into HTML, so "°", "<", "&" and accented names stay as they are
+    // instead of \uXXXX escapes that only make answers longer (idea from Jjo37/new-acad).
+    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
   };
 }

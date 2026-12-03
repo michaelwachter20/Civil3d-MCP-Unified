@@ -1025,24 +1025,15 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 </details>
 
 <details>
-<summary><strong>Grading & Feature Lines (14 tools)</strong></summary>
+<summary><strong>Grading & Feature Lines (5 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
 | `civil3d_grading` | Canonical grading domain tool for groups, gradings, criteria, and feature-line actions (including draping a feature line on a surface) |
 | `civil3d_feature_line` | Reads feature lines and exports them as 3D polylines |
 | `civil3d_feature_line_create` | Create a new feature line from 3D points |
-| `civil3d_grading_group_list` | List all grading groups in the drawing |
-| `civil3d_grading_group_create` | Create a new grading group |
-| `civil3d_grading_group_get` | Get detailed info about a grading group |
-| `civil3d_grading_group_delete` | Delete a grading group and all its gradings |
-| `civil3d_grading_group_volume` | Get cut/fill volume report for a grading group |
-| `civil3d_grading_group_surface_create` | Create a surface from a grading group |
+| `civil3d_grading_group_list` | Counts the gradings in the drawing (Civil 3D's API doesn't reach grading groups or gradings; use the Grading Creation Tools for those) |
 | `civil3d_grading_criteria_list` | List all available grading criteria sets |
-| `civil3d_grading_list` | List all grading objects within a grading group |
-| `civil3d_grading_create` | Create a new grading from a feature line |
-| `civil3d_grading_get` | Get detailed properties of a grading object |
-| `civil3d_grading_delete` | Delete a grading object by handle |
 
 </details>
 
@@ -1146,7 +1137,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 </details>
 
 <details>
-<summary><strong>Workflow Automation (13 tools)</strong></summary>
+<summary><strong>Workflow Automation (12 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
@@ -1159,7 +1150,6 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `civil3d_workflow_project_startup` | Check Civil 3D health, inspect drawing readiness, and optionally create/save a startup drawing |
 | `civil3d_workflow_project_reference_setup` | Reference one or more project data shortcuts, sync them, and optionally save |
 | `civil3d_workflow_drawing_readiness_audit` | Check health, drawing state, selection context, and standards readiness in one audit |
-| `civil3d_workflow_feature_line_to_grading` | Convert a feature line into grading and optionally create a grading surface |
 | `civil3d_workflow_pipe_network_design` | Size a gravity pipe network and optionally run hydraulic analysis |
 | `civil3d_workflow_plan_production_publish` | Publish a sheet set or explicit layout list to PDF output |
 | `civil3d_workflow_qc_fix_and_verify` | Audit drawing standards, apply fixes, and verify the result |
@@ -1202,8 +1192,8 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe_network_hgl` | Calculate Hydraulic Grade Line (HGL) for gravity pipe networks |
-| `civil3d_pipe_network_hydraulics` | Perform full hydraulic capacity analysis on pipe networks |
+| `civil3d_pipe_network_hgl_calculate` | Calculate Hydraulic Grade Line (HGL) for gravity pipe networks |
+| `civil3d_pipe_hydraulic_analysis` | Perform full hydraulic capacity analysis on pipe networks |
 | `civil3d_pipe_structure_properties` | Retrieve detailed properties of individual pipe structures |
 
 </details>

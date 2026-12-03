@@ -150,7 +150,7 @@ public static class TimeOfConcentrationCommands
   /// TR-55 Sheet Flow: Tt = 0.007 * (n*L)^0.8 / (P2^0.5 * S^0.4)
   /// n = Manning's roughness, L = flow length (ft, max 300),
   /// P2 = 2-year 24-hour rainfall (in), S = slope (ft/ft)
-  /// Result in minutes.
+  /// The formula gives HOURS (DesignMath.Tr55SheetFlowHours); it used to be reported as minutes, 60 times too small.
   /// </summary>
   private static Dictionary<string, object?> CalculateTr55Sheet(JsonObject? parameters)
   {
@@ -165,13 +165,13 @@ public static class TimeOfConcentrationCommands
     if (P2 <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "rainfall2yr24hr_in must be positive.");
     if (S <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "slope_ftPerFt must be positive.");
 
-    var Tt = 0.007 * Math.Pow(n * L, 0.8) / (Math.Pow(P2, 0.5) * Math.Pow(S, 0.4));
+    var hours = DesignMath.Tr55SheetFlowHours(n, L, P2, S);
 
     return new Dictionary<string, object?>
     {
       ["method"] = "tr55_sheet",
-      ["travelTime_min"] = Math.Round(Tt, 2),
-      ["travelTime_hr"] = Math.Round(Tt / 60.0, 4),
+      ["travelTime_min"] = Math.Round(hours * 60.0, 2),
+      ["travelTime_hr"] = Math.Round(hours, 4),
       ["manningsN"] = n,
       ["flowLength_ft"] = L,
       ["rainfall2yr24hr_in"] = P2,
@@ -282,7 +282,7 @@ public static class TimeOfConcentrationCommands
   /// NRCS Lag Equation: Lag = L^0.8 * (S_retention + 1)^0.7 / (1900 * Y^0.5)
   /// S_retention = (1000 / CN) - 10, Y = average watershed slope (%)
   /// Tc = Lag / 0.6
-  /// Result in minutes.
+  /// The lag equation gives HOURS (DesignMath.NrcsLagHours); it used to be reported as minutes, 60 times too small.
   /// </summary>
   private static Dictionary<string, object?> CalculateNrcsLag(JsonObject? parameters)
   {
@@ -295,15 +295,16 @@ public static class TimeOfConcentrationCommands
     if (Y <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "slope_percent must be positive.");
 
     var S_retention = (1000.0 / CN) - 10.0;
-    var Lag = Math.Pow(L, 0.8) * Math.Pow(S_retention + 1.0, 0.7) / (1900.0 * Math.Pow(Y, 0.5));
-    var Tc = Lag / 0.6;
+    var lagHours = DesignMath.NrcsLagHours(L, CN, Y);
+    var tcHours = lagHours / 0.6;
 
     return new Dictionary<string, object?>
     {
       ["method"] = "nrcs_lag",
-      ["lag_min"] = Math.Round(Lag, 2),
-      ["timeOfConcentration_min"] = Math.Round(Tc, 2),
-      ["timeOfConcentration_hr"] = Math.Round(Tc / 60.0, 4),
+      ["lag_min"] = Math.Round(lagHours * 60.0, 2),
+      ["lag_hr"] = Math.Round(lagHours, 4),
+      ["timeOfConcentration_min"] = Math.Round(tcHours * 60.0, 2),
+      ["timeOfConcentration_hr"] = Math.Round(tcHours, 4),
       ["flowLength_ft"] = L,
       ["curveNumber"] = CN,
       ["slope_percent"] = Y,

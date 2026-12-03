@@ -19,6 +19,22 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class DesignMath
 {
+  /// <summary>
+  /// TR-55 sheet flow travel time in HOURS (TR-55 eq. 3-3): Tt = 0.007 (nL)^0.8 / (P2^0.5 s^0.4), with L in feet,
+  /// P2 the 2-year 24-hour rainfall in inches and s in ft/ft. TimeOfConcentrationCommands used to report this as
+  /// minutes, 60 times too small. TR-55 Example 3-1 (n 0.24, L 100, P2 3.6, s 0.01) gives 0.30 h.
+  /// </summary>
+  public static double Tr55SheetFlowHours(double manningsN, double lengthFeet, double rainfall2Yr24HrInches, double slope) =>
+    0.007 * Math.Pow(manningsN * lengthFeet, 0.8) / (Math.Sqrt(rainfall2Yr24HrInches) * Math.Pow(slope, 0.4));
+
+  /// <summary>
+  /// The NRCS watershed lag in HOURS: L = l^0.8 (S+1)^0.7 / (1900 Y^0.5), with l the hydraulic length in feet,
+  /// S = 1000/CN - 10 and Y the average watershed slope in percent; Tc = lag / 0.6. Also reported as minutes 60 times
+  /// too small before. l 4000 ft, CN 75, Y 4% gives a lag of about 0.559 h.
+  /// </summary>
+  public static double NrcsLagHours(double lengthFeet, double curveNumber, double slopePercent) =>
+    Math.Pow(lengthFeet, 0.8) * Math.Pow(1000.0 / curveNumber - 10.0 + 1.0, 0.7) / (1900.0 * Math.Sqrt(slopePercent));
+
   /// <summary>Square meters in one square foot (exact, from 0.3048 m per foot).</summary>
   public const double SquareMetersPerSquareFoot = 0.09290304;
 

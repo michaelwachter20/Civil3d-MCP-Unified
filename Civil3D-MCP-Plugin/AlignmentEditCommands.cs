@@ -327,7 +327,8 @@ public static class AlignmentEditCommands
 
   /// <summary>
   /// alignmentOffsetCreate: creates offset alignment <c>offsetName</c> at <c>offset</c> (negative left, positive right)
-  /// from alignment <c>alignmentName</c> (all required), with optional <c>style</c> and <c>layer</c>. Changes the
+  /// from alignment <c>alignmentName</c> (all required), with optional <c>style</c>, <c>layer</c> and <c>labelSet</c>
+  /// (imported, as 2027 has no LabelSetId). Changes the
   /// drawing. Returns the names, offset and handle. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, style or layer.
   /// </summary>
   public static Task<object?> OffsetCreateAsync(JsonObject? parameters)
@@ -351,11 +352,19 @@ public static class AlignmentEditCommands
         offsetAlignment.LayerId = layerId;
       }
 
+      // labelSet was accepted and never applied before: a label set is imported (2027 has no LabelSetId).
+      var labelSetName = PluginRuntime.GetOptionalString(parameters, "labelSet");
+      if (!string.IsNullOrWhiteSpace(labelSetName))
+      {
+        offsetAlignment.ImportLabelSet(LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, labelSetName));
+      }
+
       return new Dictionary<string, object?>
       {
         ["baseAlignmentName"] = baseAlignment.Name,
         ["offsetName"] = offsetAlignment.Name,
         ["offset"] = offset,
+        ["labelSet"] = string.IsNullOrWhiteSpace(labelSetName) ? null : labelSetName,
         ["handle"] = CivilObjectUtils.GetHandle(offsetAlignment),
         ["success"] = true,
       };

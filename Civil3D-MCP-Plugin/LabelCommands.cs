@@ -2,7 +2,9 @@
 // Callers: civil3d_standards (src/tools/domains/standardsDomain.ts: label_list_styles, label_list, label_add).
 // listLabelStyles and listLabels run in CivilExecution.ReadAsync (main thread, no undo step). addLabel runs in
 // CivilExecution.WriteAsync (command context, document lock, one transaction, one undo step) and only creates labels
-// or assigns a label set (an alignment's or profile's LabelSetId); it never moves or reshapes the labeled object.
+// and label groups (station labels at an increment, a label set: Civil 3D 2027 has no LabelSetId on alignments or
+// profiles, so a set is imported on an alignment and built item by item in a profile's views); it never moves or
+// reshapes the labeled object.
 // COGO points and their labels are not handled here at all. Labels are made with the typed Create methods; late-bound
 // lookups (some style collections, label ids, network members) go through Civil3DCompatibility only. No file access.
 using System.Collections;
@@ -72,7 +74,10 @@ public static class LabelCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead);
+      // Profiles and surfaces have no label list of their own, so labels are also found by the object they label.
       var labels = GetLabelIds(target)
+        .Concat(LabelsOfFeature(database, transaction, target.ObjectId))
+        .Distinct()
         .Select(objectId => transaction.GetObject(objectId, OpenMode.ForRead))
         .Where(label => label != null)
         .Select(label => new Dictionary<string, object?>
@@ -98,7 +103,10 @@ public static class LabelCommands
 
   /// <summary>
   /// Adds a label to object <c>objectName</c> of <c>objectType</c>. Supported combinations: alignment or profile with
-  /// <c>labelType = "label_set"</c> (assigns the label set named by <c>labelStyle</c>, replacing the current one),
+  /// <c>labelType = "label_set"</c> (applies the label set named by <c>labelStyle</c>, replacing the object's label
+  /// groups; a profile's in every profile view of its alignment), alignment or profile <c>station_labels</c> (major
+  /// station labels every <c>increment</c>, minor ones every <c>minorIncrement</c> when given, styles
+  /// <c>labelStyle</c> / <c>minorLabelStyle</c>; a profile's in every profile view),
   /// alignment or profile <c>station</c> (needs <c>station</c>; a profile's goes in the first profile view of its
   /// alignment, styled from the profile view Station Elevation label styles), surface <c>spot_elevation</c> / <c>spot</c> (needs
   /// <c>point</c> {x, y}), and pipe or structure labels (any <c>labelType</c>; a pipe label sits at mid-length, a
@@ -137,16 +145,35 @@ public static class LabelCommands
       if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "label_set", StringComparison.OrdinalIgnoreCase))
       {
         ForLabelSet();
-        var labelSetId = LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, labelStyle);
-        ApplyObjectIdProperty(target, labelSetId, "LabelSetId");
+        var labelSetId = RequireLabelSet(LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, labelStyle));
+        // Civil 3D 2027 has no Alignment.LabelSetId (setting it always failed): a label set is imported, which makes
+        // its label groups. The alignment's own label groups go first, so the set replaces them as the dialog does.
+        var alignment = (Autodesk.Civil.DatabaseServices.Alignment)target;
+        var removed = EraseLabelGroups(transaction, alignment.GetAlignmentLabelGroupIds());
+        alignment.ImportLabelSet(labelSetId);
         return new Dictionary<string, object?>
         {
           ["objectType"] = objectType,
           ["objectName"] = objectName,
           ["labelType"] = labelType,
           ["labelStyle"] = ResolveObjectName(transaction, labelSetId),
+          ["labelGroupsRemoved"] = removed,
+          ["labelGroups"] = alignment.GetAlignmentLabelGroupIds().Count,
           ["applied"] = true,
         };
+      }
+
+      if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "station_labels", StringComparison.OrdinalIgnoreCase))
+      {
+        var alignment = (Autodesk.Civil.DatabaseServices.Alignment)target;
+        var styles = ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).Styles.LabelStyles.AlignmentLabelStyles;
+        var (majorId, minorId, increment, minorIncrement) = StationLabelInputs(parameters, transaction,
+          styles.MajorStationLabelStyles, styles.MinorStationLabelStyles);
+        var groupId = Autodesk.Civil.DatabaseServices.AlignmentStationLabelGroup.Create(majorId, alignment.ObjectId, increment);
+        var minorGroupId = minorIncrement is { } minorStep
+          ? Autodesk.Civil.DatabaseServices.AlignmentMinorStationLabelGroup.Create(minorId, groupId, minorStep)
+          : ObjectId.Null;
+        return StationLabelAnswer(objectType, objectName, transaction, majorId, increment, groupId, minorId, minorIncrement, minorGroupId, null);
       }
 
       if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "station", StringComparison.OrdinalIgnoreCase))
@@ -172,17 +199,58 @@ public static class LabelCommands
 
       if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "label_set", StringComparison.OrdinalIgnoreCase))
       {
-        ForLabelSet();
-        var labelSetId = LookupUtils.GetProfileLabelSetId(civilDoc, transaction, labelStyle);
-        ApplyObjectIdProperty(target, labelSetId, "LabelSetId");
+        if (target is Autodesk.Civil.DatabaseServices.Entity { IsReferenceObject: true })
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.READ_ONLY_OBJECT",
+            $"'{objectName}' is a data-shortcut reference, so its label set can't be changed here: change it in the source drawing, or add single labels instead.");
+        }
+
+        // Civil 3D 2027 has no Profile.LabelSetId either: a profile's labels live in each profile view as label groups,
+        // so the set's items are made one by one in every profile view of the alignment, after its old groups go.
+        var labelSetId = RequireLabelSet(LookupUtils.GetProfileLabelSetId(civilDoc, transaction, labelStyle));
+        var profile = (Autodesk.Civil.DatabaseServices.Profile)target;
+        var applied = ApplyProfileLabelSet(transaction, profile, labelSetId);
         return new Dictionary<string, object?>
         {
           ["objectType"] = objectType,
           ["objectName"] = objectName,
           ["labelType"] = labelType,
           ["labelStyle"] = ResolveObjectName(transaction, labelSetId),
-          ["applied"] = true,
+          ["profileViews"] = applied.Views,
+          ["labelGroupsRemoved"] = applied.Removed,
+          ["labelGroups"] = applied.Created,
+          ["skippedItems"] = applied.Skipped,
+          ["applied"] = applied.Views > 0,
+          ["warning"] = applied.Views == 0
+            ? $"The alignment of profile '{objectName}' has no profile view, and profile labels are drawn in one. Create a profile view, then apply the set."
+            : null,
         };
+      }
+
+      if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "station_labels", StringComparison.OrdinalIgnoreCase))
+      {
+        var profile = (Autodesk.Civil.DatabaseServices.Profile)target;
+        var styles = ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).Styles.LabelStyles.ProfileLabelStyles;
+        var (majorId, minorId, increment, minorIncrement) = StationLabelInputs(parameters, transaction,
+          styles.MajorStationLabelStyles, styles.MinorStationLabelStyles);
+        var viewIds = ProfileViewIds(transaction, profile);
+        if (viewIds.Count == 0)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Profile station labels are drawn in a profile view, and the alignment of profile '{objectName}' has none. Create a profile view first.");
+        }
+
+        ObjectId groupId = ObjectId.Null, minorGroupId = ObjectId.Null;
+        foreach (var viewId in viewIds)
+        {
+          groupId = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.Create(viewId, profile.ObjectId, majorId, increment);
+          if (minorIncrement is { } minorStep)
+          {
+            minorGroupId = Autodesk.Civil.DatabaseServices.ProfileMinorStationLabelGroup.Create(minorId, groupId, minorStep);
+          }
+        }
+
+        return StationLabelAnswer(objectType, objectName, transaction, majorId, increment, groupId, minorId, minorIncrement, minorGroupId, viewIds.Count);
       }
 
       if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "station", StringComparison.OrdinalIgnoreCase))
@@ -478,6 +546,183 @@ public static class LabelCommands
       "This label needs a marker style and the drawing has none. Add one (Settings > General > Multipurpose Styles > Marker Styles) or import one from a template, then try again.");
   }
 
+  /// <summary>
+  /// The labels and label groups in model space whose FeatureId is <paramref name="featureId"/>. Only Civil label
+  /// classes are opened (the class is checked on the id first), so other entities cost nothing.
+  /// </summary>
+  private static IEnumerable<ObjectId> LabelsOfFeature(Database database, Transaction transaction, ObjectId featureId)
+  {
+    var labelClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.LabelBase));
+    var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, CivilObjectUtils.GetModelSpaceBlockId(database, transaction), OpenMode.ForRead);
+    foreach (ObjectId id in modelSpace)
+    {
+      if (!id.ObjectClass.IsDerivedFrom(labelClass)) continue;
+      if (transaction.GetObject(id, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.LabelBase label && label.FeatureId == featureId)
+      {
+        yield return id;
+      }
+    }
+  }
+
+  /// <summary>A label set id, or CIVIL3D.OBJECT_NOT_FOUND when the lookup found none.</summary>
+  private static ObjectId RequireLabelSet(ObjectId labelSetId) =>
+    labelSetId.IsNull
+      ? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", "The label set wasn't found; label_list_styles lists the drawing's label sets.")
+      : labelSetId;
+
+  /// <summary>Erases the given label groups (opened for write); returns how many went.</summary>
+  private static int EraseLabelGroups(Transaction transaction, ObjectIdCollection groupIds)
+  {
+    var count = 0;
+    foreach (ObjectId id in groupIds)
+    {
+      if (id.IsNull || id.IsErased) continue;
+      transaction.GetObject(id, OpenMode.ForWrite).Erase();
+      count++;
+    }
+
+    return count;
+  }
+
+  /// <summary>Every profile view of the profile's alignment.</summary>
+  private static List<ObjectId> ProfileViewIds(Transaction transaction, Autodesk.Civil.DatabaseServices.Profile profile)
+  {
+    var alignment = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, profile.AlignmentId, OpenMode.ForRead);
+    return alignment.GetProfileViewIds().Cast<ObjectId>().Where(id => !id.IsNull && !id.IsErased).ToList();
+  }
+
+  /// <summary>
+  /// Applies profile label set <paramref name="labelSetId"/> to <paramref name="profile"/> in every profile view of its
+  /// alignment: the profile's label groups in that view are erased, then each item of the set becomes a label group
+  /// (major and minor stations with the item's increment, horizontal geometry points, grade breaks, tangents, crest and
+  /// sag curves; a plain curve item labels both). Items of any other kind are listed as skipped.
+  /// </summary>
+  private static (int Views, int Removed, int Created, List<string> Skipped) ApplyProfileLabelSet(
+    Transaction transaction, Autodesk.Civil.DatabaseServices.Profile profile, ObjectId labelSetId)
+  {
+    var set = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Styles.ProfileLabelSetStyle>(transaction, labelSetId, OpenMode.ForRead);
+    var items = new List<(Autodesk.Civil.DatabaseServices.Styles.LabelStyleType Type, ObjectId Style, double Increment)>();
+    foreach (Autodesk.Civil.DatabaseServices.Styles.ProfileLabelSetItem item in set)
+    {
+      items.Add((item.LabelStyleType, item.LabelStyleId, item.Increment));
+    }
+
+    var views = ProfileViewIds(transaction, profile);
+    var removed = 0;
+    var created = 0;
+    var skipped = new List<string>();
+    foreach (var viewId in views)
+    {
+      var view = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.ProfileView>(transaction, viewId, OpenMode.ForRead);
+      foreach (Autodesk.Civil.DatabaseServices.ProfileOverride graphOverride in view.GraphOverrides)
+      {
+        if (graphOverride.ProfileId == profile.ObjectId)
+        {
+          removed += EraseLabelGroups(transaction, graphOverride.GetProfileLabelGroupIds());
+        }
+      }
+
+      var lastMajor = ObjectId.Null;
+      foreach (var (type, style, increment) in items)
+      {
+        switch (type)
+        {
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMajorStation:
+            lastMajor = Autodesk.Civil.DatabaseServices.ProfileStationLabelGroup.Create(viewId, profile.ObjectId, style, increment);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileMinorStation when !lastMajor.IsNull:
+            Autodesk.Civil.DatabaseServices.ProfileMinorStationLabelGroup.Create(style, lastMajor, increment);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileHorizontalGeometryPoint:
+            Autodesk.Civil.DatabaseServices.ProfileHorizontalGeometryPointLabelGroup.Create(viewId, profile.ObjectId, style);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileGradeBreaks:
+            Autodesk.Civil.DatabaseServices.ProfilePVILabelGroup.Create(viewId, profile.ObjectId, style);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileLine:
+            Autodesk.Civil.DatabaseServices.ProfileLineLabelGroup.Create(viewId, profile.ObjectId, style);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileCrestCurve:
+            Autodesk.Civil.DatabaseServices.ProfileCrestCurveLabelGroup.Create(viewId, profile.ObjectId, style);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileSagCurve:
+            Autodesk.Civil.DatabaseServices.ProfileSagCurveLabelGroup.Create(viewId, profile.ObjectId, style);
+            created++;
+            break;
+          case Autodesk.Civil.DatabaseServices.Styles.LabelStyleType.ProfileCurve:
+            Autodesk.Civil.DatabaseServices.ProfileCrestCurveLabelGroup.Create(viewId, profile.ObjectId, style);
+            Autodesk.Civil.DatabaseServices.ProfileSagCurveLabelGroup.Create(viewId, profile.ObjectId, style);
+            created += 2;
+            break;
+          default:
+            if (viewId == views[0]) skipped.Add(type.ToString());
+            break;
+        }
+      }
+    }
+
+    return (views.Count, removed, created, skipped);
+  }
+
+  /// <summary>
+  /// The inputs of station_labels: <c>increment</c> (required, positive), the major style (<c>labelStyle</c>, else the
+  /// first) and, with <c>minorIncrement</c> (positive and smaller than the increment), the minor style
+  /// (<c>minorLabelStyle</c>, else the first). CIVIL3D.INVALID_INPUT for a bad increment.
+  /// </summary>
+  private static (ObjectId Major, ObjectId Minor, double Increment, double? MinorIncrement) StationLabelInputs(
+    JsonObject? parameters, Transaction transaction, IEnumerable<ObjectId> majorStyles, IEnumerable<ObjectId> minorStyles)
+  {
+    var increment = PluginRuntime.GetOptionalDouble(parameters, "increment")
+      ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "station_labels needs 'increment': the distance between major station labels (e.g. 100).");
+    if (!(increment > 0) || double.IsInfinity(increment))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"increment must be a positive distance, not {increment}.");
+    }
+
+    var minorIncrement = PluginRuntime.GetOptionalDouble(parameters, "minorIncrement");
+    if (minorIncrement is { } minor && (!(minor > 0) || minor >= increment))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"minorIncrement must be positive and smaller than increment ({increment}), not {minor}.");
+    }
+
+    var majorId = FindNamedStyle(majorStyles, transaction, PluginRuntime.GetOptionalString(parameters, "labelStyle"));
+    if (majorId.IsNull)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", "The drawing has no major station label style; import one from a template first.");
+    }
+
+    var minorId = minorIncrement is null ? ObjectId.Null : FindNamedStyle(minorStyles, transaction, PluginRuntime.GetOptionalString(parameters, "minorLabelStyle"));
+    if (minorIncrement is not null && minorId.IsNull)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", "The drawing has no minor station label style; leave out minorIncrement or import one.");
+    }
+
+    return (majorId, minorId, increment, minorIncrement);
+  }
+
+  /// <summary>The answer of station_labels.</summary>
+  private static Dictionary<string, object?> StationLabelAnswer(string objectType, string objectName, Transaction transaction,
+    ObjectId majorId, double increment, ObjectId groupId, ObjectId minorId, double? minorIncrement, ObjectId minorGroupId, int? profileViews) => new()
+  {
+    ["objectType"] = objectType,
+    ["objectName"] = objectName,
+    ["labelType"] = "station_labels",
+    ["labelStyle"] = ResolveObjectName(transaction, majorId),
+    ["increment"] = increment,
+    ["handle"] = ResolveHandle(transaction, groupId),
+    ["minorLabelStyle"] = minorIncrement is null ? null : ResolveObjectName(transaction, minorId),
+    ["minorIncrement"] = minorIncrement,
+    ["minorHandle"] = minorIncrement is null ? null : ResolveHandle(transaction, minorGroupId),
+    ["profileViews"] = profileViews,
+    ["created"] = true,
+  };
+
   /// <summary>The first profile view of the profile's alignment, or null when it has none.</summary>
   private static ObjectId? FirstProfileViewId(Transaction transaction, Autodesk.Civil.DatabaseServices.Profile profile)
   {
@@ -619,23 +864,6 @@ public static class LabelCommands
     }
   }
 
-  /// <summary>Sets the first writable property of the given names (e.g. LabelSetId) to <paramref name="objectId"/>;
-  /// a null id means the requested style or label set wasn't found (CIVIL3D.OBJECT_NOT_FOUND). An object with none of
-  /// the properties writable is CIVIL3D.TRANSACTION_FAILED.</summary>
-  private static void ApplyObjectIdProperty(object target, ObjectId objectId, params string[] propertyNames)
-  {
-    if (objectId == ObjectId.Null)
-    {
-      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", "Requested label style or label set was not found.");
-    }
-
-    foreach (var propertyName in propertyNames)
-    {
-      if (Civil3DCompatibility.TrySetProperty(target, propertyName, objectId)) return;
-    }
-
-    throw new JsonRpcDispatchException("CIVIL3D.TRANSACTION_FAILED", $"Object '{CivilObjectUtils.GetName(target)}' does not expose a writable label set property.");
-  }
 
   /// <summary>A label's text components: name, the style's contents (with its &lt;[...]&gt; fields), whether it is
   /// overridden and the override.</summary>

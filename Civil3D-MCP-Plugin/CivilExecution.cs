@@ -161,8 +161,33 @@ public static class CivilExecution
   {
     return await ExecuteSerializedAsync(async () =>
     {
+      // With no drawing open, command-context work never starts: say so now instead of after the idle wait.
+      await RequireOpenDrawingAsync();
       // ExecuteInCommandContextAsync queued while another command is active can stay pending
       // forever and block every later request, so start only when Civil 3D is idle.
+      await WaitForIdleAsync();
+      return await RunInCommandContextAsync(action);
+    });
+  }
+
+  /// <summary>
+  /// Opens, creates or switches drawings through the host gate. With no drawing open (Civil 3D's Start tab) there is
+  /// no document for a command context to run in: queued work never starts, so the request waited the whole idle wait
+  /// and then said "a command has been running" (Jjo37/new-acad found it live). Then the action runs directly on the
+  /// main thread in application context, where the document manager works. With a drawing open it runs in command
+  /// context as before.
+  /// </summary>
+  public static async Task<T> ExecuteDocumentOperationAsync<T>(Func<Task<T>> action)
+  {
+    return await ExecuteSerializedAsync(async () =>
+    {
+      var context = _mainThreadContext;
+      if (context != null && await PostToMainThreadAsync(context, () => Task.FromResult(App.DocumentManager.MdiActiveDocument == null)))
+      {
+        PluginRuntime.SetOperationStage("running (no drawing open)");
+        return await PostToMainThreadAsync(context, action);
+      }
+
       await WaitForIdleAsync();
       return await RunInCommandContextAsync(action);
     });
@@ -214,6 +239,8 @@ public static class CivilExecution
             return (false, default(T)!);
           }
 
+          // The caller may have gone while this waited for the main thread: then don't spend its time on the read.
+          cancellationToken.ThrowIfCancellationRequested();
           PluginRuntime.SetOperationStage("running");
           return (true, await action());
         });
@@ -231,6 +258,17 @@ public static class CivilExecution
         await Task.Delay(200, cancellationToken);
       }
     });
+  }
+
+  /// <summary>CIVIL3D.NO_DRAWING when Civil 3D has no drawing open (asked on the main thread).</summary>
+  private static async Task RequireOpenDrawingAsync()
+  {
+    var context = _mainThreadContext;
+    if (context != null && await PostToMainThreadAsync(context, () => Task.FromResult(App.DocumentManager.MdiActiveDocument == null)))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.NO_DRAWING",
+        "No drawing is open in Civil 3D. Open one (civil3d_drawing action=open) or start one (action=new) first.");
+    }
   }
 
   /// <summary>Waits (off the main thread) until no AutoCAD command is active.</summary>

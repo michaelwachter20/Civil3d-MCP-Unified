@@ -41,6 +41,7 @@ public static class SightDistanceCommands
   /// </summary>
   public static Task<object?> CalculateSightDistanceAsync(JsonObject? parameters)
   {
+    RequireAashto(parameters);
     var designSpeed = PluginRuntime.GetRequiredDouble(parameters, "designSpeed");
     var speedUnits = PluginRuntime.GetOptionalString(parameters, "speedUnits");
     var sightType = PluginRuntime.GetOptionalString(parameters, "sightDistanceType") ?? "stopping";
@@ -145,8 +146,23 @@ public static class SightDistanceCommands
   /// CIVIL3D.INVALID_INPUT for an unknown profile (naming the alignment's profiles), an interval or speed that isn't
   /// positive, or an interval giving more than <see cref="MaxStationsChecked"/> stations.
   /// </summary>
+  /// <summary>
+  /// Only AASHTO Green Book values are built in. "FHWA" and "HCM" were accepted and the answer still used AASHTO's
+  /// numbers, so any other standard is refused (CIVIL3D.INVALID_INPUT) instead of answering with the wrong one.
+  /// </summary>
+  private static void RequireAashto(JsonObject? parameters)
+  {
+    var standard = PluginRuntime.GetOptionalString(parameters, "standard");
+    if (!string.IsNullOrWhiteSpace(standard) && !string.Equals(standard, "AASHTO", StringComparison.OrdinalIgnoreCase))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Only AASHTO Green Book sight distances and K values are built in, not {standard}. Leave standard out (or AASHTO), or work the {standard} values by hand.");
+    }
+  }
+
   public static Task<object?> CheckStoppingDistanceAsync(JsonObject? parameters)
   {
+    RequireAashto(parameters);
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
     var designSpeed = PluginRuntime.GetRequiredDouble(parameters, "designSpeed");

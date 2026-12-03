@@ -846,7 +846,7 @@ public static class QuantityCommands
   /// <summary>
   /// Whole-surface earthwork between <c>baseSurface</c> and <c>designSurface</c> (both required), from a temporary
   /// TinVolumeSurface as in qtySurfaceVolume (MeasureAsync, never committed, drawing unchanged). Giving
-  /// <c>alignmentName</c>, <c>startStation</c> or <c>endStation</c> throws CIVIL3D.API_ERROR before the drawing is
+  /// <c>alignmentName</c>, <c>startStation</c>, <c>endStation</c> or <c>stationInterval</c> throws CIVIL3D.API_ERROR before the drawing is
   /// touched: station-by-station volumes need sample lines. Returns <c>cumulativeCut</c>, <c>cumulativeFill</c>,
   /// <c>netEarthwork</c>, <c>stationCount</c> 0, an empty <c>stations</c> list, <c>volumeUnits</c> and a <c>note</c>.
   /// Also throws CIVIL3D.INVALID_INPUT for a missing name or a same, empty or non-overlapping pair, and
@@ -858,7 +858,9 @@ public static class QuantityCommands
     var designSurfaceName = PluginRuntime.GetRequiredString(parameters, "designSurface");
     var startStation = PluginRuntime.GetOptionalDouble(parameters, "startStation");
     var endStation = PluginRuntime.GetOptionalDouble(parameters, "endStation");
-    if (startStation.HasValue || endStation.HasValue || !string.IsNullOrWhiteSpace(PluginRuntime.GetOptionalString(parameters, "alignmentName")))
+    // stationInterval belongs with these: it was accepted and silently ignored.
+    if (startStation.HasValue || endStation.HasValue || PluginRuntime.GetOptionalDouble(parameters, "stationInterval").HasValue
+        || !string.IsNullOrWhiteSpace(PluginRuntime.GetOptionalString(parameters, "alignmentName")))
       throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", "Station-clipped earthwork requires sample lines/QTO. The managed TinVolumeSurface API computes whole-surface volume only; no station-volume approximation was used.");
 
     return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>

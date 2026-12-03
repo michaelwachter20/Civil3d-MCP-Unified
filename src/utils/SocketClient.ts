@@ -229,6 +229,21 @@ export class ApplicationClientConnection {
   private handleResponse(responseData: string): void {
     try {
       const response = JSON.parse(responseData);
+      // The plugin answers id:null when it couldn't read the request at all (invalid JSON, no id). Such an answer
+      // matched nothing, so the caller waited out the whole command timeout; with one request in flight (one request
+      // per connection) it is that request's answer, rejected with the plugin's own error.
+      if ((response.id === null || response.id === undefined) && response.error && this.responseCallbacks.size === 1) {
+        const [onlyId, onlyPending] = [...this.responseCallbacks.entries()][0];
+        clearTimeout(onlyPending.timeout);
+        this.responseCallbacks.delete(onlyId);
+        onlyPending.reject(withOutcome(new Civil3DRpcError(
+          typeof response.error.message === "string" ? response.error.message : "Civil 3D couldn't read the request.",
+          typeof response.error.data?.code === "string" ? response.error.data.code : "CIVIL3D.INVALID_REQUEST",
+          typeof response.error.code === "number" ? response.error.code : -32600,
+        ), "not_started"));
+        return;
+      }
+
       const requestId = response.id || "default";
 
       const pending = this.responseCallbacks.get(requestId);

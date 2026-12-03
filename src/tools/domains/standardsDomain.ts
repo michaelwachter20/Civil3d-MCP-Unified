@@ -72,8 +72,11 @@ const canonicalStandardsInputShape = {
   component: z.string().optional().describe("label_set_text: which text component (needed when the label has several)"),
   objectType: z.string().optional(),
   objectName: z.string().optional(),
-  labelType: z.string().optional(),
+  labelType: z.string().optional().describe("label_add: label_set (alignment/profile; replaces its label groups), station_labels (alignment/profile, every increment), station (one label), spot_elevation (surface), or a pipe/structure label"),
   labelStyle: z.string().optional(),
+  increment: z.number().positive().optional().describe("label_add station_labels: distance between major station labels"),
+  minorIncrement: z.number().positive().optional().describe("label_add station_labels: distance between minor station labels (smaller than increment)"),
+  minorLabelStyle: z.string().optional().describe("label_add station_labels: the minor station label style"),
   station: z.number().optional().describe("label_add: station for alignment or profile station labels (a profile station label needs a profile view of that profile)"),
   point: LabelPointSchema.optional(),
   styleName: z.string().optional(),
@@ -102,7 +105,7 @@ const LabelListArgsSchema = z.object({
 
 /**
  * `label_add`: which `labelType` works with which object, and whether it needs `station` or `point`, is decided by
- * LabelCommands.AddLabelAsync (alignment/profile station labels or a label set, surface spot elevations, pipe and
+ * LabelCommands.AddLabelAsync (alignment/profile station labels, station label groups every increment or a label set, surface spot elevations, pipe and
  * structure plan labels; a profile station label needs a profile view of that profile in the drawing); anything else
  * comes back as CIVIL3D.INVALID_INPUT listing what is supported. With no
  * `labelStyle` the first style is used; a name the drawing doesn't have is refused with the names it does.
@@ -115,6 +118,9 @@ const LabelAddArgsSchema = z.object({
   labelStyle: z.string().optional(),
   station: z.number().optional(),
   point: LabelPointSchema.optional(),
+  increment: z.number().positive().optional(),
+  minorIncrement: z.number().positive().optional(),
+  minorLabelStyle: z.string().optional(),
 });
 
 /**
@@ -232,6 +238,9 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
           labelStyle: args.labelStyle,
           station: args.station,
           point: args.point,
+          increment: args.increment,
+          minorIncrement: args.minorIncrement,
+          minorLabelStyle: args.minorLabelStyle,
         }),
       ),
     },
@@ -411,6 +420,9 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
         labelStyle: z.string().optional(),
         station: z.number().optional().describe("Station for alignment or profile station labels (a profile station label needs a profile view of that profile)"),
         point: LabelPointSchema.optional(),
+        increment: z.number().positive().optional(),
+        minorIncrement: z.number().positive().optional(),
+        minorLabelStyle: z.string().optional(),
       },
       supportedActions: ["label_list", "label_add", "label_list_styles"],
       operations: ["list", "add", "list_styles"],
@@ -432,6 +444,9 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
               labelStyle: rawArgs.labelStyle,
               station: rawArgs.station,
               point: rawArgs.point,
+              increment: rawArgs.increment,
+              minorIncrement: rawArgs.minorIncrement,
+              minorLabelStyle: rawArgs.minorLabelStyle,
             }
             : { action: "label_list_styles", objectType: rawArgs.objectType },
       }),

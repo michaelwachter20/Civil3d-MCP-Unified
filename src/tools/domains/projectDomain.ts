@@ -91,7 +91,6 @@ const DataShortcutCreateArgsSchema = z.object({
   action: z.literal("data_shortcut_create"),
   objectType: DataShortcutObjectTypeSchema,
   objectName: z.string(),
-  description: z.string().optional(),
   projectFolder: z.string().optional(),
 });
 
@@ -166,7 +165,6 @@ export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("createDataShortcut", {
           objectType: args.objectType,
           objectName: args.objectName,
-          description: args.description ?? null,
           projectFolder: args.projectFolder ?? null,
         }),
       ),

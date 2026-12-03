@@ -114,10 +114,16 @@ function extractQuotedValue(request: string): string | undefined {
   return quoteMatch?.[1]?.trim();
 }
 
+/**
+ * Where a field label may start: not inside another word, so "name" doesn't match in "alignmentName: CL-1", "top"
+ * doesn't match in "stop 2", and "surface" doesn't match in "base surface" (idea from Jjo37/new-acad).
+ */
+const LABEL_START = "(?<![A-Za-z0-9_])(?<!\\b(?:base|comparison|design|existing|reference)\\s)";
+
 /** The value after `<label>:` or `<label>=`, up to the next `word:` label, comma, semicolon or end. */
 function extractNamedValue(request: string, fieldLabel: string): string | undefined {
   const expression = new RegExp(
-    `${fieldLabel}\\s*[:=]\\s*(.+?)(?=\\s+[a-z][a-z0-9_]*(?:\\s+[a-z][a-z0-9_]*)?\\s*[:=]|[,;]|$)`,
+    `${LABEL_START}${fieldLabel}\\s*[:=]\\s*(.+?)(?=\\s+[a-z][a-z0-9_]*(?:\\s+[a-z][a-z0-9_]*)?\\s*[:=]|[,;]|$)`,
     "i",
   );
   const match = request.match(expression);
@@ -126,7 +132,7 @@ function extractNamedValue(request: string, fieldLabel: string): string | undefi
 
 /** The number after a label (the colon or equals sign is optional: "spacing 10" works). */
 function extractNamedNumber(request: string, fieldLabel: string): number | undefined {
-  const expression = new RegExp(`${fieldLabel}\\s*[:=]?\\s*(-?\\d+(?:\\.\\d+)?)`, "i");
+  const expression = new RegExp(`${LABEL_START}${fieldLabel}\\s*[:=]?\\s*(-?\\d+(?:\\.\\d+)?)`, "i");
   const match = request.match(expression);
   return match ? Number(match[1]) : undefined;
 }
@@ -138,14 +144,14 @@ function extractPathValue(request: string, fieldLabel: string): string | undefin
     return named.replace(/^['"]|['"]$/g, "").trim();
   }
 
-  const quoted = new RegExp(`${fieldLabel}\\s*[=:]?\\s*["']([^"']+)["']`, "i").exec(request)?.[1]?.trim();
+  const quoted = new RegExp(`${LABEL_START}${fieldLabel}\\s*[=:]?\\s*["']([^"']+)["']`, "i").exec(request)?.[1]?.trim();
   return quoted;
 }
 
 /** A point written as `label: (x, y[, z])`, parentheses optional. */
 function extractPoint3D(request: string, fieldLabel: string): Point3D | undefined {
   const namedMatch = new RegExp(
-    `${fieldLabel}\\s*[:=]\\s*\\(?\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(-?\\d+(?:\\.\\d+)?))?\\s*\\)?`,
+    `${LABEL_START}${fieldLabel}\\s*[:=]\\s*\\(?\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(-?\\d+(?:\\.\\d+)?))?\\s*\\)?`,
     "i",
   ).exec(request);
 

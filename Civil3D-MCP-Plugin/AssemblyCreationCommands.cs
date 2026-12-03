@@ -101,7 +101,7 @@ public static class AssemblyCreationCommands
   /// createAssembly: adds an empty assembly <c>name</c> at (<c>insertX</c>, <c>insertY</c>) of type
   /// <c>assemblyType</c> (an AssemblyType enum name, case-insensitive), all required, with optional
   /// <c>description</c>. Changes the drawing. CIVIL3D.INVALID_INPUT for an unknown assembly type (the message lists
-  /// the valid ones).
+  /// the valid ones), CIVIL3D.CONFLICT for a name already taken.
   /// </summary>
   public static Task<object?> CreateAssemblyAsync(JsonObject? parameters)
   {
@@ -119,6 +119,16 @@ public static class AssemblyCreationCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      // Civil 3D answers a taken name with a bare ArgumentException; say what it is.
+      foreach (ObjectId existingId in civilDoc.AssemblyCollection)
+      {
+        var existing = CivilObjectUtils.GetRequiredObject<Assembly>(transaction, existingId, OpenMode.ForRead);
+        if (string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"An assembly named '{existing.Name}' is already in this drawing; pick another name.");
+        }
+      }
+
       var assemblyId = civilDoc.AssemblyCollection.Add(name, assemblyType, new Point3d(insertX, insertY, 0));
       var assembly = CivilObjectUtils.GetRequiredObject<Assembly>(transaction, assemblyId, OpenMode.ForWrite);
       assembly.Description = description;

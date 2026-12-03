@@ -479,18 +479,23 @@ public static class ParcelEditingCommands
     throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Parcel '{parcelName}' was not found in site '{site.Name}'.");
   }
 
-  /// <summary>A parcel's corners: its boundary is a curve, with one parameter per segment. Read late-bound from
-  /// BaseCurve; an empty list when there is none. Arc segments give only their end points.</summary>
-  private static List<Point2d> ParcelVertices(object parcel)
+  /// <summary>A parcel's corners. The parcel itself is the boundary curve (Civil 3D 2027 has no BaseCurve or
+  /// Perimeter, which the earlier late-bound reads looked for, so corners and perimeters were always empty), with one
+  /// parameter per segment; the closing point is left out. Arc segments give only their end points.</summary>
+  private static List<Point2d> ParcelVertices(Parcel parcel)
   {
     var points = new List<Point2d>();
-    if (CivilObjectUtils.GetPropertyValue<object>(parcel, "BaseCurve") is Curve boundary)
+    try
     {
-      for (var parameter = boundary.StartParam; parameter <= boundary.EndParam + 1.0e-9; parameter += 1)
+      for (var parameter = parcel.StartParam; parameter < parcel.EndParam - 1.0e-9; parameter += 1)
       {
-        var point = boundary.GetPointAtParameter(parameter);
+        var point = parcel.GetPointAtParameter(parameter);
         points.Add(new Point2d(point.X, point.Y));
       }
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+      // A parcel whose boundary can't be walked gives no corners rather than failing the whole answer.
     }
 
     return points;
@@ -569,29 +574,19 @@ public static class ParcelEditingCommands
       ?? Civil3DCompatibility.GetFieldValue(value, memberName);
   }
 
-  /// <summary>The parcel's Perimeter property when it has one, else the length of the polygon through its corners
-  /// (straight segments), or null with fewer than two corners.</summary>
+  /// <summary>The parcel's perimeter: the length of its boundary curve (the parcel itself), arcs included. Civil 3D
+  /// 2027 has no Perimeter property, so the old read was always null. Null when the curve can't be measured.</summary>
   internal static double? GetParcelPerimeter(Parcel parcel)
   {
-    var perimeter = CivilObjectUtils.GetDoubleProperty(parcel, "Perimeter");
-    if (perimeter.HasValue)
-      return perimeter.Value;
-
-    var points = ParcelVertices(parcel);
-
-    if (points.Count < 2)
-      return null;
-
-    double length = 0;
-    for (var index = 1; index < points.Count; index++)
+    try
     {
-      length += points[index - 1].GetDistanceTo(points[index]);
+      var length = parcel.GetDistanceAtParameter(parcel.EndParam) - parcel.GetDistanceAtParameter(parcel.StartParam);
+      return length > 0 && double.IsFinite(length) ? length : null;
     }
-
-    if (points[0] != points[^1])
-      length += points[^1].GetDistanceTo(points[0]);
-
-    return length;
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+      return null;
+    }
   }
 
   private static int GetParcelNumber(Parcel parcel)

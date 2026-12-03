@@ -201,7 +201,9 @@ public static class PipeHydraulicsCommands
         var (velocity, froudeNumber, depthRatio) = PipeMath.PartFullFlow(actualFlow, qFull, diameter, units);
 
         var pipeViolations = new List<string>();
-        if (pipe.Slope < minSlope) pipeViolations.Add($"slope {pipe.Slope:F3}% < min {minSlope}%");
+        // The size of the slope, as the capacity uses: a pipe drawn against the flow has a negative slope and always
+        // failed a signed check.
+        if (Math.Abs(pipe.Slope) < minSlope) pipeViolations.Add($"slope {Math.Abs(pipe.Slope):F3}% < min {minSlope}%");
         if (pipe.Cover is double cover && cover < minCoverLimit) pipeViolations.Add($"cover {cover:F2} < min {minCoverLimit:0.##} {units}");
         if (velocity < minVelocityLimit) pipeViolations.Add($"velocity {velocity:F2} < min {minVelocityLimit:0.##} {PipeMath.VelocityUnit(units)}");
         if (velocity > maxVelocityLimit) pipeViolations.Add($"velocity {velocity:F2} > max {maxVelocityLimit:0.##} {PipeMath.VelocityUnit(units)}");

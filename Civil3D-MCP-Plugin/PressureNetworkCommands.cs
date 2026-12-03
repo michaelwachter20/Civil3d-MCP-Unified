@@ -107,6 +107,14 @@ public static class PressureNetworkCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      foreach (var existingId in GetPressureNetworkIds(civilDoc))
+      {
+        if (string.Equals(CivilObjectUtils.GetName(transaction.GetObject(existingId, OpenMode.ForRead)), name, StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A pressure network named '{name}' is already in this drawing; pick another name.");
+        }
+      }
+
       var networkId = CreatePressureNetwork(database, name);
       var network = CivilObjectUtils.GetRequiredObject<PressurePipeNetwork>(transaction, networkId, OpenMode.ForWrite);
 
@@ -891,15 +899,17 @@ public static class PressureNetworkCommands
   }
 
   /// <summary>Child object ids of <paramref name="owner"/>: for each member name, the method's result or, when that is
-  /// null, the property or field of that name. Null ids are skipped.</summary>
+  /// null, the property or field of that name. Null ids are skipped, and an id two member names both give is given
+  /// once (the counts used to add them up).</summary>
   private static IEnumerable<ObjectId> GetChildObjectIds(object owner, params string[] memberNames)
   {
+    var seen = new HashSet<ObjectId>();
     foreach (var memberName in memberNames)
     {
       var value = CivilObjectUtils.InvokeMethod(owner, memberName) ?? GetNamedMember(owner, memberName);
       foreach (var id in ToObjectIdsFlexible(value))
       {
-        if (id != ObjectId.Null) yield return id;
+        if (id != ObjectId.Null && seen.Add(id)) yield return id;
       }
     }
   }

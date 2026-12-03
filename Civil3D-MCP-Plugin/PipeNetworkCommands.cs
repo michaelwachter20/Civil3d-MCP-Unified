@@ -740,8 +740,19 @@ public static class PipeNetworkCommands
     var createdId = ObjectId.Null;
     network.AddStructure(part.FamilyId, part.SizeId, location, 0.0, ref createdId, applyRules: false);
     var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, createdId, OpenMode.ForWrite);
-    structure.RimElevation = rimElevation;
-    structure.RimToSumpHeight = sumpDepth;
+    try
+    {
+      structure.RimElevation = rimElevation;
+      structure.RimToSumpHeight = sumpDepth;
+    }
+    catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or InvalidOperationException or ArgumentException)
+    {
+      // A null structure or other non-junction part has no rim or sump of its own (it follows its pipes); Civil 3D's
+      // refusal came back as an internal error.
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Structure part '{partName}' takes no rim or sump (a null or non-junction structure follows its pipes): use a junction structure part such as a manhole, or leave it to the pipes. ({exception.Message})");
+    }
+
     return createdId;
   }
 
