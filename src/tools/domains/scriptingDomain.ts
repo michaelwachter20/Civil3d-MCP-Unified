@@ -50,17 +50,29 @@ const ScriptParameterSchema = z.object({
   description: z.string().max(300).optional(),
 });
 
+/**
+ * A run's own time limit, sent to the plugin as `timeoutSeconds` (ScriptEngine.ReadTimeLimit). SocketClient.ts waits
+ * that long plus a margin, so the caller gets the plugin's definite answer. Past the limit a write is rolled back.
+ */
+const TimeoutSecondsSchema = z.number().int().min(1).max(1_800).optional().describe(
+  "Optional time limit for this run in seconds (1-1800; default 110, or the CIVIL3D_SCRIPT_TIMEOUT_SECONDS of Civil 3D). " +
+  "A write still running at the limit is rolled back and nothing is committed, even if one long Civil 3D call kept the " +
+  "script from stopping sooner. Raise it for a known long operation (plotting many sheets, rebuilding big corridors) " +
+  "instead of repeating the call.");
+
 const ExecuteArgs = z.object({
   action: z.literal("execute"),
   code: z.string().min(1).max(200_000),
   args: ScriptArgsSchema.optional(),
   description: z.string().max(500).optional(),
+  timeoutSeconds: TimeoutSecondsSchema,
 });
 const QueryArgs = z.object({
   action: z.literal("query"),
   code: z.string().min(1).max(200_000),
   args: ScriptArgsSchema.optional(),
   description: z.string().max(500).optional(),
+  timeoutSeconds: TimeoutSecondsSchema,
 });
 const CompileArgs = z.object({ action: z.literal("compile"), code: z.string().min(1).max(200_000), mode: ModeSchema.optional() });
 const StatusArgs = z.object({ action: z.literal("status") });
@@ -151,7 +163,9 @@ const ScriptSaveArgs = z.object({
 });
 const ScriptListArgs = z.object({ action: z.literal("script_list"), query: z.string().optional() });
 const ScriptGetArgs = z.object({ action: z.literal("script_get"), name: ScriptNameSchema });
-const ScriptRunArgs = z.object({ action: z.literal("script_run"), name: ScriptNameSchema, args: ScriptArgsSchema.optional() });
+const ScriptRunArgs = z.object({
+  action: z.literal("script_run"), name: ScriptNameSchema, args: ScriptArgsSchema.optional(), timeoutSeconds: TimeoutSecondsSchema,
+});
 const ScriptDeleteArgs = z.object({ action: z.literal("script_delete"), name: ScriptNameSchema });
 
 /**
@@ -171,6 +185,10 @@ async function withLessons(code: string, result: unknown) {
   if (project) enriched = { ...enriched, project };
   return enriched;
 }
+
+/** `{ timeoutSeconds }` when the call set its own limit, else nothing (the plugin's default applies). */
+const timeLimit = (args: Record<string, unknown>) =>
+  typeof args.timeoutSeconds === "number" ? { timeoutSeconds: args.timeoutSeconds } : {};
 
 /** One plugin call on its own connection (the shorthand every plugin-backed action here uses). */
 const sendCommand = (method: string, params: Record<string, unknown>) =>
@@ -199,7 +217,8 @@ const SCRIPT_GLOBALS_HELP =
   "Names that exist in both AutoCAD and Civil (Entity, Surface, Section, DBObject) are ambiguous — fully qualify them or use TinSurface etc. " +
   "`dynamic` is not supported. Setting CogoPoint.LabelLocation on an already-dragged label is applied relative to the old drag: call ResetLabelLocation() first. " +
   "Never move, explode or edit COGO points unless the user explicitly asks; label positions are separate. " +
-  "Any exception rolls back the whole transaction. Prefer a dedicated civil3d_* tool when one exists; check civil3d_skills for working templates.";
+  "Any exception rolls back the whole transaction. A run past its time limit (timeoutSeconds) is rolled back too. `await` is refused: " +
+  "scripts run on Civil 3D's main thread, where awaiting can freeze it. Prefer a dedicated civil3d_* tool when one exists; check civil3d_skills for working templates.";
 
 /**
  * The scripting domain's actions and exposures. Each exposure maps its short action names to the internal ones by
@@ -217,12 +236,16 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     execute: {
       action: "execute", inputSchema: ExecuteArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["executeCode"],
-      execute: async (args) => withLessons(args.code as string, await sendCommand("executeCode", { code: args.code, args: args.args ?? {}, description: args.description ?? null })),
+      execute: async (args) => withLessons(args.code as string, await sendCommand("executeCode", {
+        code: args.code, args: args.args ?? {}, description: args.description ?? null, ...timeLimit(args),
+      })),
     },
     query: {
       action: "query", inputSchema: QueryArgs, responseSchema: GenericResponseSchema,
       capabilities: ["query", "analyze"], requiresActiveDrawing: true, safeForRetry: true, pluginMethods: ["queryCode"],
-      execute: async (args) => withLessons(args.code as string, await sendCommand("queryCode", { code: args.code, args: args.args ?? {}, description: args.description ?? null })),
+      execute: async (args) => withLessons(args.code as string, await sendCommand("queryCode", {
+        code: args.code, args: args.args ?? {}, description: args.description ?? null, ...timeLimit(args),
+      })),
     },
     compile: {
       action: "compile", inputSchema: CompileArgs, responseSchema: GenericResponseSchema,
@@ -497,7 +520,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     script_run: {
       action: "script_run", inputSchema: ScriptRunArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["scriptRun"],
-      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {} }),
+      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {}, ...timeLimit(args) }),
     },
     script_delete: {
       action: "script_delete", inputSchema: ScriptDeleteArgs, responseSchema: GenericResponseSchema,
@@ -519,6 +542,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         code: z.string().min(1).describe("C# script body. End with `return new { ... };` to send results back."),
         args: ScriptArgsSchema.optional().describe("Named inputs readable in code via Args, e.g. {\"layer\":\"C-ROAD\",\"offset\":5}."),
         description: z.string().max(500).optional().describe("One-line summary for the audit log."),
+        timeoutSeconds: TimeoutSecondsSchema,
       },
       supportedActions: ["execute"],
       resolveAction: (rawArgs) => ({ action: "execute", args: { ...rawArgs, action: "execute" } }),
@@ -533,6 +557,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         code: z.string().min(1).describe("C# script body. End with `return ...;`."),
         args: ScriptArgsSchema.optional().describe("Named inputs readable in code via Args."),
         description: z.string().max(500).optional().describe("One-line summary for the audit log."),
+        timeoutSeconds: TimeoutSecondsSchema,
       },
       supportedActions: ["query"],
       resolveAction: (rawArgs) => ({ action: "query", args: { ...rawArgs, action: "query" } }),
@@ -747,6 +772,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         overwrite: z.boolean().optional(),
         args: ScriptArgsSchema.optional(),
         query: z.string().optional(),
+        timeoutSeconds: TimeoutSecondsSchema,
       },
       supportedActions: ["script_save", "script_list", "script_get", "script_run", "script_delete", "compile", "status"],
       resolveAction: (rawArgs) => {

@@ -21,6 +21,9 @@ const HealthResponseSchema = z.object({
   currentOperationStartedAtUnixMs: z.number().nullable(),
   currentRequestId: z.string().nullable(),
   currentOperationDurationMs: z.number().nullable(),
+  /** What the running call is doing now ("waiting for Civil 3D to be idle", "running script", "plotting sheet 3 of 12"). */
+  currentStage: z.string().nullable().optional(),
+  currentStageDurationMs: z.number().nullable().optional(),
   memoryUsageMb: z.number(),
   freeCommitMb: z.number().optional(),
   activeCommands: z.string().optional(),

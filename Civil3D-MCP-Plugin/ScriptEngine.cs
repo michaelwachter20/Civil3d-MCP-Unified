@@ -86,6 +86,27 @@ internal static class ScriptEngine
     "Civil3DMcpPlugin",
   };
 
+  /// <summary>Longest time limit one call may ask for with <c>timeoutSeconds</c> (30 minutes).</summary>
+  public const int MaxTimeoutSeconds = 1_800;
+
+  /// <summary>
+  /// The per-call <c>timeoutSeconds</c> of a request, or null when it sends none (then <see cref="Timeout"/> applies).
+  /// CIVIL3D.INVALID_INPUT when it isn't a whole number from 1 to <see cref="MaxTimeoutSeconds"/>, so nothing runs.
+  /// </summary>
+  public static TimeSpan? ReadTimeLimit(JsonObject? parameters)
+  {
+    var node = parameters?["timeoutSeconds"];
+    if (node == null) return null;
+    if (node is JsonValue value && value.TryGetValue<int>(out var seconds) && seconds >= 1 && seconds <= MaxTimeoutSeconds)
+    {
+      return TimeSpan.FromSeconds(seconds);
+    }
+
+    throw new JsonRpcDispatchException(
+      "CIVIL3D.INVALID_INPUT",
+      $"timeoutSeconds must be a whole number from 1 to {MaxTimeoutSeconds}. Nothing was run.");
+  }
+
   /// <summary>Script timeout (CIVIL3D_SCRIPT_TIMEOUT_SECONDS, default 110s — just under the Node command timeout).</summary>
   public static TimeSpan Timeout
   {
@@ -111,6 +132,9 @@ internal static class ScriptEngine
   public static CompiledScript Compile(string code, bool writeMode)
   {
     ScriptSandbox.Validate(code, writeMode);
+    // A script runs on Civil 3D's main thread; an await there can wait forever for a continuation queued to that same
+    // thread, and no loop check can stop it. Refused before compiling (idea from nezolder/civil3d-mcp-roslyn, MIT).
+    ScriptLoopGuard.ThrowIfAwait(code);
 
     var hash = Sha256(code);
     if (Cache.Count >= MaxCacheEntries)
@@ -147,7 +171,8 @@ internal static class ScriptEngine
   /// aborted). Uses the request's cancellation token. Throws CIVIL3D.NO_DRAWING / CIVIL3D.CONFLICT (drawing changed
   /// while queued), CIVIL3D.HOST_BUSY, and the run errors of <see cref="RunInDocumentAsync"/>.
   /// </summary>
-  public static Task<ScriptRunResult> RunFromRequestAsync(CompiledScript compiled, JsonObject? args, bool write, string description)
+  public static Task<ScriptRunResult> RunFromRequestAsync(
+    CompiledScript compiled, JsonObject? args, bool write, string description, TimeSpan? timeLimit = null)
   {
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
     Func<Func<Task<ScriptRunResult>>, Task<ScriptRunResult>> host = write
@@ -159,7 +184,7 @@ internal static class ScriptEngine
       var undoGrouped = write && UndoGroupingEnabled && await TryRunUndoAsync(document, "_BEGIN");
       try
       {
-        var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write);
+        var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write, timeLimit);
         PluginLog.Info("Script", $"{(write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
         return result with { UndoGrouped = undoGrouped };
       }
@@ -183,6 +208,12 @@ internal static class ScriptEngine
   /// rollback that keeps civil3d_query read-only). On any exception the transaction is disposed without a commit, so
   /// nothing is kept. Reference drawings the script opened are always closed. Throws CIVIL3D.TIMEOUT,
   /// CIVIL3D.SCRIPT_ERROR (exception type, message, script line, last output) or cancellation.
+  /// <para>
+  /// A write run for a caller who waits for the answer (a cancellable <paramref name="externalToken"/>: an MCP request)
+  /// is never committed once its time limit has passed or the caller has gone, even when the script itself returned:
+  /// one long call into Civil 3D can't be interrupted, and by then the caller has been told the call failed, so a
+  /// late commit would make a retry run the change twice. MCPRUN (no caller waiting) keeps what it did.
+  /// </para>
   /// </summary>
   public static async Task<ScriptRunResult> RunInDocumentAsync(
     CompiledScript compiled,
@@ -191,9 +222,11 @@ internal static class ScriptEngine
     JsonObject? args,
     bool write,
     CancellationToken externalToken,
-    bool lockDocument)
+    bool lockDocument,
+    TimeSpan? timeLimit = null)
   {
-    using var timeout = new CancellationTokenSource(Timeout);
+    var limit = timeLimit ?? Timeout;
+    using var timeout = new CancellationTokenSource(limit);
     using var linked = CancellationTokenSource.CreateLinkedTokenSource(externalToken, timeout.Token);
     var stopwatch = Stopwatch.StartNew();
     var database = document.Database;
@@ -204,7 +237,8 @@ internal static class ScriptEngine
     var context = new ScriptContext(document, civilDocument, database, transaction, args, write, linked.Token);
     try
     {
-      return RunAndFinish(await RunScriptAsync(compiled, context, timeout, externalToken, linked.Token));
+      PluginRuntime.SetOperationStage("running script");
+      return RunAndFinish(await RunScriptAsync(compiled, context, timeout, externalToken, linked.Token, limit));
     }
     finally
     {
@@ -215,12 +249,17 @@ internal static class ScriptEngine
     ScriptRunResult RunAndFinish(object? returnValue)
     {
       // Serialize while the transactions are still open so DBObjects are readable.
+      PluginRuntime.SetOperationStage("reading the script's result");
       var json = ScriptResultSerializer.ToJson(returnValue);
 
       if (write)
       {
+        // Checked after serializing (a lazy result runs script code too) and right before the commit.
+        ThrowIfPastDeadline(timeout, externalToken, limit);
+        PluginRuntime.SetOperationStage("committing");
         transaction.Commit();
         transaction.Dispose();
+        PluginRuntime.SetOperationStage("updating the view");
         ViewFollower.Follow(document, changes, context.Focus);
       }
       else
@@ -232,6 +271,32 @@ internal static class ScriptEngine
     }
   }
 
+  /// <summary>
+  /// Before a write run commits for a waiting caller: the caller gone throws the cancellation (nobody is left to
+  /// answer), the time limit passed throws CIVIL3D.TIMEOUT. Either way the transaction is disposed uncommitted. Does
+  /// nothing for a run nobody waits on (MCPRUN, an uncancellable token).
+  /// </summary>
+  internal static void ThrowIfPastDeadline(CancellationTokenSource timeout, CancellationToken externalToken, TimeSpan limit)
+  {
+    if (!externalToken.CanBeCanceled) return;
+    externalToken.ThrowIfCancellationRequested();
+    if (timeout.IsCancellationRequested)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.TIMEOUT", TimeoutMessage(limit, ranToEnd: true));
+    }
+  }
+
+  /// <summary>The CIVIL3D.TIMEOUT text: what was stopped, that nothing was committed, and how to allow more time.</summary>
+  internal static string TimeoutMessage(TimeSpan limit, bool ranToEnd)
+  {
+    var seconds = limit.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+    var what = ranToEnd
+      ? $"The script ran past its {seconds}s limit (inside one long call that no loop check could stop), so its drawing changes were rolled back and nothing was committed."
+      : $"Script exceeded {seconds}s and was stopped; no changes were committed.";
+    return what + " Files or plots it wrote outside the drawing stay. For a known long operation pass a larger " +
+      $"timeoutSeconds (up to {MaxTimeoutSeconds}); check CancellationToken in long loops.";
+  }
+
   /// <summary>Runs the script and maps failures: our timeout (not the caller's cancel) becomes CIVIL3D.TIMEOUT, a
   /// caller cancel and JsonRpcDispatchException pass through, anything else becomes CIVIL3D.SCRIPT_ERROR.</summary>
   private static async Task<object?> RunScriptAsync(
@@ -239,7 +304,8 @@ internal static class ScriptEngine
     ScriptContext context,
     CancellationTokenSource timeout,
     CancellationToken externalToken,
-    CancellationToken linkedToken)
+    CancellationToken linkedToken,
+    TimeSpan limit)
   {
     object? returnValue;
     try
@@ -249,9 +315,7 @@ internal static class ScriptEngine
     }
     catch (OperationCanceledException) when (timeout.IsCancellationRequested && !externalToken.IsCancellationRequested)
     {
-      throw new JsonRpcDispatchException(
-        "CIVIL3D.TIMEOUT",
-        $"Script exceeded {Timeout.TotalSeconds:0}s and was stopped; no changes were committed. Check CancellationToken in long loops or raise CIVIL3D_SCRIPT_TIMEOUT_SECONDS.");
+      throw new JsonRpcDispatchException("CIVIL3D.TIMEOUT", TimeoutMessage(limit, ranToEnd: false));
     }
     catch (OperationCanceledException)
     {
@@ -287,10 +351,13 @@ internal static class ScriptEngine
     var errors = diagnostics.Where(diagnostic => diagnostic.Severity == RoslynSeverity.Error).ToList();
     if (errors.Count > 0)
     {
+      // Closest member names and missing namespaces, so the next call can be right (ScriptCompileHints).
+      var hints = ScriptCompileHints.For(script.GetCompilation(), errors);
       throw new JsonRpcDispatchException(
         "CIVIL3D.COMPILATION_ERROR",
         "C# compilation failed:\n" + string.Join("\n", errors.Take(25).Select(FormatDiagnostic)) +
-        (errors.Count > 25 ? $"\n... and {errors.Count - 25} more errors." : string.Empty));
+        (errors.Count > 25 ? $"\n... and {errors.Count - 25} more errors." : string.Empty) +
+        (hints.Count > 0 ? "\nHints:\n- " + string.Join("\n- ", hints) : string.Empty));
     }
 
     var warnings = diagnostics

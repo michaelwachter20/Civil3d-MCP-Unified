@@ -1,0 +1,86 @@
+/**
+ * What became of a failed call, as far as this server can tell: whether Civil 3D started it at all. Every error result
+ * from domainRuntime.ts carries one (`outcome`), so the AI knows whether it may simply fix and resend a call, or must
+ * first look at the drawing because a change may already be in it.
+ *
+ *   not_started  nothing ran in Civil 3D: refused before sending (validation, approval), not connected, or refused by
+ *                the plugin before any work (sandbox, compile error, busy host, path not allowed, the user said no).
+ *   failed       Civil 3D ran the call and answered with an error. A single change runs in one transaction that is
+ *                rolled back, so the drawing is as it was; steps of a multi-step workflow that finished before the
+ *                failure stay.
+ *   unknown      no answer came back (this server's wait ran out, the connection broke, the answer was too big, or the
+ *                caller cancelled while it ran): the change may or may not be in the drawing.
+ *
+ * SocketClient.ts and ConnectionManager.ts mark the errors they raise themselves; a plugin answer is classified by its
+ * domain code here. The idea of an explicit outcome comes from nezolder/civil3d-mcp-roslyn (MIT); the classification
+ * follows this plugin's own codes.
+ */
+export type CallOutcome = "not_started" | "failed" | "unknown";
+
+/** Plugin codes raised before any work starts, so nothing ran. Everything else the plugin answers counts as failed. */
+const NOT_STARTED_PLUGIN_CODES = new Set([
+  "CIVIL3D.SANDBOX_VIOLATION",
+  "CIVIL3D.COMPILATION_ERROR",
+  "CIVIL3D.NO_DRAWING",
+  "CIVIL3D.HOST_BUSY",
+  "CIVIL3D.METHOD_NOT_FOUND",
+  "CIVIL3D.PATH_NOT_ALLOWED",
+  "CIVIL3D.FILE_TYPE_NOT_ALLOWED",
+  "CIVIL3D.INVALID_REQUEST",
+  "CIVIL3D.INVALID_JSON",
+  "CIVIL3D.USER_DECLINED",
+  "CIVIL3D.POINT_CREATION_OFF",
+  "CIVIL3D.AUTH_REQUIRED",
+  "CIVIL3D.FORBIDDEN",
+  "CIVIL3D.UNAVAILABLE",
+  "CIVIL3D.INVALID_CONFIGURATION",
+  "CIVIL3D.CONFLICT",
+  "CIVIL3D.APPROVAL_REQUIRED",
+  "CIVIL3D.APPROVAL_INVALID",
+]);
+
+/** Marks an error with its outcome (unless it already has one) and returns it, for `throw withOutcome(...)`. */
+export function withOutcome<T>(error: T, outcome: CallOutcome): T {
+  if (error && typeof error === "object" && !("outcome" in error)) {
+    Object.assign(error, { outcome });
+  }
+  return error;
+}
+
+/** The outcome an error was marked with, or undefined. */
+export function outcomeOf(error: unknown): CallOutcome | undefined {
+  if (!error || typeof error !== "object" || !("outcome" in error)) return undefined;
+  const value = (error as { outcome: unknown }).outcome;
+  return value === "not_started" || value === "failed" || value === "unknown" ? value : undefined;
+}
+
+/**
+ * The outcome of an error thrown while an action's execute ran: its own mark if it has one, else a coded error
+ * (a plugin answer, or a knowledge tool's error) by its code, else unknown (an uncoded error from the transport).
+ */
+export function outcomeOfExecuteError(error: unknown): CallOutcome {
+  const marked = outcomeOf(error);
+  if (marked) return marked;
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+  if (code === undefined) return "unknown";
+  if (code === "CIVIL3D.CANCELLED") return "unknown";
+  return NOT_STARTED_PLUGIN_CODES.has(code) ? "not_started" : "failed";
+}
+
+/**
+ * The sentence added to an error message for an action that can change the drawing or files, saying what to do next.
+ * Undefined for not_started (the message itself says why), so read-only calls aren't cluttered.
+ */
+export function outcomeAdvice(outcome: CallOutcome): string | undefined {
+  if (outcome === "unknown") {
+    return "Outcome unknown: Civil 3D gave no answer, so the change may or may not be in the drawing. Check the drawing " +
+      "with a read-only query (civil3d_query) before doing anything else, and never simply resend this call.";
+  }
+  if (outcome === "failed") {
+    return "Civil 3D reported this failure: a single change was rolled back, so the drawing is as it was (steps of a " +
+      "multi-step workflow that finished before the failure stay).";
+  }
+  return undefined;
+}

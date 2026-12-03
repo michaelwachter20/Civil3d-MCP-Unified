@@ -24,7 +24,9 @@ public sealed record PluginStatus(
   int QueueDepth,
   int QueueCapacity,
   long? CurrentOperationStartedAtUnixMs,
-  string? CurrentRequestId);
+  string? CurrentRequestId,
+  string? CurrentStage = null,
+  long? CurrentStageStartedAtUnixMs = null);
 
 /// <summary>
 /// The exception handlers throw for an expected failure. <see cref="Code"/> is a CIVIL3D.* domain code (for example
@@ -67,6 +69,8 @@ public static class PluginRuntime
   private static string? _currentOperation;
   private static string? _currentRequestId;
   private static long? _currentOperationStartedAtUnixMs;
+  private static string? _currentStage;
+  private static long? _currentStageStartedAtUnixMs;
   private static Timer? _longCallLog;
 
   /// <summary>Starts the listener (C3DMCPSTART, the ribbon toggle, or CIVIL3D_MCP_AUTOSTART). Throws when the port is
@@ -102,6 +106,8 @@ public static class PluginRuntime
       _queueDepth = 0;
       _currentRequestId = null;
       _currentOperationStartedAtUnixMs = null;
+      _currentStage = null;
+      _currentStageStartedAtUnixMs = null;
     }
   }
 
@@ -117,7 +123,9 @@ public static class PluginRuntime
         _queueDepth,
         MaxQueuedHostOperations,
         _currentOperationStartedAtUnixMs,
-        _currentRequestId);
+        _currentRequestId,
+        _currentStage,
+        _currentStageStartedAtUnixMs);
     }
   }
 
@@ -349,7 +357,7 @@ public static class PluginRuntime
     {
       if (_currentOperation != null && RunningMs() >= HostGuard.LongCallMs)
       {
-        PluginLog.Info("HostGuard", $"Still running {_currentOperation} after {RunningMs() / 1000} s, {HostGuard.FreeCommitMb()} MB of memory left.");
+        PluginLog.Info("HostGuard", $"Still running {_currentOperation} after {RunningMs() / 1000} s (stage: {_currentStage ?? "unknown"}), {HostGuard.FreeCommitMb()} MB of memory left.");
       }
     }
   }
@@ -364,6 +372,26 @@ public static class PluginRuntime
       _currentOperation = GetCurrentRequestOperation();
       _currentRequestId = GetCurrentRequestId();
       _currentOperationStartedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      _currentStage = "started";
+      _currentStageStartedAtUnixMs = _currentOperationStartedAtUnixMs;
+    }
+  }
+
+  /// <summary>
+  /// Records what the running operation is doing now (a short fixed phrase such as "waiting for Civil 3D to be idle",
+  /// "running script", "committing", "plotting sheet 3 of 12"), shown by civil3d_health and C3DMCPSTATUS and logged with
+  /// long calls, so a call that looks frozen can be told apart: waiting for the command line, or inside Civil 3D. Read
+  /// from a timer and the listener thread, never from the main thread, so it still answers while Civil 3D is busy.
+  /// Ignored when no host operation runs (MCPRUN, background work). The idea comes from nezolder/civil3d-mcp-roslyn
+  /// (MIT, OperationProgress); this is a lighter version on the existing queue bookkeeping.
+  /// </summary>
+  internal static void SetOperationStage(string stage)
+  {
+    lock (Sync)
+    {
+      if (_activeOperations == 0) return;
+      _currentStage = stage;
+      _currentStageStartedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
   }
 
@@ -388,6 +416,8 @@ public static class PluginRuntime
         _currentOperation = null;
         _currentRequestId = null;
         _currentOperationStartedAtUnixMs = null;
+        _currentStage = null;
+        _currentStageStartedAtUnixMs = null;
       }
     }
   }

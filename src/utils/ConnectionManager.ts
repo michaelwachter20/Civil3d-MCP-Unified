@@ -8,6 +8,7 @@
 import { ApplicationClientConnection, Civil3DRpcError } from "./SocketClient.js";
 import { createLogger } from "./logger.js";
 import { currentAbortSignal } from "./requestContext.js";
+import { withOutcome } from "./callOutcome.js";
 
 const log = createLogger("ConnectionManager");
 
@@ -53,7 +54,7 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
   const cancel = () => appClient.cancel(cancellationError);
 
   try {
-    if (signal?.aborted) throw cancellationError;
+    if (signal?.aborted) throw withOutcome(cancellationError, "not_started");
     signal?.addEventListener("abort", cancel, { once: true });
     if (!appClient.isConnected) {
       await new Promise<void>((resolve, reject) => {
@@ -85,7 +86,7 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
             port: CIVIL3D_PORT,
             error: error.message,
           });
-          reject(new Error(`Failed to connect to Civil 3D plugin at ${CIVIL3D_HOST}:${CIVIL3D_PORT}`));
+          reject(withOutcome(new Error(`Failed to connect to Civil 3D plugin at ${CIVIL3D_HOST}:${CIVIL3D_PORT}`), "not_started"));
         };
 
         appClient.socket.on("connect", onConnect);
@@ -99,7 +100,7 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
           cleanup();
           appClient.socket.destroy();
           log.warn("Connection timed out", { host: CIVIL3D_HOST, port: CIVIL3D_PORT, timeoutMs: CONNECT_TIMEOUT_MS });
-          reject(new Error(`Connection to Civil 3D plugin timed out after ${CONNECT_TIMEOUT_MS}ms`));
+          reject(withOutcome(new Error(`Connection to Civil 3D plugin timed out after ${CONNECT_TIMEOUT_MS}ms`), "not_started"));
         }, CONNECT_TIMEOUT_MS);
 
         if (!appClient.connect()) {

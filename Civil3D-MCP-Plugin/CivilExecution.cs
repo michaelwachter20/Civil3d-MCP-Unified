@@ -156,6 +156,7 @@ public static class CivilExecution
 
       var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
       var deadline = DateTime.UtcNow + IdleWait;
+      PluginRuntime.SetOperationStage("waiting for Civil 3D to be idle");
       while (true)
       {
         var (ran, value) = await PostToMainThreadAsync(context, async () =>
@@ -165,6 +166,7 @@ public static class CivilExecution
             return (false, default(T)!);
           }
 
+          PluginRuntime.SetOperationStage("running");
           return (true, await action());
         });
 
@@ -194,6 +196,7 @@ public static class CivilExecution
 
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
     var deadline = DateTime.UtcNow + IdleWait;
+    PluginRuntime.SetOperationStage("waiting for Civil 3D to be idle");
     while (await PostToMainThreadAsync(context, () => Task.FromResult(IsCommandActive())))
     {
       if (DateTime.UtcNow > deadline)
@@ -243,6 +246,7 @@ public static class CivilExecution
       }
 
       started.TrySetResult(true);
+      PluginRuntime.SetOperationStage("running");
       try
       {
         completion.TrySetResult(await action());
@@ -270,6 +274,7 @@ public static class CivilExecution
     }
 
     PluginLog.Debug("CivilExecution", "Queued command-context work.");
+    PluginRuntime.SetOperationStage("waiting for Civil 3D to start the command");
     if (await Task.WhenAny(started.Task, Task.Delay(IdleWait)) != started.Task &&
         Interlocked.CompareExchange(ref state, Abandoned, Pending) == Pending)
     {

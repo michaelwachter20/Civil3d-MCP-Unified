@@ -322,10 +322,21 @@ command line:
 - **Easy mistakes are guarded.** `civil3d_point action=transform` with no point numbers or group needs
   `allPoints: true`, and writing a report to a file (`civil3d_parcel action=export_report`, `civil3d_qc
   action=generate_report`) needs approval like any export.
-- Scripts time out after 110 seconds (`CIVIL3D_SCRIPT_TIMEOUT_SECONDS`). Every
-  loop in a script checks `CancellationToken` by itself, so the timeout stops a
-  tight one. It can't stop recursion, one long call into Civil 3D, or a loop in
-  a class the script declares; those can still freeze Civil 3D.
+- Scripts time out after 110 seconds (`CIVIL3D_SCRIPT_TIMEOUT_SECONDS`), or after the call's own `timeoutSeconds`
+  (1 to 1800) for a known long job such as plotting many sheets; the server then waits that long too. Every loop in
+  a script checks `CancellationToken` by itself, so the timeout stops a tight one. It can't stop recursion, one long
+  call into Civil 3D, or a loop in a class the script declares; those can still freeze Civil 3D until the call
+  returns. Even then a write that ran past its limit is **rolled back, never committed late**, so the AI isn't told
+  "failed" about a change that lands afterwards. Files or plots it wrote stay.
+- **`await` is refused** in scripts: they run on Civil 3D's main thread, where awaiting can freeze it for good.
+- **A failed call says whether it ran** (`outcome`): `not_started` (nothing happened), `failed` (Civil 3D answered
+  with an error and rolled the change back) or `unknown` (no answer came back: check the drawing before anything
+  else, never just resend).
+- **`civil3d_health` says what a running call is doing** (`currentStage`): waiting for Civil 3D to be idle, running
+  the script, committing, plotting sheet 3 of 12. So a call that looks frozen can be told apart from one waiting for
+  a command you have open.
+- **Compile errors come with hints**: the closest member names when one is misspelt, and the namespace to add when a
+  type isn't found.
 
 ---
 
@@ -1318,7 +1329,7 @@ The Node MCP server reads the following variables at startup. All are optional; 
 | Variable | Default | Purpose |
 |---|---|---|
 | `CIVIL3D_SCRIPTS_DIR` | `<civil3d folder>\scripts` | Folder for saved `.csx` scripts used by `civil3d_script` and `MCPRUN`. Without it the plugin finds the shared folder the same way the server does, and uses the earlier `<shared folder>\scripts` while `civil3d\scripts` doesn't exist yet. |
-| `CIVIL3D_SCRIPT_TIMEOUT_SECONDS` | `110` | Maximum run time per script. Keep it below `CIVIL3D_COMMAND_TIMEOUT` on the Node side. |
+| `CIVIL3D_SCRIPT_TIMEOUT_SECONDS` | `110` | Maximum run time per script when the call sets no `timeoutSeconds`. Keep it below `CIVIL3D_COMMAND_TIMEOUT` on the Node side (a call's own `timeoutSeconds` extends the Node wait by itself). |
 | `CIVIL3D_SCRIPT_UNDO_GROUP` | `true` | Wraps each write run in `UNDO BEGIN/END` so a single undo reverts it. |
 | `CIVIL3D_READ_CONTEXT` | `application` | Read-only requests run outside command context so they don't add empty `EXECUTEFUNCTION` undo steps. Set to `command` to restore the old behavior. Reads fall back to command context while a command is active. |
 | `CIVIL3D_FOLLOW_VIEW` | `true` | After any MCP write (fixed tools or scripts), pans the model-space view to show what changed, zooming out only if it doesn't fit. Toggle at runtime with `C3DMCPFOLLOW`. |

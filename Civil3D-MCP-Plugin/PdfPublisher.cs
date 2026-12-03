@@ -50,6 +50,8 @@ internal static class PdfPublisher
       engine.BeginPlot(null, null);
       for (var index = 0; index < layoutNames.Count; index++)
       {
+        // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
+        PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
         var info = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
         if (index == 0)
         {
@@ -63,6 +65,7 @@ internal static class PdfPublisher
         engine.EndPage(null);
       }
 
+      PluginRuntime.SetOperationStage("finishing the PDF");
       engine.EndDocument(null);
       engine.EndPlot(null);
     }

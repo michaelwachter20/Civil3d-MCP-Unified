@@ -39,7 +39,8 @@ public static class ScriptCommands
 
   /// <summary>
   /// <c>executeCode</c> (civil3d_execute): compiles and runs AI-written C# as a drawing change. Reads <c>code</c>
-  /// (required), <c>description</c> and <c>args</c> (object, given to the script as <c>Args</c>). The transaction is
+  /// (required), <c>description</c>, <c>args</c> (object, given to the script as <c>Args</c>) and <c>timeoutSeconds</c>
+  /// (1-1800, this call's limit; past it nothing is committed, see ScriptEngine.RunInDocumentAsync). The transaction is
   /// committed and the run is one undo step. Returns the run (see <see cref="Describe"/>). Throws
   /// CIVIL3D.SANDBOX_VIOLATION, CIVIL3D.COMPILATION_ERROR, CIVIL3D.SCRIPT_ERROR, CIVIL3D.TIMEOUT (nothing committed
   /// in those cases), and the PointCreationGate refusal when the user says no to code that creates COGO points.
@@ -66,6 +67,7 @@ public static class ScriptCommands
     var code = PluginRuntime.GetRequiredString(parameters, "code");
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? (write ? "execute" : "query");
     var args = parameters?["args"] as JsonObject;
+    var timeLimit = ScriptEngine.ReadTimeLimit(parameters);
     var pointAction = write ? PointCreationGate.ScriptPointAction(code) : null;
     if (pointAction != null)
     {
@@ -75,7 +77,7 @@ public static class ScriptCommands
 
     // Compile on the request thread so AutoCAD is not blocked by Roslyn.
     var compiled = await Task.Run(() => ScriptEngine.Compile(code, write));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description);
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, timeLimit);
     return Describe(run, write ? "execute" : "query", null);
   }
 
@@ -111,6 +113,7 @@ public static class ScriptCommands
       ["savedScriptCount"] = ScriptLibrary.List().Count,
       ["sandboxHostProtection"] = ScriptSandbox.HostProtectionEnabled,
       ["timeoutSeconds"] = (int)ScriptEngine.Timeout.TotalSeconds,
+      ["maxTimeoutSeconds"] = ScriptEngine.MaxTimeoutSeconds,
       ["undoGrouping"] = ScriptEngine.UndoGroupingEnabled,
       ["followView"] = ViewFollower.Enabled,
       ["globals"] = new[] { "Document", "CivilDoc", "Database", "Transaction", "Editor", "Args", "ModelSpace", "IsWriteMode", "CancellationToken", "Print(obj)", "Get<T>(id, mode)", "AddToModelSpace(entity)", "FromHandle(hex)" },
@@ -287,6 +290,7 @@ public static class ScriptCommands
   {
     var script = ScriptLibrary.Get(PluginRuntime.GetRequiredString(parameters, "name"));
     var args = ScriptLibrary.BuildArguments(script, parameters?["args"] as JsonObject);
+    var timeLimit = ScriptEngine.ReadTimeLimit(parameters);
     var pointAction = script.IsWrite ? PointCreationGate.ScriptPointAction(script.Code) : null;
     if (pointAction != null)
     {
@@ -296,7 +300,7 @@ public static class ScriptCommands
     }
 
     var compiled = await Task.Run(() => ScriptEngine.Compile(script.Code, script.IsWrite));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}");
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}", timeLimit);
     return Describe(run, script.IsWrite ? "execute" : "query", script.Name);
   }
 

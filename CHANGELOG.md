@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Long runs are safer** (ideas from a survey of other Civil 3D MCP servers, chiefly nezolder/civil3d-mcp-roslyn,
+  MIT; re-implemented for this code):
+  - A `civil3d_execute` run (or a saved write script run) that goes past its time limit, or whose caller has gone,
+    is rolled back right before the commit, even when one long Civil 3D call kept the script from stopping sooner.
+    Before, it committed after the AI had already been told it timed out, so a retry ran the change twice.
+  - `civil3d_execute`, `civil3d_query` and `civil3d_script action=run` take `timeoutSeconds` (1 to 1800) for a known
+    long job; the server waits that long plus 45 s, so the answer is the plugin's, not a timeout of its own.
+  - `await` in a script is refused before anything runs: on Civil 3D's main thread it can freeze Civil 3D for good.
+  - Every failed tool call carries `outcome`: `not_started`, `failed` (Civil 3D answered with an error; a single
+    change is rolled back) or `unknown` (no answer). For a drawing change the message says what to do next, and for
+    `unknown` to check the drawing and never just resend.
+  - `civil3d_health` (and `C3DMCPSTATUS`, and the long-call log lines) show `currentStage` of the running call:
+    waiting for Civil 3D to be idle, waiting for the command to start, running script, committing, plotting sheet
+    N of M.
+  - Compile errors list hints: the closest members of the type for a misspelt member, and the namespace that declares
+    a type the script didn't import.
+
 - **Job lessons.** Lessons for one job only (how its deliverable is built, the user's method and corrections) now
   live as Markdown documents in the job's `Job Lessons` folder, `<shared folder>\projects\<job>\Job Lessons\`,
   instead of one-line notes in the job database or the User Knowledge folder. `civil3d_project_notes` gains

@@ -79,6 +79,10 @@ public static class DrawingCommands
       ["currentOperationDurationMs"] = status.CurrentOperationStartedAtUnixMs is long startedAt
         ? Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startedAt)
         : null,
+      ["currentStage"] = status.CurrentStage,
+      ["currentStageDurationMs"] = status.CurrentStageStartedAtUnixMs is long stageStartedAt
+        ? Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - stageStartedAt)
+        : null,
       ["memoryUsageMb"] = Math.Round(process.PrivateMemorySize64 / 1024d / 1024d, 2),
       ["freeCommitMb"] = HostGuard.FreeCommitMb(),
       ["logFilePath"] = PluginLog.LogFilePath,
@@ -106,7 +110,9 @@ public static class DrawingCommands
   /// <summary>The health note for an unresponsive main thread, naming the operation in progress when the plugin started one.</summary>
   private static string HealthNote(PluginStatus status)
   {
-    var what = status.CurrentOperation ?? "something the plugin didn't start, such as a command or a dialog";
+    var what = status.CurrentOperation is { } operation
+      ? operation + (status.CurrentStage is { } stage ? $" ({stage})" : string.Empty)
+      : "something the plugin didn't start, such as a command or a dialog";
     return $"Civil 3D's main thread didn't answer within 3 s: it's busy with {what}. It may show as Not Responding until that finishes. Wait, and don't end it.";
   }
 

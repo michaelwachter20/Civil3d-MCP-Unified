@@ -1,0 +1,188 @@
+// Guards the long-run safety of code execution and the outcome of failed calls (batch taken from the survey of other
+// Civil 3D MCP servers): a write never commits past its time limit or after the caller has gone, `await` is refused,
+// a call can set its own time limit and the server waits for it, every error says whether the call ran, and health
+// can say what a running call is doing. Plugin parts are checked as source text (no Civil 3D); the TypeScript parts run.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { outcomeOfExecuteError, outcomeAdvice, withOutcome } from "../src/utils/callOutcome.js";
+import { Civil3DRpcError, commandTimeoutMs, SCRIPT_REPLY_MARGIN_MS } from "../src/utils/SocketClient.js";
+import { captureDomainToolHandlers, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
+import { SCRIPTING_DOMAIN_DEFINITION } from "../src/tools/domains/scriptingDomain.js";
+
+const PLUGIN_FOLDER = join(import.meta.dirname, "..", "Civil3D-MCP-Plugin");
+const plugin = (file: string) => readFileSync(join(PLUGIN_FOLDER, file), "utf8");
+
+describe("a write never commits past its deadline", () => {
+  it("checks the deadline after reading the result and right before the commit", () => {
+    const code = plugin("ScriptEngine.cs");
+    const finish = code.indexOf("ScriptRunResult RunAndFinish(");
+    expect(finish).toBeGreaterThan(0);
+    const body = code.slice(finish, code.indexOf("return new ScriptRunResult", finish));
+    const check = body.indexOf("ThrowIfPastDeadline(");
+    expect(body.indexOf("ScriptResultSerializer.ToJson")).toBeLessThan(check);
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(body.indexOf("transaction.Commit()"));
+  });
+
+  it("applies the deadline only when a caller waits (MCPRUN keeps its work)", () => {
+    const code = plugin("ScriptEngine.cs");
+    const start = code.indexOf("internal static void ThrowIfPastDeadline(");
+    const body = code.slice(start, code.indexOf("internal static string TimeoutMessage", start));
+    expect(body).toContain("if (!externalToken.CanBeCanceled) return;");
+    expect(body).toContain("externalToken.ThrowIfCancellationRequested();");
+    expect(body).toContain("CIVIL3D.TIMEOUT");
+  });
+
+  it("uses the call's own limit for the run and accepts 1 to 1800 seconds", () => {
+    const engine = plugin("ScriptEngine.cs");
+    expect(engine).toContain("public const int MaxTimeoutSeconds = 1_800;");
+    expect(engine).toContain("var limit = timeLimit ?? Timeout;");
+    const commands = plugin("ScriptCommands.cs");
+    expect(commands.match(/ScriptEngine\.ReadTimeLimit\(parameters\)/g)?.length).toBe(2);
+    expect(commands).toContain("RunFromRequestAsync(compiled, args, write, description, timeLimit)");
+  });
+});
+
+describe("await is refused before compiling", () => {
+  it("calls the await check on every compile", () => {
+    const code = plugin("ScriptEngine.cs");
+    const compile = code.indexOf("public static CompiledScript Compile(");
+    const body = code.slice(compile, code.indexOf("var hash = Sha256(code);", compile));
+    expect(body).toContain("ScriptLoopGuard.ThrowIfAwait(code);");
+  });
+
+  it("looks for the await keyword, not the word", () => {
+    const guard = plugin("ScriptLoopGuard.cs");
+    expect(guard).toContain("token.IsKind(SyntaxKind.AwaitKeyword)");
+    expect(guard).toContain("CIVIL3D.COMPILATION_ERROR");
+  });
+});
+
+describe("the server waits as long as the call's own limit", () => {
+  it("keeps the normal wait when no limit is set", () => {
+    expect(commandTimeoutMs("executeCode", { code: "return 1;" })).toBe(commandTimeoutMs("listAlignments"));
+  });
+
+  it("waits the limit plus a margin for a longer limit", () => {
+    expect(commandTimeoutMs("executeCode", { timeoutSeconds: 900 })).toBe(900_000 + SCRIPT_REPLY_MARGIN_MS);
+  });
+
+  it("never waits less than the normal wait", () => {
+    expect(commandTimeoutMs("queryCode", { timeoutSeconds: 5 })).toBe(commandTimeoutMs("queryCode"));
+  });
+
+  it("offers timeoutSeconds on execute, query and saved-script runs, within 1..1800", () => {
+    const actions = SCRIPTING_DOMAIN_DEFINITION.actions;
+    for (const [name, base] of [
+      ["execute", { action: "execute", code: "return 1;" }],
+      ["query", { action: "query", code: "return 1;" }],
+      ["script_run", { action: "script_run", name: "demo" }],
+    ] as const) {
+      const schema = actions[name].inputSchema as z.ZodTypeAny;
+      expect(schema.parse({ ...base, timeoutSeconds: 600 })).toMatchObject({ timeoutSeconds: 600 });
+      expect(() => schema.parse({ ...base, timeoutSeconds: 1801 })).toThrow();
+      expect(() => schema.parse({ ...base, timeoutSeconds: 0 })).toThrow();
+    }
+  });
+});
+
+describe("every failed call says whether it ran", () => {
+  it("classifies plugin answers and transport failures", () => {
+    expect(outcomeOfExecuteError(new Civil3DRpcError("bad code", "CIVIL3D.COMPILATION_ERROR", -32000))).toBe("not_started");
+    expect(outcomeOfExecuteError(new Civil3DRpcError("busy", "CIVIL3D.HOST_BUSY", -32000))).toBe("not_started");
+    expect(outcomeOfExecuteError(new Civil3DRpcError("threw", "CIVIL3D.SCRIPT_ERROR", -32000))).toBe("failed");
+    expect(outcomeOfExecuteError(new Civil3DRpcError("too long", "CIVIL3D.TIMEOUT", -32008))).toBe("failed");
+    expect(outcomeOfExecuteError(new Civil3DRpcError("gone", "CIVIL3D.CANCELLED", -32010))).toBe("unknown");
+    expect(outcomeOfExecuteError(new Error("Civil 3D plugin connection closed before the command completed."))).toBe("unknown");
+    expect(outcomeOfExecuteError(withOutcome(new Error("Failed to connect"), "not_started"))).toBe("not_started");
+  });
+
+  it("tells the AI not to resend a call whose outcome is unknown", () => {
+    expect(outcomeAdvice("unknown")).toMatch(/never simply resend/);
+    expect(outcomeAdvice("not_started")).toBeUndefined();
+  });
+
+  describe("through the tool runtime", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    const definition = (error: unknown, capabilities: ("create" | "query")[]): DomainToolDefinition => ({
+      domain: "scripting",
+      actions: {
+        run: {
+          action: "run",
+          inputSchema: z.object({ action: z.literal("run"), value: z.number().optional() }),
+          capabilities,
+          requiresActiveDrawing: true,
+          safeForRetry: false,
+          execute: async () => { throw error; },
+        },
+      },
+      exposures: [{
+        toolName: `test_outcome_${capabilities[0]}_${Math.random().toString(36).slice(2)}`,
+        displayName: "Outcome test",
+        description: "test",
+        inputShape: {},
+        supportedActions: ["run"],
+        resolveAction: (raw) => ({ action: "run", args: { ...raw, action: "run" } }),
+      }],
+    });
+
+    const call = async (def: DomainToolDefinition, args: Record<string, unknown> = {}) => {
+      captureDomainToolHandlers(def);
+      const handler = getToolHandler(def.exposures[0].toolName)!;
+      return await handler(args) as { isError?: boolean; outcome?: string; content: { text: string }[] };
+    };
+
+    it("marks a timeout without an answer as unknown and says so for a drawing change", async () => {
+      vi.stubEnv("CIVIL3D_APPROVAL_MODE", "disabled");
+      const result = await call(definition(withOutcome(new Error("Command timed out after 120000ms: executeCode."), "unknown"), ["create"]));
+      expect(result.isError).toBe(true);
+      expect(result.outcome).toBe("unknown");
+      expect(result.content[0].text).toMatch(/Outcome unknown/);
+    });
+
+    it("marks a plugin failure as failed", async () => {
+      vi.stubEnv("CIVIL3D_APPROVAL_MODE", "disabled");
+      const result = await call(definition(new Civil3DRpcError("threw", "CIVIL3D.SCRIPT_ERROR", -32000), ["create"]));
+      expect(result.outcome).toBe("failed");
+      expect(result.content[0].text).toMatch(/rolled back/);
+    });
+
+    it("marks a refusal before execute as not started, without advice", async () => {
+      const result = await call(definition(new Error("never thrown"), ["create"]), { value: "not a number" });
+      expect(result.outcome).toBe("not_started");
+      expect(result.content[0].text).not.toMatch(/Outcome unknown|rolled back/);
+    });
+
+    it("adds no drawing advice to a read", async () => {
+      const result = await call(definition(new Error("connection closed"), ["query"]));
+      expect(result.outcome).toBe("unknown");
+      expect(result.content[0].text).not.toMatch(/Outcome unknown/);
+    });
+  });
+});
+
+describe("health says what a running call is doing", () => {
+  it("records stages around the host gate, the script and the plot", () => {
+    expect(plugin("PluginRuntime.cs")).toContain("internal static void SetOperationStage(string stage)");
+    expect(plugin("CivilExecution.cs")).toContain('SetOperationStage("waiting for Civil 3D to be idle")');
+    expect(plugin("ScriptEngine.cs")).toContain('SetOperationStage("running script")');
+    expect(plugin("ScriptEngine.cs")).toContain('SetOperationStage("committing")');
+    expect(plugin("PdfPublisher.cs")).toContain('SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}")');
+    const health = plugin("DrawingCommands.cs");
+    expect(health).toContain('["currentStage"] = status.CurrentStage');
+  });
+});
+
+describe("compile errors come with hints", () => {
+  it("adds hints for missing members and namespaces without reflection", () => {
+    const hints = plugin("ScriptCompileHints.cs");
+    expect(hints).toContain('"CS1061" or "CS0117" => MissingMember');
+    expect(hints).toContain('"CS0246" or "CS0103" => MissingType');
+    expect(plugin("ScriptEngine.cs")).toContain("ScriptCompileHints.For(script.GetCompilation(), errors)");
+  });
+});

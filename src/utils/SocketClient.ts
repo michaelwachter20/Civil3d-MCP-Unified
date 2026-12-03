@@ -13,6 +13,7 @@ import * as net from "net";
 import { StringDecoder } from "string_decoder";
 import { createLogger } from "./logger.js";
 import { createRpcRequestId } from "./requestContext.js";
+import { withOutcome } from "./callOutcome.js";
 
 const log = createLogger("SocketClient");
 /** How long one command may take before it is rejected (CIVIL3D_COMMAND_TIMEOUT, ms; default two minutes). */
@@ -36,9 +37,27 @@ const USER_DIALOG_METHODS = new Set([
   "projectReferenceSetupWorkflow",
 ]);
 
-/** The timeout for one plugin method: DIALOG_TIMEOUT_MS for those that wait on a dialog, else COMMAND_TIMEOUT_MS. */
-export function commandTimeoutMs(command: string): number {
-  return USER_DIALOG_METHODS.has(command) ? DIALOG_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+/**
+ * How much longer than a call's own script limit (`timeoutSeconds`) this server waits: the plugin's clock starts only
+ * when the script runs, after the wait for Civil 3D to be idle (CIVIL3D_IDLE_WAIT_SECONDS, default 30 s) and compiling,
+ * and it still has to send the answer. Waiting longer than the plugin means the caller gets the plugin's definite
+ * "rolled back" answer instead of an unknown outcome.
+ */
+export const SCRIPT_REPLY_MARGIN_MS = 45_000;
+
+/**
+ * The timeout for one plugin method: DIALOG_TIMEOUT_MS for those that wait on a dialog, else COMMAND_TIMEOUT_MS. A call
+ * that sets its own script limit (`timeoutSeconds` in params: executeCode, queryCode, scriptRun) is waited on at least
+ * that long plus SCRIPT_REPLY_MARGIN_MS.
+ */
+export function commandTimeoutMs(command: string, params?: unknown): number {
+  const base = USER_DIALOG_METHODS.has(command) ? DIALOG_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+  const seconds = params && typeof params === "object" && "timeoutSeconds" in params
+    ? (params as { timeoutSeconds?: unknown }).timeoutSeconds
+    : undefined;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+    ? Math.max(base, seconds * 1000 + SCRIPT_REPLY_MARGIN_MS)
+    : base;
 }
 /** Largest answer accepted before the connection is dropped (CIVIL3D_MAX_RESPONSE_BYTES; default 8 MiB). */
 const MAX_RESPONSE_BYTES = parseInt(process.env.CIVIL3D_MAX_RESPONSE_BYTES ?? "8388608", 10);
@@ -224,7 +243,7 @@ export class ApplicationClientConnection {
   public sendCommand(command: string, params: any = {}): Promise<any> {
     return new Promise((resolve, reject) => {
       if (!this.isConnected && !this.connect()) {
-        reject(new Error(`Failed to connect to Civil 3D plugin at ${this.host}:${this.port}.`));
+        reject(withOutcome(new Error(`Failed to connect to Civil 3D plugin at ${this.host}:${this.port}.`), "not_started"));
         return;
       }
 
@@ -237,13 +256,13 @@ export class ApplicationClientConnection {
         id: requestId,
       };
 
-      const timeoutMs = commandTimeoutMs(command);
+      const timeoutMs = commandTimeoutMs(command, params);
       const timeout = setTimeout(() => {
         const pending = this.responseCallbacks.get(requestId);
         if (pending) {
           this.responseCallbacks.delete(requestId);
           log.warn("Command timed out", { method: command, requestId, timeoutMs });
-          pending.reject(new Error(`Command timed out after ${timeoutMs}ms: ${command}. Civil 3D may still be working on it and show as Not Responding until it finishes: wait, and don't run it again or end Civil 3D.`));
+          pending.reject(withOutcome(new Error(`Command timed out after ${timeoutMs}ms: ${command}. Civil 3D may still be working on it and show as Not Responding until it finishes: wait, and don't run it again or end Civil 3D.`), "unknown"));
         }
       }, timeoutMs);
 

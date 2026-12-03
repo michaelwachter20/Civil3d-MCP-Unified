@@ -223,6 +223,9 @@ schema and annotations. Nothing on the C# side is registered at startup: the dis
 - **Plugin.** Expected failures throw `JsonRpcDispatchException(code, message)` with a domain code such as
   `CIVIL3D.OBJECT_NOT_FOUND`, `CIVIL3D.INVALID_INPUT`, `CIVIL3D.HOST_BUSY`, `CIVIL3D.PATH_NOT_ALLOWED`;
   `JsonRpcProtocol.NumericErrorCode` gives the JSON-RPC number and the domain code goes in `error.data.code`.
+  A script write past its time limit (`timeoutSeconds`, else `CIVIL3D_SCRIPT_TIMEOUT_SECONDS`), or whose caller has
+  gone, is never committed: `ScriptEngine.ThrowIfPastDeadline` runs right before the commit. Handlers mark what a
+  running call is doing with `PluginRuntime.SetOperationStage`, which health reports as `currentStage`.
   Cancellation becomes `CIVIL3D.CANCELLED` (-32010). Anything else becomes `CIVIL3D.INTERNAL_ERROR` (-32603) with the
   exception type and message and the path of the plugin log, which has the stack trace. Malformed or non-UTF-8
   requests are refused before dispatch.
@@ -230,7 +233,11 @@ schema and annotations. Nothing on the C# side is registered at startup: the dis
   failures and timeouts (`CIVIL3D_CONNECT_TIMEOUT`, `CIVIL3D_COMMAND_TIMEOUT`) are plain errors with clear messages.
   `domainRuntime.ts` catches everything a handler throws and returns an MCP result with `isError: true`, the text
   `"<tool> action '<action>' failed: <message>"`, `errorCode` and `rpcCode`: taken from the error when it has them,
-  otherwise inferred from the message (timeout, connection, not found, ...). Knowledge tools throw
+  otherwise inferred from the message (timeout, connection, not found, ...), and `outcome` (`src/utils/callOutcome.ts`):
+  `not_started` for anything refused before the action's `execute` or by the plugin before work (sandbox, compile,
+  busy host, ...), `failed` for any other plugin answer, `unknown` when no answer came back (the Node wait ran out,
+  the connection broke, the caller cancelled). SocketClient and ConnectionManager mark their own errors; for an action
+  that can change the drawing the text adds what to do next. Knowledge tools throw
   `knowledgeError(code, message)` the same way. Messages are written for the AI: they say what to do next.
   Approval errors carry their own codes: a missing token is `CIVIL3D.APPROVAL_REQUIRED`, a refused token (unknown,
   used, expired, for other parameters or another drawing) `CIVIL3D.APPROVAL_INVALID`; the HTTP bridge answers both

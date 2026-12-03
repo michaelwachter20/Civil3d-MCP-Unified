@@ -131,7 +131,7 @@ public sealed class PluginEntry : IExtensionApplication
   {
     var status = PluginRuntime.GetStatus();
     var message = status.IsRunning
-      ? $"Civil3D MCP: AI connection is ON (port {PluginRuntime.Port}). Queued: {status.QueueDepth}; working: {(status.OperationInProgress ? status.CurrentOperation ?? "yes" : "idle")}."
+      ? $"Civil3D MCP: AI connection is ON (port {PluginRuntime.Port}). Queued: {status.QueueDepth}; working: {(status.OperationInProgress ? (status.CurrentOperation ?? "yes") + (status.CurrentStage is { } stage ? $" ({stage})" : string.Empty) : "idle")}."
       : "Civil3D MCP: AI connection is OFF. Use C3DMCPSTART or the Civil 3D MCP ribbon tab to turn it on.";
     WriteMessage(message);
     if (App.DocumentManager.MdiActiveDocument == null) App.ShowAlertDialog(message);

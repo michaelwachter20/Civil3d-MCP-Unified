@@ -2,7 +2,8 @@
 // source before compiling it, so every loop checks ScriptContext.CancellationToken and the script timeout
 // (CIVIL3D_SCRIPT_TIMEOUT_SECONDS) or a client disconnect can stop it. Pure text work on the source: no drawing, no
 // files. The original code (not the guarded copy) is what the sandbox checks and what the hash and cache use; if the
-// guarded copy doesn't compile, ScriptEngine compiles the original instead.
+// guarded copy doesn't compile, ScriptEngine compiles the original instead. ScriptEngine.Compile also calls ThrowIfAwait,
+// which refuses `await` (it can freeze the main thread where no loop check reaches).
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -62,6 +63,29 @@ public static class ScriptLoopGuard
     }
 
     return text;
+  }
+
+  /// <summary>
+  /// Refuses a script that uses <c>await</c>, with CIVIL3D.COMPILATION_ERROR naming its line and column; nothing runs.
+  /// A script runs on Civil 3D's main thread inside the host gate, so an await there can wait forever for a
+  /// continuation queued to that same thread, and unlike a loop no check can stop it. Only the keyword counts: a
+  /// variable named <c>await</c> is an identifier, and code that doesn't parse is left to the compiler's own errors.
+  /// </summary>
+  public static void ThrowIfAwait(string code)
+  {
+    var tree = CSharpSyntaxTree.ParseText(code, new CSharpParseOptions(kind: SourceCodeKind.Script));
+    var keyword = tree.GetRoot().DescendantTokens().FirstOrDefault(token => token.IsKind(SyntaxKind.AwaitKeyword));
+    if (keyword == default)
+    {
+      return;
+    }
+
+    var position = keyword.GetLocation().GetLineSpan().StartLinePosition;
+    throw new JsonRpcDispatchException(
+      "CIVIL3D.COMPILATION_ERROR",
+      $"C# compilation failed:\nLine {position.Line + 1}, col {position.Character + 1}: 'await' isn't allowed. Scripts run " +
+      "synchronously on Civil 3D's main thread, where awaiting can freeze Civil 3D for good; call the synchronous API " +
+      "instead. Nothing was run.");
   }
 
   /// <summary>The body of a while, do, for or foreach loop; null for any other node.</summary>

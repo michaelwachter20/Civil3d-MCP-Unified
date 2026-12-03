@@ -21,6 +21,7 @@ import { maybeStoreReportResource } from "./reportResourceStore.js";
 import { idempotencyStore } from "./idempotencyStore.js";
 import { createLogger } from "../utils/logger.js";
 import { createRequestId, runWithRequestId } from "../utils/requestContext.js";
+import { outcomeAdvice, outcomeOf, outcomeOfExecuteError, withOutcome } from "../utils/callOutcome.js";
 import type { ToolCapability, ToolCatalogEntry, ToolDomain } from "./toolMetadata.js";
 
 type JsonObject = Record<string, unknown>;
@@ -141,6 +142,10 @@ function buildToolErrorResult(toolName: string, actionName: string | undefined, 
     : undefined;
   const rpcCode = typedRpcCode ?? inferRpcErrorCode(errorCode);
   const scopedName = actionName ? `${toolName} action '${actionName}'` : toolName;
+  // Errors from inside execute were marked there (markExecuteFailure); anything else failed before execute ran.
+  const outcome = outcomeOf(error) ?? "not_started";
+  const changesDrawing = Boolean(error && typeof error === "object" && "changesDrawing" in error && error.changesDrawing);
+  const advice = changesDrawing ? outcomeAdvice(outcome) : undefined;
 
   console.error(`Error in ${scopedName}:`, error);
 
@@ -148,14 +153,32 @@ function buildToolErrorResult(toolName: string, actionName: string | undefined, 
     content: [
       {
         type: "text" as const,
-        text: `${scopedName} failed: ${message}`,
+        text: `${scopedName} failed: ${message}${advice ? ` ${advice}` : ""}`,
       },
     ],
     isError: true,
     errorCode,
     rpcCode,
+    outcome,
   };
 }
+
+/**
+ * Marks an error thrown by an action's execute with its outcome (callOutcome.ts) and, for an action that can change
+ * the drawing, `changesDrawing`, so buildToolErrorResult adds what to do next. A thrown non-Error becomes an Error.
+ */
+function markExecuteFailure(error: unknown, actionDefinition: DomainActionDefinition): Error {
+  const marked = error instanceof Error ? error : new Error(String(error));
+  withOutcome(marked, outcomeOfExecuteError(error));
+  const changesDrawing = actionDefinition.requiresActiveDrawing
+    && actionDefinition.capabilities.some((capability) => DRAWING_CHANGING_CAPABILITIES.has(capability));
+  return Object.assign(marked, { changesDrawing });
+}
+
+/** Capabilities of an action that can change the drawing or write files from it (for the outcome advice). */
+const DRAWING_CHANGING_CAPABILITIES = new Set<ToolCapability>([
+  "create", "edit", "delete", "manage", "generate", "export", "import",
+]);
 
 /**
  * What approvalPolicy.ts needs to decide on one call of an action: its declaration, plus `readOnlyCall` when the
@@ -277,10 +300,21 @@ async function executeExposure(
       100,
       `${exposure.displayName}: validated and executing '${actionName}'.`,
     );
-    const response = await actionDefinition.execute(parsedArgs);
-    const validatedResponse = actionDefinition.responseSchema
-      ? actionDefinition.responseSchema.parse(response)
-      : response;
+    let response: unknown;
+    let validatedResponse: unknown;
+    try {
+      response = await actionDefinition.execute(parsedArgs);
+    } catch (error) {
+      throw markExecuteFailure(error, actionDefinition);
+    }
+    try {
+      validatedResponse = actionDefinition.responseSchema
+        ? actionDefinition.responseSchema.parse(response)
+        : response;
+    } catch (error) {
+      // The action ran and answered, but not in the declared shape: what it did is not known from here.
+      throw markExecuteFailure(withOutcome(error, "unknown"), actionDefinition);
+    }
     const serializedResponse = JSON.stringify(validatedResponse, null, 2);
     const reportResource = maybeStoreReportResource(actionName, serializedResponse);
     const answer = fitAnswer(validatedResponse, serializedResponse, reportResource?.uri);
