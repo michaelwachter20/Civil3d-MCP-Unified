@@ -21,6 +21,43 @@ internal static class ScriptToolChecks
     MissingTypeGetsItsNamespace();
     ApiLookupNamesTypesAndMembers();
     BackupCopyKeepsTimeAndNeverReplaces(testRoot);
+    AcadCommandsAreGuarded();
+  }
+
+  private static void AcadCommandsAreGuarded()
+  {
+    var pgp = AcadCommandGuard.ParsePgp(new[]
+    {
+      "; comment line",
+      "CATALOG,  DIR /W,         8,File specification: ,",
+      "DEL,      DEL,            8,File to delete: ,",
+      "SH,       ,               1,*OS Command: ,",
+      "L,        *LINE",
+      "XX,       *SHELL",
+      "OP,       *OPTIONS",
+      "",
+    });
+    Assert(pgp.SetEquals(new[] { "CATALOG", "DEL", "SH", "XX", "OP" }), $"acad.pgp parse: {string.Join(",", pgp)}");
+
+    // The real file, when this PC has Civil 3D 2027 (read only).
+    var real = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+      "Autodesk", "C3D 2027", "enu", "Support", "acad.pgp");
+    if (File.Exists(real))
+    {
+      var blocked = AcadCommandGuard.ParsePgp(File.ReadLines(real));
+      Assert(blocked.Contains("DEL") && blocked.Contains("NOTEPAD"), "The real acad.pgp didn't yield DEL and NOTEPAD.");
+      Assert(!blocked.Contains("L") && !blocked.Contains("LINE"), "A plain alias (L for LINE) was blocked.");
+    }
+
+    AcadCommandGuard.Check(new object[] { "_.LINE", "0,0", "10,10", "" }, pgpBlocked: null);
+    ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.LINE", "0,0", "10,10", "", "DEL", "x.dwg" }, null),
+      "DEL after a command's answers was allowed.");
+    ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.SETVAR", "SECURELOAD", 0.0 }, null),
+      "A code-trust variable was allowed.");
+    ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.LINE", "(command \"x\")" }, null),
+      "AutoLISP in a later token was allowed.");
+    ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "XX" }, new HashSet<string>(new[] { "XX" })),
+      "An acad.pgp alias of a blocked command was allowed.");
   }
 
   private static void AwaitIsRefused()

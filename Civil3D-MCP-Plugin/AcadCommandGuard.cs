@@ -1,0 +1,94 @@
+// AcadCommandGuard.cs - what acad_command (ScriptCommands.RunAcadCommandAsync) refuses while host protection is on:
+// commands that start programs, load code, run script files, close the session or the AI connection, open dialogs
+// that would block the host queue, AutoLISP, and the system variables that decide which code Civil 3D trusts.
+// Every word of every command token is checked, not only the first: once a command ends, the remaining answers are
+// read as new commands ("_.LINE", p1, p2, "", "DEL", ...). The external commands of the acad.pgp file Civil 3D
+// actually uses (DEL, DIR, EDIT, TYPE, NOTEPAD, ... run Windows programs; DEL deletes files) and aliases that point
+// to a blocked command are read from that file, so a command added there later is covered too.
+// The idea (acad.pgp externals, every word, code-trust variables) comes from ctrlxbruce/Autocad-Civil3D-MCP (MIT,
+// Security.cs); reading acad.pgp itself is ours (AcadPgpFile.cs finds it; this file has no Civil 3D dependency, so the
+// .NET harness tests it). A speed bump like ScriptSandbox, not a security boundary.
+namespace Civil3DMcpPlugin;
+
+/// <summary>The command, alias and system-variable checks for acad_command.</summary>
+internal static class AcadCommandGuard
+{
+  /// <summary>Always refused, whatever acad.pgp says: programs, code loading, scripts, closing, the AI connection,
+  /// dialogs that block the queue, and acad.pgp's standard external commands.</summary>
+  private static readonly HashSet<string> BlockedCommands = new(StringComparer.OrdinalIgnoreCase)
+  {
+    "SHELL", "SH", "START", "NETLOAD", "APPLOAD", "ARX", "SECURELOAD", "TRUSTEDPATHS",
+    "VBALOAD", "VBARUN", "VBASTMT", "VBAIDE", "VBAMAN", "QUIT", "EXIT", "CLOSE", "CLOSEALL",
+    "C3DMCPSTOP", "C3DMCPSTART", "MCPRUN", "SCRIPT", "RSCRIPT", "OPTIONS", "CUI", "PUBLISH",
+    // acad.pgp's standard external commands: each runs a Windows program (DEL deletes files).
+    "CATALOG", "DEL", "DIR", "EDIT", "TYPE", "EXPLORER", "NOTEPAD", "PBRUSH", "BROWSER",
+  };
+
+  /// <summary>System variables that decide which code Civil 3D trusts and loads: never changed by the AI.</summary>
+  public static readonly string[] CodeTrustVariables =
+    { "SECURELOAD", "TRUSTEDPATHS", "TRUSTEDDOMAINS", "LEGACYCODESEARCH", "ACADLSPASDOC" };
+
+  /// <summary>
+  /// Throws CIVIL3D.SANDBOX_VIOLATION when a string token holds AutoLISP, or any word in it is a blocked command, an
+  /// external command or alias of a blocked command from acad.pgp (<paramref name="pgpBlocked"/>, from AcadPgpFile;
+  /// null before the main thread can read it), or a code-trust system variable. Nothing has run when it throws.
+  /// </summary>
+  public static void Check(object[] tokens, ISet<string>? pgpBlocked)
+  {
+    foreach (var token in tokens.OfType<string>())
+    {
+      if (token.TrimStart().StartsWith('('))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION", "AutoLISP expressions are blocked. Use civil3d_execute with C# instead.");
+      }
+
+      foreach (var raw in token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+      {
+        var word = raw.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
+        if (word.Length == 0) continue;
+        if (CodeTrustVariables.Contains(word, StringComparer.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+            $"'{word}' decides which code Civil 3D trusts; the AI never changes it. The user can, in Civil 3D (OPTIONS).");
+        }
+
+        if (BlockedCommands.Contains(word) || pgpBlocked?.Contains(word) == true)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+            $"The '{word}' command is blocked for AI use: it can start programs, load code, close Civil 3D or open a " +
+            "dialog that blocks it. If the word is a value, use a dedicated tool or civil3d_execute instead.");
+        }
+      }
+    }
+  }
+
+  /// <summary>
+  /// The names acad.pgp lines make dangerous: an external command (<c>DEL, DEL, 8, File to delete: ,</c>: the second
+  /// field doesn't start with '*', and a flags field follows), and an alias whose target is a blocked command
+  /// (<c>X, *SHELL</c>). Comments (';') and blank lines are skipped.
+  /// </summary>
+  internal static HashSet<string> ParsePgp(IEnumerable<string> lines)
+  {
+    var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var line in lines)
+    {
+      var text = line.Trim();
+      if (text.Length == 0 || text.StartsWith(';')) continue;
+      var fields = text.Split(',');
+      if (fields.Length < 2) continue;
+      var name = fields[0].Trim();
+      var second = fields[1].Trim();
+      if (name.Length == 0) continue;
+      if (second.StartsWith('*'))
+      {
+        if (BlockedCommands.Contains(second.TrimStart('*').Trim())) blocked.Add(name);
+      }
+      else if (fields.Length >= 3 && int.TryParse(fields[2].Trim(), out _))
+      {
+        blocked.Add(name);
+      }
+    }
+
+    return blocked;
+  }
+}

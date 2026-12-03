@@ -36,6 +36,8 @@ public static class ScriptSandbox
     (@"Microsoft\.Win32|\bRegistry(Key)?\s*\.", "registry access"),
     (@"\bFile\s*\.\s*(Delete|Move|Replace|Encrypt|SetAttributes)\b|\bDirectory\s*\.\s*(Delete|Move)\b", "deleting or moving files"),
     (@"\bAppDomain\b", "AppDomain access"),
+    // The system variables that decide which code Civil 3D trusts (AcadCommandGuard.CodeTrustVariables).
+    (@"(?i)SetSystemVariable\s*\(\s*""(SECURELOAD|TRUSTEDPATHS|TRUSTEDDOMAINS|LEGACYCODESEARCH|ACADLSPASDOC)""", "changing which code Civil 3D trusts"),
     (@"\bCivil3DMcpPlugin\s*\.|\b(PluginRuntime|RpcTcpServer|CommandDispatcher|ScriptEngine|ScriptLibrary|FileBoundary|JobRegistry)\b", "calling MCP plugin internals"),
   });
 

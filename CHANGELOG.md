@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`acad_command` closes three holes** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT): it checks every word it
+  sends, not only the command name (once a command ends, later answers run as new commands); it refuses the external
+  commands of the `acad.pgp` Civil 3D uses (DEL deletes files; DIR, EDIT, TYPE, NOTEPAD, EXPLORER, ... run Windows
+  programs) and aliases of blocked commands, read from that file; and neither it nor a script may change SECURELOAD,
+  TRUSTEDPATHS, TRUSTEDDOMAINS, LEGACYCODESEARCH or ACADLSPASDOC (`AcadCommandGuard.cs`, `AcadPgpFile.cs`).
+
 - **Session key: only the MCP server can drive Civil 3D.** Turning the AI connection on now makes a random key and a
   session file in the Windows user's own profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`, the plugin's
   `SessionAccess.cs`). Every request must carry the key; without it the plugin answers only a limited health reply

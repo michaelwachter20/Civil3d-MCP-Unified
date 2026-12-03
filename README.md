@@ -307,8 +307,11 @@ command line:
   sandbox only, `CIVIL3D_APPROVAL_MODE=disabled` removes those extra steps.
 - A source-pattern sandbox blocks processes, networking, reflection, P/Invoke,
   the registry, file deletion, and calls into plugin internals.
-  `acad_command` blocks SHELL, NETLOAD, AutoLISP, and similar commands. **This is
-  a guardrail, not a security boundary**, so work on copies of important drawings.
+  `acad_command` blocks SHELL, NETLOAD, AutoLISP, and similar commands in every word it sends (not just the first),
+  the external commands of the `acad.pgp` Civil 3D uses (DEL, DIR, NOTEPAD, ... run Windows programs) and aliases of
+  blocked commands; neither it nor a script may change the variables that decide which code Civil 3D trusts
+  (SECURELOAD, TRUSTEDPATHS, ...). **This is a guardrail, not a security boundary**, so work on copies of important
+  drawings.
 - Calls known to **crash Civil 3D** are refused before the script runs, in every mode, with a pointer to the safe
   helper. Today that's `SampleLineGroup.GetSectionSources()`, which updates the group and crashes Civil 3D
   (`eNotOpenForWrite`) on a group opened for read; use `SectionSources` / `SetSectionSources`.

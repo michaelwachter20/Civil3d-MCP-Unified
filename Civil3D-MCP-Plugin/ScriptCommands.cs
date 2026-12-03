@@ -24,14 +24,6 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class ScriptCommands
 {
-  // Commands acad_command refuses while host protection is on: they start programs, load code, run script files,
-  // close the session or the AI connection, or open dialogs that would block the host queue.
-  private static readonly HashSet<string> BlockedCommands = new(StringComparer.OrdinalIgnoreCase)
-  {
-    "SHELL", "SH", "START", "NETLOAD", "APPLOAD", "ARX", "SECURELOAD", "TRUSTEDPATHS",
-    "VBALOAD", "VBARUN", "VBAIDE", "VBAMAN", "QUIT", "EXIT", "CLOSE", "CLOSEALL",
-    "C3DMCPSTOP", "C3DMCPSTART", "MCPRUN", "SCRIPT", "RSCRIPT", "OPTIONS", "CUI", "PUBLISH",
-  };
 
   // ---------------------------------------------------------------------------
   // Code execution
@@ -178,17 +170,10 @@ public static class ScriptCommands
     var commandName = tokens[0] as string ?? string.Empty;
     var normalized = commandName.TrimStart('_', '.', '-', '+').ToUpperInvariant();
 
+    // Every word of every token (AcadCommandGuard); acad.pgp's externals and aliases are checked on the main thread.
     if (ScriptSandbox.HostProtectionEnabled)
     {
-      if (commandName.TrimStart().StartsWith('('))
-      {
-        throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION", "AutoLISP expressions are blocked. Use civil3d_execute with C# instead.");
-      }
-
-      if (BlockedCommands.Contains(normalized))
-      {
-        throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION", $"The '{normalized}' command is blocked for AI use.");
-      }
+      AcadCommandGuard.Check(tokens, pgpBlocked: null);
     }
 
     if (PointCreationGate.IsCreateCommand(normalized))
@@ -199,6 +184,11 @@ public static class ScriptCommands
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
       var (document, _) = CivilExecution.GetVerifiedActiveDocuments();
+      if (ScriptSandbox.HostProtectionEnabled)
+      {
+        AcadCommandGuard.Check(tokens, AcadPgpFile.Blocked());
+      }
+
       var started = DateTime.UtcNow;
       try
       {

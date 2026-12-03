@@ -27,6 +27,7 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptLoopGuard.cs" Link="ScriptLoopGuard.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptCompileHints.cs" Link="ScriptCompileHints.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptApiLookup.cs" Link="ScriptApiLookup.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\AcadCommandGuard.cs" Link="AcadCommandGuard.cs" />
   </ItemGroup>
 
   <ItemGroup>
