@@ -5,6 +5,7 @@
 // docs/tools.generated.md via scripts/generate-tool-docs.mjs) derives from this file, so adding or renaming an action
 // means running `npm run docs:generate` (CLAUDE.md rule 6). Registration calls no plugin and needs no Civil 3D.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { SEARCH_MODE_CORE_TOOLS, toolMode } from "./toolSearch.js";
 import {
   buildDomainToolCatalogEntries,
   captureDomainToolHandlers,
@@ -137,14 +138,24 @@ export function findManifestActionByCall(toolName: string, action: string, param
 /**
  * Registers every domain at startup: all handlers are captured for HTTP and orchestration, and the exposures that
  * selectManifestExposures picks are listed to the MCP client. CIVIL3D_ENABLE_TOOL_ALIASES is read once, here, so a
- * change needs a server restart.
+ * change needs a server restart. In search mode (CIVIL3D_TOOL_MODE=search) only SEARCH_MODE_CORE_TOOLS are listed and
+ * the other selected exposures are returned, for civil3d_tools to find and run.
  */
-export function registerManifestTools(server: McpServer) {
+export function registerManifestTools(server: McpServer): Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }> {
   const includeAliases = process.env.CIVIL3D_ENABLE_TOOL_ALIASES?.trim().toLowerCase() === "true";
+  // Search mode (toolSearch.ts): only the everyday tools are listed; the rest are found and run through civil3d_tools.
+  const searchMode = toolMode() === "search";
+  const hidden: Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }> = [];
   for (const definition of MIGRATED_DOMAIN_DEFINITIONS) {
     captureDomainToolHandlers(definition);
-    registerSelectedDomainTools(server, definition, selectManifestExposures(definition, includeAliases));
+    const selected = selectManifestExposures(definition, includeAliases);
+    const listed = searchMode ? selected.filter((exposure) => SEARCH_MODE_CORE_TOOLS.has(exposure.toolName)) : selected;
+    if (searchMode) {
+      hidden.push(...selected.filter((exposure) => !listed.includes(exposure)).map((exposure) => ({ exposure, definition })));
+    }
+    registerSelectedDomainTools(server, definition, listed);
   }
+  return hidden;
 }
 
 /**

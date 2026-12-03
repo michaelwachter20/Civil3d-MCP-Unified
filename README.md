@@ -1341,6 +1341,7 @@ The Node MCP server reads the following variables at startup. All are optional; 
 | `CIVIL3D_MCP_REQUIRE_KEY` | `1` | In Civil 3D's environment: `0` accepts requests without the session key (only for an MCP server older than the session key). |
 | `CIVIL3D_SESSIONS_DIR` | `%LOCALAPPDATA%\Civil3DMcpPlugin\sessions` | Where the MCP server looks for session files (tests). |
 | `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge. It is off by default: nothing in the normal setup uses it. |
+| `CIVIL3D_TOOL_MODE` | *(unset)* | `search` lists only the everyday tools (health, session, drawing, query, execute, skills, script, approval, help) plus `civil3d_tools` (find, describe, run read-only actions) and `civil3d_tools_call` (run anything, with the usual approval). The tool list then costs about 9,000 tokens per chat instead of about 45,000; every tool stays usable. |
 | `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Milliseconds the server waits for a TCP connection to the plugin before giving up. |
 | `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Milliseconds any single JSON-RPC command may run before the Node side rejects the call. Increase for heavy corridor rebuilds. |
 | `CIVIL3D_MAX_RESPONSE_BYTES` | `8388608` | Maximum buffered response size accepted from the Civil 3D plugin. |

@@ -8,6 +8,7 @@
 import { allLessons, knowledgeStatus, listPreferences } from "./tools/knowledgeBase.js";
 import { practicesForInstructions } from "./tools/practices.js";
 import { loadSkills } from "./tools/skillsLibrary.js";
+import { toolMode } from "./tools/toolSearch.js";
 
 /**
  * Instructions sent to MCP clients when they connect (InitializeResult.instructions).
@@ -67,6 +68,11 @@ const capped = (block: string, limit: number, more: string) => (block.length > l
  */
 export function buildServerInstructions(): string {
   const parts = [SERVER_INSTRUCTIONS];
+  if (toolMode() === "search") {
+    parts.push("\nSearch mode: only the everyday Civil 3D tools are listed. When a task needs a dedicated tool (pipes, " +
+      "corridors, parcels, hydrology, plan production, ...), find it with civil3d_tools action=search, read its inputs " +
+      "with action=describe, then run it with civil3d_tools action=read (read-only actions) or civil3d_tools_call.");
+  }
   try {
     const preferences = listPreferences();
     if (preferences.length > 0) {

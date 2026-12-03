@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Search mode for a smaller tool list** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT; `src/tools/toolSearch.ts`):
+  with `CIVIL3D_TOOL_MODE=search` the server lists only the everyday tools plus `civil3d_tools` (search by words,
+  describe a tool's inputs, run read-only actions; annotated read-only) and `civil3d_tools_call` (run any action;
+  annotated destructive, so the client can still ask). Measured: 12 tools and about 9,000 tokens per chat instead of 44
+  tools and about 45,000. Hidden tools run through the same handlers, so validation and approval are unchanged. Off by
+  default.
+
 - **The AI's undo takes back only the AI's own changes** (approach from ctrlxbruce/Autocad-Civil3D-MCP, MIT,
   `UndoGuard.cs`): every AI run in command context is recorded as one undo step per drawing. The list ends, and
   `civil3d_drawing action=undo` refuses, when the user worked after it: a command, Ctrl+Z, or now also an edit made

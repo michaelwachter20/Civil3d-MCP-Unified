@@ -108,7 +108,9 @@ Each domain file exports one `DomainToolDefinition` (types in `domainRuntime.ts`
   `intersectionDomain.ts` use the domain name `alignment` but are their own definitions, so `civil3d_superelevation`
   and `civil3d_intersection` are listed next to `civil3d_alignment`.
   An action can exist in `actions` without being in the canonical tool's `supportedActions`; then only an alias or
-  the orchestrator reaches it.
+  the orchestrator reaches it. With `CIVIL3D_TOOL_MODE=search` only the everyday tools (`SEARCH_MODE_CORE_TOOLS`) are
+  listed, and `civil3d_tools` / `civil3d_tools_call` (`src/tools/toolSearch.ts`) find and run the rest through their
+  captured handlers.
 
 `toolManifest.ts` lists every domain in `MIGRATED_DOMAIN_DEFINITIONS`. From it come the flat catalog
 (`GENERATED_TOOL_CATALOG_ENTRIES`, `tool_catalog.ts`), the `civil3d://catalog/tools` resource, `civil3d_docs`, the
