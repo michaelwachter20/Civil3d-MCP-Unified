@@ -443,7 +443,9 @@ public static class WorkflowCommands
         ["drawingInfo"] = drawingInfoResult,
         ["drawingSettings"] = drawingSettingsResult,
         ["objectTypes"] = objectTypesResult,
-        ["selectedObjects"] = selectedObjectsResult,
+        // The list stays a list here; selectedTotal says how many were selected when it was cut.
+        ["selectedObjects"] = (selectedObjectsResult as Dictionary<string, object?>)?["objects"],
+        ["selectedTotal"] = (selectedObjectsResult as Dictionary<string, object?>)?["total"],
         ["standardsAudit"] = standardsAuditResult,
       });
   }

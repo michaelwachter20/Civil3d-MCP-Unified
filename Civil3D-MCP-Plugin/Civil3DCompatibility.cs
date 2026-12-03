@@ -502,6 +502,7 @@ internal static class Civil3DCompatibility
   /// </summary>
   public static string[] GetLoadedAssemblyLocations()
   {
+    EnsurePropertyDataLoaded();
     return AppDomain.CurrentDomain.GetAssemblies()
       .Where(assembly => !assembly.IsDynamic)
       .Select(assembly =>
@@ -518,6 +519,37 @@ internal static class Civil3DCompatibility
       .Where(location => !string.IsNullOrEmpty(location) && File.Exists(location))
       .Distinct(StringComparer.OrdinalIgnoreCase)
       .ToArray();
+  }
+
+  private static int _propertyDataTried;
+
+  /// <summary>
+  /// Loads Civil 3D's property set assembly (ACA\AecPropDataMgd.dll on 2027, next to acad.exe) once, when AutoCAD
+  /// hasn't yet: it loads it late, so a script using Autodesk.Aec.PropertyData didn't compile until something else had
+  /// (found by reviewing shtirlitsDva/cad-mcp, which loads it at startup). Tried once; a failure is logged, not thrown.
+  /// </summary>
+  private static void EnsurePropertyDataLoaded()
+  {
+    if (Interlocked.Exchange(ref _propertyDataTried, 1) == 1) return;
+    try
+    {
+      if (AppDomain.CurrentDomain.GetAssemblies().Any(assembly => string.Equals(assembly.GetName().Name, "AecPropDataMgd", StringComparison.OrdinalIgnoreCase)))
+      {
+        return;
+      }
+
+      var folder = Path.GetDirectoryName(System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty);
+      var path = string.IsNullOrEmpty(folder) ? null : Path.Combine(folder, "ACA", "AecPropDataMgd.dll");
+      if (path != null && File.Exists(path))
+      {
+        Assembly.LoadFrom(path);
+        PluginLog.Info("Civil3DCompatibility", "Loaded AecPropDataMgd so scripts can use property sets.");
+      }
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Warn("Civil3DCompatibility", $"Couldn't load AecPropDataMgd for property sets in scripts: {exception.Message}");
+    }
   }
 
   /// <summary>

@@ -234,7 +234,9 @@ public static class CivilExecution
         ThrowIfModalBlocked(waited);
         var (ran, value) = await PostToMainThreadAsync(context, async () =>
         {
-          if (Environment.CurrentManagedThreadId != _mainThreadId || IsCommandActive())
+          // A modal dialog with no command running used to be missed here: the read ran inside the dialog's message
+          // loop. Waiting is right; past ModalGrace the loop refuses with the dialog's name (ThrowIfModalBlocked).
+          if (Environment.CurrentManagedThreadId != _mainThreadId || IsCommandActive() || WaitingDialog.MainWindowBlocked())
           {
             return (false, default(T)!);
           }

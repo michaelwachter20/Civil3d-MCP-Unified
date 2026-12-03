@@ -65,6 +65,18 @@ internal static class WaitingDialog
     return title != null ? $"the '{title}' window" : "a dialog box";
   }
 
+  /// <summary>
+  /// True while a modal window has the main window disabled: the cheap test for "a dialog is open" that a read checks
+  /// on the main thread just before it runs, so it waits instead of running inside that dialog's message loop (idea
+  /// from shtirlitsDva/cad-mcp, written for this plugin). AutoCAD also disables the main window for a moment while it
+  /// activates a document; the read then simply runs on the next try.
+  /// </summary>
+  public static bool MainWindowBlocked()
+  {
+    var main = CivilExecution.MainWindowHandle;
+    return main != IntPtr.Zero && !IsWindowEnabled(main);
+  }
+
   /// <summary>The calling thread's Win32 id (CivilExecution records the main thread's at startup).</summary>
   public static uint CurrentThreadId() => GetCurrentThreadId();
 

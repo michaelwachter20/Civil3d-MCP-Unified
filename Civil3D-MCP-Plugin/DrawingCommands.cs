@@ -280,12 +280,17 @@ public static class DrawingCommands
     var selectedObjectLimit = Math.Clamp(requestedLimit, 1, 100);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
-      new Dictionary<string, object?>
+    {
+      var (selected, total) = BuildSelectedCivilObjects(doc, transaction, selectedObjectLimit);
+      return new Dictionary<string, object?>
       {
         ["drawingInfo"] = BuildDrawingInfo(doc, civilDoc, database, transaction),
         ["objectTypes"] = BuildCivilObjectTypes(),
-        ["selectedObjects"] = BuildSelectedCivilObjects(doc, transaction, selectedObjectLimit),
-      });
+        ["selectedObjects"] = selected,
+        // How many are selected in all: selectedObjects holds at most selectedObjectLimit of them.
+        ["selectedTotal"] = total,
+      };
+    });
   }
 
   /// <summary>
@@ -713,15 +718,27 @@ public static class DrawingCommands
   }
 
   /// <summary>
-  /// The objects in the user's current (pickfirst) selection, at most <c>limit</c> (default 100): handle, .NET type
-  /// name, name and description. An empty list when nothing is selected. Read only; the selection is left as it is.
+  /// The objects in the user's current (pickfirst) selection: <c>objects</c>, at most <c>limit</c> (default 100) rows
+  /// of handle, .NET type name, name, description and layer; <c>total</c> selected, <c>returned</c> and
+  /// <c>truncated</c>. It used to be the bare list, cut at 100 without a word, so 500 selected read as 100 (found by
+  /// reviewing shtirlitsDva/cad-mcp). A block reference is named by its block, a dynamic block by its real name rather
+  /// than the anonymous *U one. Read only; the selection is left as it is.
   /// </summary>
   public static Task<object?> GetSelectedCivilObjectsInfoAsync(JsonObject? parameters)
   {
     var limit = PluginRuntime.GetOptionalInt(parameters, "limit") ?? 100;
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
-      BuildSelectedCivilObjects(doc, transaction, limit));
+    {
+      var (rows, total) = BuildSelectedCivilObjects(doc, transaction, limit);
+      return new Dictionary<string, object?>
+      {
+        ["objects"] = rows,
+        ["total"] = total,
+        ["returned"] = rows.Count,
+        ["truncated"] = rows.Count < total,
+      };
+    });
   }
 
   /// <summary>
@@ -778,8 +795,11 @@ public static class DrawingCommands
     "PipeNetwork",
   ];
 
-  /// <summary>The pickfirst selection (Editor.SelectImplied) as handle, type, name and description rows, at most <paramref name="limit"/>.</summary>
-  private static List<Dictionary<string, object?>> BuildSelectedCivilObjects(
+  /// <summary>
+  /// The pickfirst selection (Editor.SelectImplied) as handle, type, name, description and layer rows, at most
+  /// <paramref name="limit"/>, with how many are selected in all.
+  /// </summary>
+  private static (List<Dictionary<string, object?>> Rows, int Total) BuildSelectedCivilObjects(
     Document doc,
     Transaction transaction,
     int limit)
@@ -788,10 +808,11 @@ public static class DrawingCommands
     var selection = doc.Editor.SelectImplied();
     if (selection.Status != PromptStatus.OK || selection.Value == null)
     {
-      return result;
+      return (result, 0);
     }
 
-    foreach (var objectId in selection.Value.GetObjectIds().Take(limit))
+    var ids = selection.Value.GetObjectIds();
+    foreach (var objectId in ids.Take(Math.Max(0, limit)))
     {
       var dbObject = transaction.GetObject(objectId, OpenMode.ForRead);
       if (dbObject == null)
@@ -803,12 +824,21 @@ public static class DrawingCommands
       {
         ["handle"] = dbObject.Handle.ToString(),
         ["objectType"] = dbObject.GetType().Name,
-        ["name"] = CivilObjectUtils.GetName(dbObject),
+        ["name"] = dbObject is BlockReference block ? BlockName(block, transaction) : CivilObjectUtils.GetName(dbObject),
         ["description"] = CivilObjectUtils.GetStringProperty(dbObject, "Description"),
+        ["layer"] = (dbObject as Autodesk.AutoCAD.DatabaseServices.Entity)?.Layer,
       });
     }
 
-    return result;
+    return (result, ids.Length);
+  }
+
+  /// <summary>A block reference's block name; for a dynamic block the name the user knows (its DynamicBlockTableRecord),
+  /// not the anonymous *U block the reference points at.</summary>
+  internal static string BlockName(BlockReference block, Transaction transaction)
+  {
+    var recordId = block.IsDynamicBlock ? block.DynamicBlockTableRecord : block.BlockTableRecord;
+    return ((BlockTableRecord)transaction.GetObject(recordId, OpenMode.ForRead)).Name;
   }
 
   /// <summary>Profiles on all alignments together.</summary>

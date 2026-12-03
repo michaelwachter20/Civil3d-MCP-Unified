@@ -351,6 +351,13 @@ internal static class ScriptEngine
     TimeSpan limit)
   {
     object? returnValue;
+    // A script's Console.Write/WriteLine went nowhere (only Print came back), so for this run the console writes into
+    // Print. Runs are one at a time (host gate), so no other run's output mixes in; the console is put back after.
+    var previousOut = Console.Out;
+    var previousError = Console.Error;
+    using var consoleWriter = new ConsoleToPrint(context);
+    Console.SetOut(consoleWriter);
+    Console.SetError(consoleWriter);
     try
     {
       var state = await compiled.Script.RunAsync(context, cancellationToken: linkedToken);
@@ -370,10 +377,45 @@ internal static class ScriptEngine
     }
     catch (System.Exception exception)
     {
+      consoleWriter.Flush();
       throw new JsonRpcDispatchException("CIVIL3D.SCRIPT_ERROR", FormatRuntimeError(exception, context.Output));
+    }
+    finally
+    {
+      consoleWriter.Flush();
+      Console.SetOut(previousOut);
+      Console.SetError(previousError);
     }
 
     return returnValue;
+  }
+
+  /// <summary>Console output of a running script, one Print line per written line (a last partial line on Flush).</summary>
+  private sealed class ConsoleToPrint(ScriptContext context) : System.IO.TextWriter
+  {
+    private readonly System.Text.StringBuilder _line = new();
+
+    public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+    public override void Write(char value)
+    {
+      if (value == '\n')
+      {
+        context.Print(_line.ToString().TrimEnd('\r'));
+        _line.Clear();
+      }
+      else
+      {
+        _line.Append(value);
+      }
+    }
+
+    public override void Flush()
+    {
+      if (_line.Length == 0) return;
+      context.Print(_line.ToString());
+      _line.Clear();
+    }
   }
 
   /// <summary>Compiles once (behind the cache's Lazy): with the loop guard, else as written; CIVIL3D.COMPILATION_ERROR

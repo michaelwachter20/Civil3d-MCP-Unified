@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **From the review of shtirlitsDva/cad-mcp (no license: ideas only, nothing copied): bugs it showed, fixed.**
+  - `civil3d_drawing selected_objects_info` cut the selection at 100 without a word, so 500 selected read as 100. It
+    now answers `{ objects, total, returned, truncated }`, each row with its layer, and a block reference is named by
+    its block (a dynamic block by its real name, not `*U12`). The orchestrator's context also carries `selectedTotal`.
+  - A read could start while a modal dialog was open (in the first 1.5 s, with no command running) and run inside the
+    dialog; it now waits, and refuses after 1.5 s naming the dialog, as before.
+  - A script's `Console.Write`/`WriteLine` output was lost; it now comes back with `Print` output.
+  - Property sets (`Autodesk.Aec.PropertyData`) can be used in scripts: the assembly, which Civil 3D loads late, is
+    loaded before a script compiles.
+
 - **From the review of Jjo37/new-acad (MIT): bugs it showed in our code, fixed.**
   - Time of concentration: `tr55_sheet` and `nrcs_lag` were 60 times too small (the formulas give hours; they were
     reported as minutes and divided by 60 again).
