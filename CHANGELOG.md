@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- **Whole-repository bug review (2026-12-03).** Seven reviewers read the server, the plugin and the docs. Every fix
+  below was checked against the code, and the ones marked *live* were tested in Civil 3D 2027.
+  - **Corridor volumes had cut and fill swapped** (*live*: now 121,740 ft³ cut / 13,569 ft³ fill, matching the
+    earthwork summary, average end area and a grid check).
+  - **C# could get around the AI permission levels** (*live*: all refused now). In a query or a preview, a commit,
+    an own transaction or lock, a command, a save or a file write is refused by what the code refers to, not by
+    how it is spelled. Scripts may not use the plugin's own classes, reflection or blocking waits. Pause and level
+    changes now also stop work already queued.
+  - **Approvals:** tokens were refused through `civil3d_tools_call`, the HTTP bridge and the orchestrator for any
+    action with a default value or an idempotency key. A token is no longer used up when Civil 3D can't be asked.
+  - **Claude Desktop extension:** it was pinned to Session 1 (it forced `CIVIL3D_PORT`). A chosen session now
+    wins.
+  - **Detention basin depth was wrong for most volumes** (*live*: 18,000 ft³ → 9.03 ft, was 1.0). Stage storage
+    can measure just the basin (`basinX`/`basinY`).
+  - **Points:**
+    - Point import without `ifNumberExists` always renumbers; the drawing's Overwrite or Merge setting changed
+      existing points.
+    - Inserting survey data asks before making points.
+    - `acad_command` asks for any point-making command word, not just the first.
+  - **Units and defaults the AI was given wrong:**
+    - pipe QC slopes (percent now)
+    - `set_grade` (a fraction)
+    - pipe sizing velocities in metric drawings
+    - text rotation (radians)
+    - slope-analysis half width
+    - signed section-view offsets
+    - layer renames by `layerPrefix`
+    - `export_to_csv` writing an empty file
+  - **Also fixed:**
+    - Cost estimates: an empty pay-item code matched everything; units now have to match.
+    - Searches opened every object for write.
+    - The orchestrator named a profile "from".
+    - Practice topics skipped the job-data check.
+    - An unsaved drawing matched the server folder's job.
+    - Stray .json files became job databases.
+    - An unreadable password opened the connection.
+    - 8.3 short names and data streams in file paths.
+    - NaN in an answer failed a committed write.
+    - Undo counted blank steps as AI changes.
+    - A few error codes.
+  - **Not done yet** (listed in the review notes):
+    - storm sewer command names on 2027
+    - dependency checks before deleting profiles, alignments and surfaces
+    - caps on very large surface outputs
+    - stations with station equations
+
 - **From the review of arihov/civil3d-mcp-bridge (MIT): bugs it showed, fixed, and its design checks, built.**
   - **Minimum radius:** `civil3d_qc check_alignment` used a "rough" radius with e + f fixed at 0.118, about twice too
     strict (80 km/h: 427 m against AASHTO's 229 m), so good curves were flagged. It now uses AASHTO 2018's side

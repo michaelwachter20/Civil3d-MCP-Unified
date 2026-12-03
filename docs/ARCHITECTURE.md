@@ -32,7 +32,8 @@ HTTP client --HTTP 127.0.0.1:3000-> src/httpBridge.ts
 
 1. **Client to server.** `src/index.ts` creates the `McpServer` with the instructions from `serverInstructions.ts`
    (rules for the AI, plus the user's preferences, the suite's practices and the list of their skills), registers
-   the tools (`src/tools/register.ts`) and connects the stdio transport. It also starts the HTTP bridge.
+   the tools (`src/tools/register.ts`) and connects the stdio transport. It starts the HTTP bridge only when
+   `MCP_HTTP_ENABLED=true` (off by default).
 2. **Tool handler.** Every manifest tool's handler is made by `createExposureHandler` in `src/tools/domainRuntime.ts`.
    It gives the call a request id (`src/utils/requestContext.ts`, carried with `AsyncLocalStorage` together with the
    client's abort signal), sends MCP progress notifications when the client asked for them, and logs start and end

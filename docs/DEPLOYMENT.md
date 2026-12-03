@@ -66,15 +66,14 @@ npm run package:claude:validate
 1. Open **Settings > Extensions**.
 2. Open **Advanced settings** and select **Install Extension**.
 3. Select `civil3d-mcp-<version>.mcpb`.
-4. For a standard local setup, keep Civil 3D at `localhost:8080` and the HTTP
-   bridge at `127.0.0.1:3000`.
-5. Open Civil 3D with `Civil3DMcpPlugin.dll` loaded, then ask Claude to run
-   `civil3d_health`.
+4. Accept the defaults. The server finds the Civil 3D sessions (ports 8080-8089)
+   from their session files; no port needs setting.
+5. Open Civil 3D with the plugin loaded, turn the AI connection on (ribbon
+   toggle or `C3DMCPSTART`), then ask Claude to run `civil3d_health`.
 
 The extension is self-contained for the Node.js MCP server. Claude Desktop
 cannot install or load an Autodesk .NET plugin, so the Civil 3D plugin remains a
-separate prerequisite. Do not run a second standalone copy of the Node server
-on the same HTTP port while the extension is enabled.
+separate prerequisite (the release zip's `Install-Civil3DPlugin.cmd`).
 
 ---
 
@@ -115,7 +114,7 @@ Edit `claude_desktop_config.json`:
 }
 ```
 
-Restart Claude Desktop. A hammer icon in the toolbar confirms the MCP server connected successfully.
+Restart Claude Desktop. The `civil3d-mcp` server then appears in its connector/extension settings.
 
 ### Claude Code one-line project setup
 
@@ -139,9 +138,11 @@ npm run claude:add
 node build/index.js
 ```
 
-The process reads from `stdin` and writes to `stdout` (MCP stdio transport). It
-also starts an HTTP bridge on `127.0.0.1:3000` for local HTTP clients. Node.js
-connects separately to the Civil 3D plugin's JSON-RPC TCP listener on port 8080.
+The process reads from `stdin` and writes to `stdout` (MCP stdio transport).
+With `MCP_HTTP_ENABLED=true` it also starts an HTTP bridge on `127.0.0.1:3000`
+for local HTTP clients; it is off by default. Node.js connects separately to the
+Civil 3D plugin's JSON-RPC TCP listener: each Civil 3D window with the AI
+connection on is a session on one of ports 8080-8089, found from its session file.
 
 ---
 
@@ -154,7 +155,7 @@ The package is configured for npm publishing as-is. The `files` field in `packag
 ```json
 {
   "name": "civil3d-mcp",
-  "version": "2.3.0",
+  "version": "<x.y.z>",
   "main": "build/index.js",
   "bin": {
     "civil3d-mcp": "./build/index.js"
@@ -220,9 +221,12 @@ test a rebuild without closing it, build to a new folder with `-o` and `NETLOAD`
 1. Open Autodesk Civil 3D.
 2. At the command prompt, type `NETLOAD` and press Enter.
 3. Browse to `Civil3D-MCP-Plugin/bin/Release/net10.0-windows/Civil3DMcpPlugin.dll`.
-4. Click **Open**. The plugin registers its RPC server and starts listening.
+4. Click **Open**. The plugin loads and adds its ribbon tab; it listens only after
+   you turn the AI connection on (ribbon toggle or `C3DMCPSTART`).
 
-> **Auto-load on startup:** Add the plugin to the `APPLOAD` startup suite (Tools → Load Application → Startup Suite) so it loads automatically when Civil 3D opens.
+> **Auto-load on startup:** the release zip's `Install-Civil3DPlugin.cmd` installs the plugin as an Autodesk bundle
+> in `%APPDATA%\Autodesk\ApplicationPlugins`, which Civil 3D loads at startup. Don't load a `NETLOAD` copy into the
+> same Civil 3D as well.
 
 ### Civil 3D reference DLLs
 
@@ -246,16 +250,20 @@ Use assemblies from the matching Civil 3D 2027 installation or licensed SDK.
 
 ## Environment Variables
 
-All variables are optional; defaults work for a standard local setup.
+All variables are optional; defaults work for a standard local setup. The complete
+reference, split into MCP-server and plugin variables, is the README's
+[Configuration reference](../README.md#configuration-reference); this table is a summary.
 
 | Variable | Default | Description |
 |---|---|---|
-| `CIVIL3D_HOST` | `localhost` | Host where Civil 3D plugin RPC server is listening |
-| `CIVIL3D_PORT` | `8080` | TCP port for the Civil 3D plugin RPC server |
+| `CIVIL3D_HOST` | `localhost` | Host the MCP server connects to for the plugin |
+| `CIVIL3D_PORT` | *(unset)* | Forces one port. Unset, the server finds the sessions (8080-8089) from their session files; `civil3d_session action=use` wins over it |
 | `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Connection timeout in milliseconds |
 | `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Timeout for individual command execution (ms) |
 | `CIVIL3D_MAX_RESPONSE_BYTES` | `8388608` | Maximum plugin response buffered by Node.js |
-| `CIVIL3D_ENABLE_TOOL_ALIASES` | `false` | Expose specialized drawing aliases instead of the compact 42-tool surface |
+| `CIVIL3D_MAX_INLINE_KB` | `48` | Answers larger than this are cut and kept for `civil3d_report` |
+| `CIVIL3D_ENABLE_TOOL_ALIASES` | `false` | Also list every specialized alias, not only the default compact tool list |
+| `CIVIL3D_TOOL_MODE` | *(unset)* | `search` lists only the everyday tools plus `civil3d_tools` / `civil3d_tools_call` |
 | `CIVIL3D_APPROVAL_MODE` | enforced | Set to `disabled` only for isolated disposable testing |
 | `CIVIL3D_HELP_ROOT` | Auto-discovered | Optional path to an Autodesk Civil 3D Offline Help `Help` folder |
 | `CIVIL3D_HELP_VERSION` | `2027` | Preferred installed offline-help version |
@@ -263,6 +271,7 @@ All variables are optional; defaults work for a standard local setup.
 | `CIVIL3D_ENABLE_HELP_REINDEX` | `false` | Allow the `civil3d_help` explicit `reindex` action |
 | `CIVIL3D_HELP_MAX_IMAGE_BYTES` | `6291456` | Maximum inline help-image bytes per topic response |
 | `CIVIL3D_VIDEO_CATALOG` | Bundled 2027 catalog | Optional refreshed Autodesk video-catalog JSON path |
+| `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge; the `MCP_HTTP_*` settings below apply only then |
 | `MCP_HTTP_PORT` | `3000` | HTTP bridge port for local HTTP clients |
 | `MCP_HTTP_HOST` | `127.0.0.1` | HTTP bridge bind address |
 | `MCP_HTTP_TOKEN` | *(unset)* | Shared secret required for non-loopback binds |
@@ -276,9 +285,10 @@ All variables are optional; defaults work for a standard local setup.
 | `CIVIL3D_MCP_LOG_DIR` | Local AppData | Native plugin rotating-log directory; set before Civil 3D starts |
 | `CIVIL3D_MCP_LOG_LEVEL` | `info` | Native plugin log threshold; set before Civil 3D starts |
 
-Code-execution variables (`CIVIL3D_SCRIPTS_DIR`, `CIVIL3D_SCRIPT_TIMEOUT_SECONDS`,
+Code-execution and other plugin variables (`CIVIL3D_SCRIPTS_DIR`, `CIVIL3D_SCRIPT_TIMEOUT_SECONDS`,
 `CIVIL3D_SCRIPT_UNDO_GROUP`, `CIVIL3D_SCRIPT_SANDBOX`, `CIVIL3D_READ_CONTEXT`,
-`CIVIL3D_FOLLOW_VIEW`) are documented in the README.
+`CIVIL3D_FOLLOW_VIEW`, `CIVIL3D_MCP_AUTOSTART`, `CIVIL3D_MCP_PORT`, `CIVIL3D_BACKUP_KEEP`, ...) are documented in the
+README.
 
 `CIVIL3D_MCP_LOG_DIR`, `CIVIL3D_MCP_LOG_LEVEL`, code-execution, and plugin filesystem-root
 variables must be set in the environment that launches Civil 3D. The remaining
@@ -293,8 +303,6 @@ connection, MCP, and HTTP variables belong to the Node.js server environment.
       "command": "node",
       "args": ["C:/path/to/civil3d-mcp-unified/build/index.js"],
       "env": {
-        "CIVIL3D_HOST": "localhost",
-        "CIVIL3D_PORT": "8080",
         "CIVIL3D_ENABLE_TOOL_ALIASES": "true",
         "CIVIL3D_LOG_LEVEL": "debug"
       }
@@ -309,16 +317,18 @@ connection, MCP, and HTTP variables belong to the Node.js server environment.
 
 End-to-end flow once everything is running:
 
-1. **Civil 3D** opens with the plugin loaded — plugin starts RPC server on port `8080`.
-2. **MCP server** (`node build/index.js`) starts — connects to Civil 3D on `localhost:8080`, starts HTTP bridge on `127.0.0.1:3000`.
+1. **Civil 3D** opens with the plugin loaded; you turn the AI connection on (ribbon toggle or `C3DMCPSTART`), and
+   the plugin listens on the first free port of 8080-8089 and writes a session file with its key.
+2. **MCP server** (`node build/index.js`) starts and finds the sessions from their session files (with several, the
+   AI asks which one and calls `civil3d_session action=use`). The HTTP bridge starts only with `MCP_HTTP_ENABLED=true`.
 3. **Claude Desktop** connects to the MCP server via stdio.
 4. You ask Claude to do something in Civil 3D — Claude calls the MCP tool — MCP server forwards to Civil 3D plugin — result returns to Claude.
 
 ### Checklist
 
-- [ ] Civil 3D is open with the plugin loaded (`NETLOAD` or auto-load)
+- [ ] Civil 3D is open with the plugin loaded (bundle or `NETLOAD`) and the AI connection on (`C3DMCPSTATUS`)
 - [ ] `node build/index.js` process is running (or Claude Desktop launched it)
-- [ ] Hammer icon visible in Claude Desktop toolbar
+- [ ] The `civil3d-mcp` server shows as connected in the AI app
 - [ ] Test: ask Claude "run civil3d_health" — should return plugin status
 
 ---
@@ -337,7 +347,7 @@ docker run --rm -it \
   civil3d-mcp
 ```
 
-> **Note:** When running in Docker, Civil 3D must be on the host machine. Use `host.docker.internal` (Docker Desktop) to reach it from inside the container. The plugin listens on loopback (`127.0.0.1`) only, and this fork has not verified that a container can reach it. Running the Node server directly is the tested path. The MCP server still communicates via stdio, so use Docker's `-i` flag or pipe stdio from your MCP client.
+> **Note:** When running in Docker, Civil 3D must be on the host machine. Use `host.docker.internal` (Docker Desktop) to reach it from inside the container. The plugin listens on loopback (`127.0.0.1`) only, and this fork has not verified that a container can reach it. Running the Node server directly is the tested path. A container also can't see the session files (and their keys) in your Windows profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`, or `CIVIL3D_SESSIONS_DIR`), and the plugin refuses requests without the key, so this path is untested. The MCP server still communicates via stdio, so use Docker's `-i` flag or pipe stdio from your MCP client.
 
 ### Local development with hot-reload
 
@@ -363,7 +373,7 @@ Expected response when Civil 3D is connected:
 ```json
 {
   "connected": true,
-  "pluginVersion": "2.3.0.0",
+  "pluginVersion": "<x.y.z>.0",
   "drawingLoaded": true,
   "queueDepth": 0,
   "queueCapacity": 64,
@@ -372,12 +382,13 @@ Expected response when Civil 3D is connected:
 ```
 
 The MCP call returns a structured connection error when Civil 3D or the plugin
-is unavailable. For automation, `GET http://127.0.0.1:3000/health/ready`
-returns HTTP 503 until the bridge, plugin, and host queue are ready.
+is unavailable. For automation with the HTTP bridge on (`MCP_HTTP_ENABLED=true`),
+`GET http://127.0.0.1:3000/health/ready` returns HTTP 503 until the bridge, plugin, and host queue are ready.
 
 ### HTTP bridge test
 
-The MCP server also exposes a loopback REST endpoint for local integrations. Test it directly:
+With `MCP_HTTP_ENABLED=true` (the bridge is off by default), the MCP server also exposes a loopback REST endpoint
+for local integrations. Test it directly:
 
 ```bash
 curl -X POST http://127.0.0.1:3000/execute \

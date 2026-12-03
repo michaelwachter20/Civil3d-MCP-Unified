@@ -30,14 +30,19 @@ The AI connection is **off** every time Civil 3D starts. AI assistants can only 
 
 - **Ribbon:** on the **Civil 3D MCP** tab, click **AI Connection** to switch it on or off. Under the button,
   a green dot means **Running** and a red dot means **Off**. **Details** shows what it's doing.
-- **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (show state).
+- **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (show state), `C3DMCPFOLLOW` (turn
+  "the view follows the AI's changes" on or off), `C3DMCPABOUT` (version, maintainer, credits and licence; also the
+  ribbon's **About** button).
 - `MCPRUN` / `MCPSCRIPTS` run and list saved scripts, and work with the connection off.
+- **AI Permissions** on the same tab sets what the AI may do: **Read only**, **Edit** (the dedicated tools, but no
+  C# that writes and no AutoCAD commands), **Edit + C#** (everything, the default), or **Pause**.
 
 Prefer the old behavior (on as soon as Civil 3D starts)? Set the Windows environment variable
 `CIVIL3D_MCP_AUTOSTART=true`.
 
-Only one Civil 3D window can have the connection on at a time (it uses port 8080). AI tools act on the drawing
-that is active in that window.
+Several Civil 3D windows can have the connection on at once: each is a numbered session on its own port (Session 1
+on 8080, Session 2 on 8081, up to 8089), shown on its ribbon tab. With one, the AI uses it automatically; with
+several, it asks you which session number to work in. AI tools act on the drawing that is active in that window.
 
 ## Uninstalling
 
@@ -56,7 +61,8 @@ now?"*. Answer **Y**, quit Claude Desktop when asked, and reopen it: the Civil 3
 backs up Claude's settings file before adding the one `civil3d-mcp` entry.
 
 **Claude Desktop (manual, no Node.js needed):** open **Settings → Extensions → Advanced settings → Install
-Extension**, select `civil3d-mcp-{{VERSION}}.mcpb`, and accept the defaults (host `localhost`, port `8080`).
+Extension**, select `civil3d-mcp-{{VERSION}}.mcpb`, and accept the defaults. It finds the Civil 3D sessions by
+itself.
 The extension runs on the Node.js built into Claude Desktop (Node 24 in current versions), which has everything the
 project notes need. If you turned off **Use Built-in Node.js for MCP** in Claude Desktop's extension settings, it
 uses the Node.js installed on your PC instead, which then has to be 22.15 or newer.
@@ -80,7 +86,8 @@ With a drawing open in Civil 3D, ask your AI app to run `civil3d_health`, or som
 
 ## Good to know
 
-- Changes that edit the drawing ask for approval first, and each one is a single `UNDO` step.
+- Risky changes (deleting, writing files, C# and AutoCAD commands) ask for approval first, and each change the AI
+  makes is a single `UNDO` step.
 - The assistant learns as you work. With your OK it saves, under `Documents\Project Knowledge\civil3d`: your
   preferences and rules (`preferences.json`, loaded into every new chat), lessons about the Civil 3D API
   (`memory\lessons.jsonl`), skills (`skills\`) and scripts (`scripts\`, runnable in Civil 3D with `MCPRUN`). Nothing
@@ -97,5 +104,5 @@ With a drawing open in Civil 3D, ask your AI app to run `civil3d_health`, or som
   this version moves its own files into a `civil3d` subfolder. Once every suite tool you use is updated, you can
   close them and rename the folder to `Project Knowledge`; they find it there on their next start.
 - The plugin log is at `%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log`.
-- If you also `NETLOAD` the plugin from another folder, only one copy can use port 8080. Use one or the other.
+- Don't also `NETLOAD` the plugin from another folder into the same Civil 3D; use one copy or the other.
 - Full documentation: {{URL}}
