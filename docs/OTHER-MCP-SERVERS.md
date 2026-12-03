@@ -32,12 +32,27 @@ approves, test, commit, then delete the clone.
   C3DMCPRESET (can't stop a running script), multi-instance discovery as they built it (we did our own), their PDF
   plotting skill (we have `PdfPublisher` and jobs).
 
+### ctrlxbruce/Autocad-Civil3D-MCP - done 2026-12-03
+
+- <https://github.com/ctrlxbruce/Autocad-Civil3D-MCP>, MIT, reviewed at commit 0f545b4 (2026-11-23, Civil 3D 2025).
+  Python MCP server + C# plugin, 175 tools, a router that wraps every tool in one transaction.
+- **Adopted** (our own implementations; commits c614c84, a72d6cf, ca35c3a, c76d962):
+  - `acad_command` checks every word, blocks the external commands and aliases of the `acad.pgp` Civil 3D uses
+    (DEL, DIR, NOTEPAD, ...), and the code-trust system variables (`AcadCommandGuard.cs`, `AcadPgpFile.cs`)
+  - "busy" within 1.5 s while any modal window is open (`WaitingDialog.ModalBlocker`)
+  - undo that takes back only the AI's own steps and treats palette or grip edits as the user's work (`UndoGuard.cs`)
+  - search mode for a smaller tool list (`CIVIL3D_TOOL_MODE=search`, `src/tools/toolSearch.ts`)
+- **Not taken:** preview of every tool (the user decided it isn't needed: `civil3d_execute` already previews, and
+  making it airtight for tools that act outside the drawing is large), the per-drawing lock (our approval tokens
+  already bind every real write to the drawing and session), their token file (we have keys, sessions and a
+  password), the change log (already adopted from nezolder), the MCPTEST self-test command, their tool set (ours is
+  larger, plus C#).
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-1. ctrlxbruce/Autocad-Civil3D-MCP (MIT) - 157 tools + C# exec, drawing lock, change log, "undo that never touches your work"
 2. HorizunGroup/horizun-civil3d-mcp (Apache-2.0) - typed, dry-run, confirmed and re-verified writes
 3. Jjo37/new-acad (MIT) - AutoCAD/Civil 3D, 274 tools, in-app AI palette, file channel
 4. shtirlitsDva/cad-mcp (no license: ideas only) - Roslyn + named-pipe kernel for AutoCAD/Civil 3D and Revit
