@@ -92,12 +92,25 @@ approves, test, commit, then delete the clone.
 - **Not better:** grading optimisation (slope checked only along grid axes, erases a same-named surface), decimal-comma
   import, their undo journal and replay, lenient parameter coercion, plain-AutoCAD support, the in-app agent.
 
+### shtirlitsDva/cad-mcp - reviewed 2026-12-03 (waiting for the user's choice; no license: ideas only)
+
+- <https://github.com/shtirlitsDva/cad-mcp>, **no license** (README: "TBD"), so nothing may be copied: ideas only,
+  written fresh. Reviewed at commit a70bba4 (2026-10-23, v3.2.0, AutoCAD/Civil 3D 2025+, plus Revit). Roslyn C# in a
+  persistent session over a named pipe, a script palette, and a batch runner over many drawings.
+- **It showed bugs in ours** (checked): the selection answer stops at 100 with no total and names dynamic blocks
+  `*Uxx`; a read can start while a modal dialog is open in its first 1.5 s; a script's `Console` output is lost;
+  property sets probably unreachable from scripts until AutoCAD loads their assembly.
+- **Candidates:** a read-only batch over many drawings (side databases, per-file outcomes, run history), block
+  attributes and real dynamic-block names, property sets in scripts, Console output kept, built-in result shapes for
+  common entities, an AI activity list inside Civil 3D.
+- **Not better:** the persistent script session, the propose-to-palette flow, user-editable serializers run unsandboxed
+  at load, retry after a broken pipe (can run a call twice).
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-4. shtirlitsDva/cad-mcp (no license: ideas only) - Roslyn + named-pipe kernel for AutoCAD/Civil 3D and Revit
 5. arihov/civil3d-mcp-bridge (MIT) - 128 tools, AASHTO checks
 6. medmonie/civil3d-mcp (no clear license: ideas only) - plan and profile sheets, SewerGEMS import, confirm window
 7. LuiccianDev/autocad-mcp (Apache-2.0) - .NET 10 gateway for AutoCAD 2027 and Civil 3D, plotting
