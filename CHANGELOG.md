@@ -22,6 +22,8 @@
     checking it is there.
   - `civil3d_plan_production sheet_view_create` turns the new viewport on even when its layout isn't the current tab
     (Civil 3D refused with eNotInPaperspace and the viewport stayed off).
+  - `civil3d_health` shows `aiPermissions` and `passwordRequired`: its response schema dropped them, so the AI never
+    saw the ribbon's permission level.
 - **Second pass: features worth having, written for this repository.**
   - `civil3d_surface`: `add_breaklines_from_objects` (drawing objects by handle; standard, proximity or
     non-destructive), `add_boundary_from_object` (a closed outline; outer, hide, show or data clip), `paste` (refuses
