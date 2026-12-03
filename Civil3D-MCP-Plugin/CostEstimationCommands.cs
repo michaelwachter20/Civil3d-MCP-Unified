@@ -29,9 +29,10 @@ public static class CostEstimationCommands
   /// <summary>
   /// exportPayItems: writes a quantity CSV to <c>outputPath</c> (required) and returns its lines. Includes earthwork
   /// cut/fill when <c>includeEarthwork</c> (default true) and both <c>baseSurface</c> and <c>designSurface</c> are
-  /// given, pipe network lengths (<c>includePipeLengths</c>), structure counts by part type
+  /// given, pipe network lengths (<c>includePipeLengths</c>), structure counts by part family and size
   /// (<c>includeStructureCounts</c>). Optional <c>payItems</c> (<c>{code, description, unit, unitPrice}</c>) add price
-  /// columns when a line matches by code or description; <c>overwrite</c> allows replacing the file. With
+  /// columns when a line matches by code (both non-empty) or description and the units agree (a mismatch is skipped
+  /// with a note); <c>alignmentName</c> limits nothing (a note says so); <c>overwrite</c> allows replacing the file. With
   /// <c>corridorName</c> and <c>includeCorridorMaterials</c> (default true) each QTO material list of the corridor
   /// (QuantityCommands.CorridorMaterialLists) adds a cut and a fill line; when there is none, or Civil 3D can't compute
   /// one, the estimate goes on without it and <c>notes</c> says why. Lengths are LF in a feet drawing and M in meters,
@@ -60,13 +61,14 @@ public static class CostEstimationCommands
     {
       var quantityLines = new List<Dictionary<string, object?>>();
       var notes = new List<string>();
+      AddAlignmentNote(alignmentName, notes);
 
       // Earthwork volumes
       if (includeEarthwork && !string.IsNullOrWhiteSpace(baseSurface) && !string.IsNullOrWhiteSpace(designSurface))
       {
         var (cut, fill, unit) = GetEarthworkVolumes(civilDoc, database, transaction, baseSurface!, designSurface!);
-        quantityLines.Add(MakeLine("203.01", "Unclassified Excavation (Cut)", unit, Math.Round(cut, 1), payItems));
-        quantityLines.Add(MakeLine("203.02", "Embankment (Fill)", unit, Math.Round(fill, 1), payItems));
+        quantityLines.Add(MakeLine("203.01", "Unclassified Excavation (Cut)", unit, Math.Round(cut, 1), payItems, notes));
+        quantityLines.Add(MakeLine("203.02", "Embankment (Fill)", unit, Math.Round(fill, 1), payItems, notes));
       }
 
       // Civil 3D keeps corridor material totals in the QTO material lists of the sample-line groups, not on the corridor.
@@ -74,7 +76,7 @@ public static class CostEstimationCommands
       {
         foreach (var (description, unit, quantity) in CorridorMaterialQuantities(civilDoc, database, transaction, corridorName!, notes))
         {
-          quantityLines.Add(MakeLine(string.Empty, description, unit, quantity, payItems));
+          quantityLines.Add(MakeLine(string.Empty, description, unit, quantity, payItems, notes));
         }
       }
 
@@ -85,7 +87,7 @@ public static class CostEstimationCommands
         var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction);
         foreach (var (netName, length) in pipeNetworks)
         {
-          quantityLines.Add(MakeLine(string.Empty, $"Pipe Network '{netName}' — Total Length", lengthUnit, Math.Round(length, 1), payItems));
+          quantityLines.Add(MakeLine(string.Empty, $"Pipe Network '{netName}' — Total Length", lengthUnit, Math.Round(length, 1), payItems, notes));
         }
       }
 
@@ -95,7 +97,7 @@ public static class CostEstimationCommands
         var structureCounts = GetStructureCounts(civilDoc, transaction);
         foreach (var (typeName, count) in structureCounts)
         {
-          quantityLines.Add(MakeLine(string.Empty, typeName, "EA", count, payItems));
+          quantityLines.Add(MakeLine(string.Empty, typeName, "EA", count, payItems, notes));
         }
       }
 
@@ -153,14 +155,15 @@ public static class CostEstimationCommands
       var lineItems = new List<Dictionary<string, object?>>();
       var matched = new HashSet<PayItem>();
       var notes = new List<string>();
+      AddAlignmentNote(alignmentName, notes);
       double subtotal = 0;
 
       // Earthwork
       if (!string.IsNullOrWhiteSpace(baseSurface) && !string.IsNullOrWhiteSpace(designSurface))
       {
         var (cut, fill, unit) = GetEarthworkVolumes(civilDoc, database, transaction, baseSurface!, designSurface!);
-        AddCostLine(lineItems, payItems, matched, "203.01", "Unclassified Excavation (Cut)", unit, Math.Round(cut, 1), ref subtotal);
-        AddCostLine(lineItems, payItems, matched, "203.02", "Embankment (Fill)", unit, Math.Round(fill, 1), ref subtotal);
+        AddCostLine(lineItems, payItems, matched, "203.01", "Unclassified Excavation (Cut)", unit, Math.Round(cut, 1), notes, ref subtotal);
+        AddCostLine(lineItems, payItems, matched, "203.02", "Embankment (Fill)", unit, Math.Round(fill, 1), notes, ref subtotal);
       }
 
       // Corridor materials, from the QTO material lists (see exportPayItems)
@@ -168,7 +171,7 @@ public static class CostEstimationCommands
       {
         foreach (var (description, unit, quantity) in CorridorMaterialQuantities(civilDoc, database, transaction, corridorName!, notes))
         {
-          AddCostLine(lineItems, payItems, matched, string.Empty, description, unit, quantity, ref subtotal);
+          AddCostLine(lineItems, payItems, matched, string.Empty, description, unit, quantity, notes, ref subtotal);
         }
       }
 
@@ -177,14 +180,14 @@ public static class CostEstimationCommands
       var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction);
       foreach (var (netName, length) in pipeNetworks)
       {
-        AddCostLine(lineItems, payItems, matched, string.Empty, $"Pipe Network '{netName}'", lengthUnit, Math.Round(length, 1), ref subtotal);
+        AddCostLine(lineItems, payItems, matched, string.Empty, $"Pipe Network '{netName}'", lengthUnit, Math.Round(length, 1), notes, ref subtotal);
       }
 
       // Structure counts
       var structs = GetStructureCounts(civilDoc, transaction);
       foreach (var (typeName, count) in structs)
       {
-        AddCostLine(lineItems, payItems, matched, string.Empty, typeName, "EA", count, ref subtotal);
+        AddCostLine(lineItems, payItems, matched, string.Empty, typeName, "EA", count, notes, ref subtotal);
       }
 
       double mobilizationCost = subtotal * mobilizationPct / 100.0;
@@ -200,7 +203,8 @@ public static class CostEstimationCommands
         ["contingencyPercent"] = contingencyPct,
         ["contingencyCost"] = Math.Round(contingencyCost, 2),
         ["totalEstimatedCost"] = Math.Round(total, 2),
-        ["totalFormatted"] = $"${total:N2}",
+        // Invariant (2026-12-03 review): on a German PC N2 wrote "$1.234,56".
+        ["totalFormatted"] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"${total:N2}"),
         ["unmatchedPayItems"] = payItems.Where(item => !matched.Contains(item)).Select(item => item.Description).ToList(),
         ["notes"] = notes,
         ["note"] = "Estimate is preliminary. Field verification of quantities required for bid documents. "
@@ -223,6 +227,17 @@ public static class CostEstimationCommands
 
   private sealed record PayItem(string Code, string Description, string Unit, double UnitPrice);
 
+  /// <summary>
+  /// 2026-12-03 review: <c>alignmentName</c> was read and silently ignored, so an estimate "for alignment X" was really
+  /// for the whole drawing. It isn't refused (civil3d_orchestrate fills it from the selection), but the answer now
+  /// says plainly that it limited nothing.
+  /// </summary>
+  private static void AddAlignmentNote(string? alignmentName, List<string> notes)
+  {
+    if (string.IsNullOrWhiteSpace(alignmentName)) return;
+    notes.Add($"alignmentName '{alignmentName}' was not applied: quantities are earthwork between the two surfaces, the corridor's material lists and every pipe network and structure in the drawing, not limited to one alignment.");
+  }
+
   /// <summary>The caller's pay items; entries without a description are dropped and a bad unitPrice counts as 0.</summary>
   private static List<PayItem> ParsePayItems(JsonArray? node)
   {
@@ -242,11 +257,15 @@ public static class CostEstimationCommands
     return items;
   }
 
-  /// <summary>A quantity line for exportPayItems, priced when a pay item matches its code or exact description.</summary>
-  private static Dictionary<string, object?> MakeLine(string code, string description, string unit, double quantity, List<PayItem> payItems)
+  /// <summary>
+  /// A quantity line for exportPayItems, priced when a pay item matches its code (both non-empty) or exact description
+  /// and its unit (<see cref="FindMatch"/>).
+  /// </summary>
+  private static Dictionary<string, object?> MakeLine(string code, string description, string unit, double quantity, List<PayItem> payItems, List<string> notes)
   {
-    var match = payItems.FirstOrDefault(p => string.Equals(p.Code, code, StringComparison.OrdinalIgnoreCase)
-      || string.Equals(p.Description, description, StringComparison.OrdinalIgnoreCase));
+    // 2026-12-03 review: a pay item with code "" used to match every line with no code (every pipe network and
+    // structure line), so its price was applied to all of them; codes now match only when both are given.
+    var match = FindMatch(payItems, code, description, unit, notes, p => string.Equals(p.Description, description, StringComparison.OrdinalIgnoreCase));
     return new Dictionary<string, object?>
     {
       ["payItemCode"] = !string.IsNullOrEmpty(code) ? code : (match?.Code ?? string.Empty),
@@ -263,11 +282,11 @@ public static class CostEstimationCommands
   /// line total to <paramref name="subtotal"/> and records the pay item as matched.
   /// </summary>
   private static void AddCostLine(List<Dictionary<string, object?>> lineItems, List<PayItem> payItems, HashSet<PayItem> matched,
-    string code, string description, string unit, double quantity, ref double subtotal)
+    string code, string description, string unit, double quantity, List<string> notes, ref double subtotal)
   {
     // A line with no code matches on its description alone: two empty codes aren't a match.
-    var match = payItems.FirstOrDefault(p => (!string.IsNullOrEmpty(code) && string.Equals(p.Code, code, StringComparison.OrdinalIgnoreCase))
-      || description.IndexOf(p.Description, StringComparison.OrdinalIgnoreCase) >= 0
+    var match = FindMatch(payItems, code, description, unit, notes, p =>
+      description.IndexOf(p.Description, StringComparison.OrdinalIgnoreCase) >= 0
       || p.Description.IndexOf(description, StringComparison.OrdinalIgnoreCase) >= 0);
 
     var lineTotal = match != null ? match.UnitPrice * quantity : 0;
@@ -283,6 +302,42 @@ public static class CostEstimationCommands
       ["unitPrice"] = match?.UnitPrice ?? 0,
       ["lineTotal"] = Math.Round(lineTotal, 2),
     });
+  }
+
+  /// <summary>
+  /// The first pay item that matches a drawing line by code (only when both codes are non-empty) or by
+  /// <paramref name="describes"/>, and whose unit agrees with the line's (a pay item with no unit agrees with any).
+  /// 2026-12-03 review: a price per CY was applied to a quantity in M3, or per LF to EA; a pay item that matches but is
+  /// in another unit is now skipped with a note instead.
+  /// </summary>
+  private static PayItem? FindMatch(List<PayItem> payItems, string code, string description, string unit, List<string> notes, Func<PayItem, bool> describes)
+  {
+    var candidates = payItems.Where(p =>
+      (!string.IsNullOrWhiteSpace(code) && !string.IsNullOrWhiteSpace(p.Code) && string.Equals(p.Code.Trim(), code.Trim(), StringComparison.OrdinalIgnoreCase))
+      || describes(p)).ToList();
+    var match = candidates.FirstOrDefault(p => string.IsNullOrWhiteSpace(p.Unit) || NormalizedUnit(p.Unit) == NormalizedUnit(unit));
+    if (match == null && candidates.Count > 0)
+    {
+      var other = candidates[0];
+      notes.Add($"Pay item '{other.Description}' ({other.Unit}) matched '{description}' but the drawing gives that quantity in {unit}, so it wasn't priced: give the pay item in {unit}.");
+    }
+
+    return match;
+  }
+
+  /// <summary>A pay-item unit in one spelling, so "ea", "EACH" and "EA" agree, as do "LF", "FT" and "L.F.".</summary>
+  private static string NormalizedUnit(string unit)
+  {
+    var key = unit.Trim().ToUpperInvariant().Replace(".", string.Empty).Replace(" ", string.Empty);
+    return key switch
+    {
+      "EACH" or "EA" => "EA",
+      "LF" or "FT" or "LFT" or "LINFT" => "LF",
+      "M" or "LM" or "LINM" => "M",
+      "CY" or "CUYD" or "YD3" => "CY",
+      "M3" or "CUM" => "M3",
+      _ => key,
+    };
   }
 
   /// <summary>
@@ -397,7 +452,11 @@ public static class CostEstimationCommands
     return results;
   }
 
-  /// <summary>Structure counts across all pipe networks by part type (else description), read late-bound; errors yield what was counted.</summary>
+  /// <summary>
+  /// Structure counts across all pipe networks by part family and size (else description), read late-bound; erased or
+  /// unreadable structures are skipped and errors yield what was counted. 2026-12-03 review: grouping by PartType put
+  /// every manhole of every size in one line, which a pay item can't price.
+  /// </summary>
   private static List<(string TypeName, double Count)> GetStructureCounts(object civilDoc, Transaction transaction)
   {
     var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -416,11 +475,15 @@ public static class CostEstimationCommands
 
         foreach (var sItem in structIds)
         {
-          if (sItem is not ObjectId sId || sId == ObjectId.Null) continue;
-          var structure = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, sId, OpenMode.ForRead);
-          var typeName = CivilObjectUtils.GetStringProperty(structure, "PartType")
-                      ?? CivilObjectUtils.GetStringProperty(structure, "PartDescription")
-                      ?? "Structure";
+          if (sItem is not ObjectId sId || sId.IsNull || sId.IsErased) continue;
+          if (transaction.GetObject(sId, OpenMode.ForRead, false) is not DBObject structure) continue;
+          var family = CivilObjectUtils.GetStringProperty(structure, "PartFamilyName");
+          var size = CivilObjectUtils.GetStringProperty(structure, "PartSizeName");
+          var typeName = !string.IsNullOrWhiteSpace(size) && !string.IsNullOrWhiteSpace(family) && !size.Contains(family, StringComparison.OrdinalIgnoreCase)
+                      ? $"{family} — {size}"
+                      : !string.IsNullOrWhiteSpace(size) ? size
+                      : !string.IsNullOrWhiteSpace(family) ? family
+                      : CivilObjectUtils.GetStringProperty(structure, "PartDescription") ?? "Structure";
           counts[typeName] = counts.GetValueOrDefault(typeName) + 1;
         }
       }

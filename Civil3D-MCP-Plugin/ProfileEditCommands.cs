@@ -286,7 +286,7 @@ public static class ProfileEditCommands
 
   /// <summary>profileAddCurve (changes the drawing, one undo step): adds a free symmetric parabola of
   /// <c>length</c> at the PVI within 1 unit of <c>pviStation</c> (with <c>alignmentName</c>, <c>profileName</c>; all
-  /// required). <c>curveType</c> other than symmetric_parabola (the default) is refused with CIVIL3D.API_ERROR.
+  /// required). <c>curveType</c> other than symmetric_parabola (the default) is refused with CIVIL3D.INVALID_INPUT.
   /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, profile or PVI.</summary>
   public static Task<object?> AddCurveAsync(JsonObject? parameters)
   {
@@ -304,8 +304,9 @@ public static class ProfileEditCommands
 
       if (!string.Equals(curveType, "symmetric_parabola", StringComparison.OrdinalIgnoreCase))
       {
+        // 2026-12-03 review: a value the caller can change is INVALID_INPUT, not API_ERROR.
         throw new JsonRpcDispatchException(
-          "CIVIL3D.API_ERROR",
+          "CIVIL3D.INVALID_INPUT",
           $"Curve type '{curveType}' is not implemented. Civil 3D's typed API path currently supports symmetric_parabola only.");
       }
 
@@ -345,7 +346,7 @@ public static class ProfileEditCommands
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
-    var entityIndex = (int)(PluginRuntime.GetRequiredDouble(parameters, "entityIndex"));
+    var entityIndex = PluginRuntime.GetRequiredInt(parameters, "entityIndex"); // 2026-12-03 review: a whole number, not a truncated double
     var grade = PluginRuntime.GetRequiredDouble(parameters, "grade");
 
     if (Math.Abs(grade) > 1)

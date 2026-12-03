@@ -473,8 +473,13 @@ public static class ParcelEditingCommands
   {
     foreach (ObjectId pid in EnumerateParcelIds(site, transaction))
     {
-      var parcel = CivilObjectUtils.GetRequiredObject<Parcel>(transaction, pid, mode);
-      if (string.Equals(parcel.Name, parcelName, StringComparison.OrdinalIgnoreCase)) return parcel;
+      // 2026-12-03 review: search with each parcel open for read, upgrade only the match (was: every parcel for write).
+      var parcel = CivilObjectUtils.GetRequiredObject<Parcel>(transaction, pid, OpenMode.ForRead);
+      if (string.Equals(parcel.Name, parcelName, StringComparison.OrdinalIgnoreCase))
+      {
+        if (mode == OpenMode.ForWrite) parcel.UpgradeOpen();
+        return parcel;
+      }
     }
     throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Parcel '{parcelName}' was not found in site '{site.Name}'.");
   }

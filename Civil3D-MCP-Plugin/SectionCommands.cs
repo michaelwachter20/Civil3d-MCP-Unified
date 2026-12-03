@@ -347,7 +347,7 @@ public static class SectionCommands
   /// optional section view <c>style</c> and <c>bandSetStyle</c> to every new view. <c>leftOffset</c> /
   /// <c>rightOffset</c> (together, left less than right) set the offset range; <c>stationStart</c> /
   /// <c>stationEnd</c> limit the station range (default: the whole alignment). Refuses <c>rows</c> and
-  /// <c>gapBetweenViews</c> with CIVIL3D.API_ERROR because the API has no per-call layout. Writes to the drawing.
+  /// <c>gapBetweenViews</c> with CIVIL3D.INVALID_INPUT because the API has no per-call layout. Writes to the drawing.
   /// </summary>
   public static Task<object?> CreateSectionViewsAsync(JsonObject? parameters)
   {
@@ -367,7 +367,7 @@ public static class SectionCommands
     if (rows.HasValue || gapBetweenViews.HasValue)
     {
       throw new JsonRpcDispatchException(
-        "CIVIL3D.API_ERROR",
+        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: the caller can leave these out, so INVALID_INPUT
         "Civil 3D SectionViewGroup draft placement uses drawing settings; per-call rows and gapBetweenViews are not exposed by the .NET API.");
     }
 
@@ -512,7 +512,7 @@ public static class SectionCommands
   /// <summary>
   /// Like <see cref="CreateSectionViewsAsync"/> over the whole alignment, but also sets the group's
   /// <c>plotStyle</c> (group plot style name) and takes no band set or ranges. Refuses <c>rows</c>, <c>columns</c>,
-  /// <c>gapX</c> and <c>gapY</c> with CIVIL3D.API_ERROR (draft placement uses the drawing's settings). Writes to the
+  /// <c>gapX</c> and <c>gapY</c> with CIVIL3D.INVALID_INPUT (draft placement uses the drawing's settings). Writes to the
   /// drawing.
   /// </summary>
   public static Task<object?> CreateSectionViewGroupAsync(JsonObject? parameters)
@@ -531,7 +531,7 @@ public static class SectionCommands
     if (rows.HasValue || columns.HasValue || gapX.HasValue || gapY.HasValue)
     {
       throw new JsonRpcDispatchException(
-        "CIVIL3D.API_ERROR",
+        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: the caller can leave these out, so INVALID_INPUT
         "Civil 3D SectionViewGroup draft placement uses drawing settings; per-call rows, columns, gapX, and gapY are not exposed by the .NET API.");
     }
 

@@ -708,8 +708,9 @@ public static class SurveyCommands
   /// <summary><c>addSurveyToDrawing</c>: inserts a figure or a network into the active drawing as one undo step (COM
   /// undo marks around AddToDrawing). Reads <c>databaseName</c> (required) and exactly one of <c>figureName</c> /
   /// <c>networkName</c>. Changes the drawing; returns the new object's handle. CIVIL3D.INVALID_INPUT (neither or both
-  /// names), CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  public static Task<object?> AddSurveyToDrawingAsync(JsonObject? parameters)
+  /// names), CIVIL3D.OBJECT_NOT_FOUND. First asks the user in Civil 3D (PointCreationGate), as the data brings points
+  /// in: CIVIL3D.USER_DECLINED / POINT_CREATION_OFF and nothing changes when not allowed.</summary>
+  public static async Task<object?> AddSurveyToDrawingAsync(JsonObject? parameters)
   {
     var databaseName = PluginRuntime.GetRequiredString(parameters, "databaseName");
     var figureName = PluginRuntime.GetOptionalString(parameters, "figureName");
@@ -719,7 +720,13 @@ public static class SurveyCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Give either figureName or networkName.");
     }
 
-    return OnCom(() => SurveyCom.WithDatabase<object?>(databaseName, false, project =>
+    // 2026-12-03 review: inserting survey data puts its points into the drawing as COGO points, which went in
+    // without the "Allow points?" question every other way of making points asks. Asked before anything changes.
+    await PointCreationGate.RequireAsync(figureName != null
+      ? $"the survey figure '{figureName}' from survey database '{databaseName}', inserted into the drawing with its points (civil3d_survey add_to_drawing)."
+      : $"the survey network '{networkName}' from survey database '{databaseName}', inserted into the drawing with its survey points (civil3d_survey add_to_drawing).");
+
+    return await OnCom(() => SurveyCom.WithDatabase<object?>(databaseName, false, project =>
     {
       var collection = figureName != null ? project.Figures : project.Networks;
       var name = figureName ?? networkName!;

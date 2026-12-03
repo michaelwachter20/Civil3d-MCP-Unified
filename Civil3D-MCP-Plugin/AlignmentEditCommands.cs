@@ -177,8 +177,8 @@ public static class AlignmentEditCommands
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var spiralName = PluginRuntime.GetOptionalString(parameters, "spiralType") ?? "clothoid";
-    var fromIndex = (int)PluginRuntime.GetRequiredDouble(parameters, "fromEntityIndex");
-    var toIndex = (int)PluginRuntime.GetRequiredDouble(parameters, "toEntityIndex");
+    var fromIndex = PluginRuntime.GetRequiredInt(parameters, "fromEntityIndex"); // 2026-12-03 review: 2.7 used to become 2 silently
+    var toIndex = PluginRuntime.GetRequiredInt(parameters, "toEntityIndex");
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var length = PluginRuntime.GetRequiredDouble(parameters, "length");
     var lengthOut = PluginRuntime.GetOptionalDouble(parameters, "lengthOut") ?? length;
@@ -229,7 +229,7 @@ public static class AlignmentEditCommands
   public static Task<object?> DeleteEntityAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
-    var entityIndex = (int)(PluginRuntime.GetRequiredDouble(parameters, "entityIndex"));
+    var entityIndex = PluginRuntime.GetRequiredInt(parameters, "entityIndex"); // 2026-12-03 review: a whole number, not a truncated double
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {

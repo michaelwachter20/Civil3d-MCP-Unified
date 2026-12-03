@@ -16,6 +16,23 @@ public static class DesignCheckChecks
     CheckVertical();
     CheckEarthwork();
     CheckSmallFixes();
+    CheckDetentionBasin();
+  }
+
+  private static void CheckDetentionBasin()
+  {
+    // 2026-12-03 review. Bottom 10 x 20, 3:1 sides: V(d) = 200 d + 90 d² + 12 d³ (by hand), so V(1) = 302.
+    Near(DesignMath.TrapezoidalBasinVolume(1, 10, 20, 3), 302, 1e-9, "Basin volume at 1 ft");
+    Near(DesignMath.TrapezoidalBasinVolume(9, 10, 20, 3), 17838, 1e-9, "Basin volume at 9 ft");
+    // 18,000 ft³ needs d = 9.0341 (12 d³ + 90 d² + 200 d = 18000); the old iteration stopped at 1.0.
+    var depth = DesignMath.TrapezoidalBasinDepth(18000, 10, 3);
+    Near(depth, 9.0341, 0.0005, "Basin depth for 18,000 ft³");
+    Near(DesignMath.TrapezoidalBasinVolume(depth, 10, 20, 3), 18000, 1e-3, "The depth holds the volume");
+    // Vertical sides (z 0): 10 x 20 x d = 1000 gives d = 5; a small volume gets a small depth, not a floor of 1.
+    Near(DesignMath.TrapezoidalBasinDepth(1000, 10, 0), 5, 1e-6, "Vertical-sided basin");
+    Near(DesignMath.TrapezoidalBasinDepth(100, 10, 3), 0.4173, 0.0005, "Shallow basin");
+    ExpectInvalidInput(() => DesignMath.TrapezoidalBasinDepth(-5, 10, 3), "A negative storage is refused.");
+    ExpectInvalidInput(() => DesignMath.TrapezoidalBasinDepth(100, 0, 3), "A zero bottom width is refused.");
   }
 
   private static void CheckLimits()

@@ -1,7 +1,7 @@
 // Pure design arithmetic and text shared by the QC, superelevation, detention, parcel, quantity and cost commands, in
 // the drawing's own units: AASHTO 2018 geometric limits (minimum radius from the side friction table, superelevation
 // runoff, minimum vertical curve length, broken-back tangent length; tables from arihov/civil3d-mcp-bridge's review,
-// checked against AASHTO), detention storage and orifice size, area conversions, pay-item unit names, and RFC 4180
+// checked against AASHTO), detention storage, basin volume and depth, and orifice size, area conversions, pay-item unit names, and RFC 4180
 // CSV fields with dot decimals.
 // Used by QcCommands (qcCheckAlignment, qcCheckProfile), SuperelevationCommands (checkSuperelevationDesign), DetentionCommands (calculateDetentionBasinSize), ParcelEditingCommands
 // (reportParcels), QuantityCommands (qtyParcelAreas, qtyExportToCsv) and CostEstimationCommands (exportPayItems,
@@ -191,6 +191,51 @@ public static class DesignMath
   {
     var area = flow / (dischargeCoefficient * Math.Sqrt(2.0 * gravity * Math.Max(head, 1e-9)));
     return (area, Math.Sqrt(4.0 * area / Math.PI));
+  }
+
+  /// <summary>
+  /// The volume of a rectangular basin with sloped sides (bottom <paramref name="bottomWidth"/> x
+  /// <paramref name="bottomLength"/>, side slope z:1) filled to <paramref name="depth"/>, by the prismoidal formula
+  /// d/6 (A_bottom + A_top + 4 A_mid), exact here: A d + z d² (W + L) + 4/3 z² d³.
+  /// </summary>
+  public static double TrapezoidalBasinVolume(double depth, double bottomWidth, double bottomLength, double sideSlope)
+  {
+    var topWidth = bottomWidth + 2 * sideSlope * depth;
+    var topLength = bottomLength + 2 * sideSlope * depth;
+    var midArea = (bottomWidth + sideSlope * depth) * (bottomLength + sideSlope * depth);
+    return depth / 6.0 * (bottomWidth * bottomLength + topWidth * topLength + 4 * midArea);
+  }
+
+  /// <summary>
+  /// The depth at which a basin W x 2W with side slope z:1 holds <paramref name="targetVolume"/> (cubic drawing units),
+  /// by bisection on the volume, which only grows with depth. 2026-12-03 review: the old proportional update
+  /// (depth *= target / volume) bounced between its 0.5 and 50 clamps and could stop at 1.0 holding ~300 ft³ when
+  /// 18,000 ft³ was asked. CIVIL3D.INVALID_INPUT for a non-positive width, a negative slope or a non-positive volume.
+  /// </summary>
+  public static double TrapezoidalBasinDepth(double targetVolume, double bottomWidth, double sideSlope)
+  {
+    if (!(bottomWidth > 0) || !(sideSlope >= 0) || !(targetVolume > 0) || double.IsInfinity(targetVolume))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"A basin needs a positive bottom width, a side slope of 0 or more and a positive storage (got width {bottomWidth}, slope {sideSlope}, storage {targetVolume}).");
+    }
+
+    var bottomLength = 2.0 * bottomWidth;
+    double low = 0, high = 1;
+    // Grow the bracket until it holds the volume; 200 doublings is far past any real basin.
+    for (var i = 0; i < 200 && TrapezoidalBasinVolume(high, bottomWidth, bottomLength, sideSlope) < targetVolume; i++)
+    {
+      low = high;
+      high *= 2;
+    }
+
+    for (var i = 0; i < 200 && high - low > 1e-9 * Math.Max(1.0, high); i++)
+    {
+      var mid = 0.5 * (low + high);
+      if (TrapezoidalBasinVolume(mid, bottomWidth, bottomLength, sideSlope) < targetVolume) low = mid; else high = mid;
+    }
+
+    return 0.5 * (low + high);
   }
 
   /// <summary>The area unit a drawing's areas are in: "sqft" in feet, "sqm" in meters, "square drawing units" otherwise.</summary>

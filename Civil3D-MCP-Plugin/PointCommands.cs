@@ -238,10 +238,11 @@ public static class PointCommands
   /// in (created when missing). No question is asked: this is the way points from a file are meant to come in
   /// (PointCreationGate).
   /// <para>
-  /// A number already in use follows <c>ifNumberExists</c> (renumber, merge or overwrite). Without it the drawing's
-  /// setting decides, except its default, Notify: that opens Civil 3D's Duplicate Point Number window, which blocks
-  /// every request until someone answers it, so such a point takes the next free number and existing points stay as
-  /// they are. A line Civil 3D can't read refuses the whole file, and nothing comes in.
+  /// A number already in use follows <c>ifNumberExists</c> (renumber, merge or overwrite). Without it such a point
+  /// takes the next free number and existing points stay as they are (renumber), whatever the drawing's setting: its
+  /// Overwrite or Merge would change existing survey points unasked, and its default, Notify, opens a window that
+  /// blocks every request. <c>ifNumberExistsNote</c> says which was used. A line Civil 3D can't read refuses the
+  /// whole file, and nothing comes in.
   /// </para>
   /// Changes the drawing in one undo step; the drawing's duplicate-number setting is put back afterwards. Returns path,
   /// format, imported, pointsBefore/After, pointGroup, ifNumberExists and a note when characters were lost. Throws
@@ -278,7 +279,9 @@ public static class PointCommands
         "renumber" => Autodesk.Civil.PointNumbersExistType.Renumber,
         "merge" => Autodesk.Civil.PointNumbersExistType.Merge,
         "overwrite" => Autodesk.Civil.PointNumbersExistType.Overwrite,
-        null => drawingSetting == Autodesk.Civil.PointNumbersExistType.Notify ? Autodesk.Civil.PointNumbersExistType.Renumber : drawingSetting,
+        // 2026-12-03 review: without ifNumberExists the drawing's own setting used to decide, and a drawing set to
+        // Overwrite or Merge silently changed existing (survey) points. Now the default is always Renumber.
+        null => Autodesk.Civil.PointNumbersExistType.Renumber,
         _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"ifNumberExists must be renumber, merge or overwrite, not '{ifNumberExists}'."),
       };
 
@@ -320,6 +323,9 @@ public static class PointCommands
         ["pointsAfter"] = civilDoc.CogoPoints.Count,
         ["pointGroup"] = groupName,
         ["ifNumberExists"] = duplicates.ToString().ToLowerInvariant(),
+        ["ifNumberExistsNote"] = ifNumberExists == null
+          ? $"No ifNumberExists was given, so a number already in use was renumbered to the next free one and existing points were left as they are (the drawing's own setting, {drawingSetting}, was not used)."
+          : $"A number already in use was handled by {duplicates.ToString().ToLowerInvariant()}, as asked.",
         ["note"] = copy?.Lost == true
           ? "The file is UTF-8 and Civil 3D reads the Windows code page, so characters that code page doesn't have came in as '?'."
           : null,
@@ -456,14 +462,22 @@ public static class PointCommands
   }
 
   /// <summary>The point with <paramref name="pointNumber"/>, opened in <paramref name="openMode"/> (a linear scan of
-  /// all points). Throws CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
+  /// all points, each opened for read; only the match is upgraded to write). Throws CIVIL3D.OBJECT_NOT_FOUND when
+  /// there is none.</summary>
   private static CogoPoint FindPointByNumber(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction, uint pointNumber, Autodesk.AutoCAD.DatabaseServices.OpenMode openMode)
   {
     foreach (Autodesk.AutoCAD.DatabaseServices.ObjectId objectId in civilDoc.CogoPoints)
     {
-      var point = CivilObjectUtils.GetRequiredObject<CogoPoint>(transaction, objectId, openMode);
+      // 2026-12-03 review: every point used to be opened for write while searching, which marks each one modified
+      // (undo records, locks on xref'd or locked-layer points) though only one changes.
+      var point = CivilObjectUtils.GetRequiredObject<CogoPoint>(transaction, objectId, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead);
       if (point.PointNumber == pointNumber)
       {
+        if (openMode == Autodesk.AutoCAD.DatabaseServices.OpenMode.ForWrite)
+        {
+          point.UpgradeOpen();
+        }
+
         return point;
       }
     }

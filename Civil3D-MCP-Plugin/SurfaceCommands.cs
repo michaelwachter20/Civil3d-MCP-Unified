@@ -1181,7 +1181,7 @@ public static class SurfaceCommands
     if (!string.IsNullOrWhiteSpace(coordinateSystem))
     {
       throw new JsonRpcDispatchException(
-        "CIVIL3D.API_ERROR",
+        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: leave coordinateSystem out; the caller can fix it
         "createSurfaceFromDem cannot assign a coordinate system through SurfaceDefinitionDEMFiles.AddDEMFile. " +
         "Assign the drawing coordinate system explicitly before importing the DEM.");
     }

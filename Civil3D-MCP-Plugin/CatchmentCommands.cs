@@ -502,9 +502,11 @@ public static class CatchmentCommands
 
       foreach (var cId in catchmentIds)
       {
-        var catchment = CivilObjectUtils.GetRequiredObject<Catchment>(transaction, cId, openMode);
+        // 2026-12-03 review: search with each catchment open for read, upgrade only the match.
+        var catchment = CivilObjectUtils.GetRequiredObject<Catchment>(transaction, cId, OpenMode.ForRead);
         if (string.Equals(catchment.Name, name, StringComparison.OrdinalIgnoreCase))
         {
+          if (openMode == OpenMode.ForWrite) catchment.UpgradeOpen();
           return catchment;
         }
       }

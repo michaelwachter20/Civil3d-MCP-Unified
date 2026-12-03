@@ -553,10 +553,13 @@ public static class PipeNetworkCommands
   /// <summary>The gravity network named <paramref name="name"/> (case-insensitive), or CIVIL3D.OBJECT_NOT_FOUND.</summary>
   private static Network FindPipeNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
-    foreach (var network in EnumeratePipeNetworks(civilDoc, transaction, openMode))
+    // 2026-12-03 review (here and in FindPipeByName / FindStructureByName): search with every object open for read
+    // and upgrade only the match, instead of opening every network, pipe or structure for write.
+    foreach (var network in EnumeratePipeNetworks(civilDoc, transaction, OpenMode.ForRead))
     {
       if (string.Equals(CivilObjectUtils.GetName(network), name, StringComparison.OrdinalIgnoreCase))
       {
+        if (openMode == OpenMode.ForWrite) network.UpgradeOpen();
         return network;
       }
     }
@@ -570,9 +573,10 @@ public static class PipeNetworkCommands
   {
     foreach (ObjectId objectId in network.GetPipeIds())
     {
-      var pipe = CivilObjectUtils.GetRequiredObject<Pipe>(transaction, objectId, openMode);
+      var pipe = CivilObjectUtils.GetRequiredObject<Pipe>(transaction, objectId, OpenMode.ForRead);
       if (string.Equals(pipe.Name, pipeName, StringComparison.OrdinalIgnoreCase))
       {
+        if (openMode == OpenMode.ForWrite) pipe.UpgradeOpen();
         return pipe;
       }
     }
@@ -586,9 +590,10 @@ public static class PipeNetworkCommands
   {
     foreach (ObjectId objectId in network.GetStructureIds())
     {
-      var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, objectId, openMode);
+      var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, objectId, OpenMode.ForRead);
       if (string.Equals(structure.Name, structureName, StringComparison.OrdinalIgnoreCase))
       {
+        if (openMode == OpenMode.ForWrite) structure.UpgradeOpen();
         return structure;
       }
     }
