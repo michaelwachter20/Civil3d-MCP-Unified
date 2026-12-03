@@ -65,8 +65,9 @@ describe("await is refused before compiling", () => {
 });
 
 describe("the server waits as long as the call's own limit", () => {
-  it("keeps the normal wait when no limit is set", () => {
-    expect(commandTimeoutMs("executeCode", { code: "return 1;" })).toBe(commandTimeoutMs("listAlignments"));
+  it("waits the plugin's default script limit plus the margin when no limit is set", () => {
+    expect(commandTimeoutMs("executeCode", { code: "return 1;" })).toBe(110_000 + SCRIPT_REPLY_MARGIN_MS);
+    expect(commandTimeoutMs("listAlignments")).toBe(120_000);
   });
 
   it("waits the limit plus a margin for a longer limit", () => {
@@ -74,7 +75,7 @@ describe("the server waits as long as the call's own limit", () => {
   });
 
   it("never waits less than the normal wait", () => {
-    expect(commandTimeoutMs("queryCode", { timeoutSeconds: 5 })).toBe(commandTimeoutMs("queryCode"));
+    expect(commandTimeoutMs("queryCode", { timeoutSeconds: 5 })).toBe(commandTimeoutMs("listAlignments"));
   });
 
   it("offers timeoutSeconds on execute, query and saved-script runs, within 1..1800", () => {
@@ -360,7 +361,9 @@ describe("an AI undo never reaches the user's work", () => {
   it("records every AI run in command context as one undo step", () => {
     const execution = plugin("CivilExecution.cs");
     expect(execution).toContain("UndoGuard.RunStarting(document, PluginRuntime.GetCurrentRequestOperation());");
-    expect(execution).toContain("UndoGuard.RunEnded(document, succeeded);");
+    // A run that keeps nothing (measure, opening drawings, reads) ends as no change, so AI undo skips its blank step.
+    expect(execution).toContain("UndoGuard.RunEnded(document, succeeded && !keptNothing.Value);");
+    expect(execution).toContain("MarkRunKeptNothing();");
   });
 
   it("ends the AI's list on the user's commands and on edits made without a command, not on the AI's own reads", () => {

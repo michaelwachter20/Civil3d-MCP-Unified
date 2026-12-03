@@ -155,6 +155,7 @@ describe("knowledge files shared by several programs", () => {
 
   it("lists and reads User Knowledge documents whose paths are longer than Windows' usual limit", async () => {
     setActiveDrawingResolverForTesting(async () => undefined);
+    mkdirSync(join(root, "jobs", "site-a"), { recursive: true });   // link wants a folder that exists
     const linked = await linkProjectFolder("Site A", join(root, "jobs", "site-a"));
     let folder = linked.userKnowledgeFolder;
     for (let at = 0; at < 5; at += 1) folder = join(folder, `Design manual chapter ${at} with a long descriptive folder name`);

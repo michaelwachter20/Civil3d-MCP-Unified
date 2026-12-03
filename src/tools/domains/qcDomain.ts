@@ -20,6 +20,20 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const GenericQcResponseSchema = z.object({}).passthrough();
 
+// check_pipe_network's slope limits are in PERCENT, like every other pipe tool's; the plugin compares them with
+// Pipe.Slope, a ratio, so execute divides by 100 (it took the ratio before, which nothing told the AI, so 1 for 1 %
+// let every pipe pass).
+const PIPE_MAX_SLOPE_NOTE = "steepest pipe slope allowed, in PERCENT (2 for 2 %)";
+const PIPE_MIN_SLOPE_NOTE = "flattest pipe slope allowed, in PERCENT (0.5 for 0.5 %)";
+/** A percent slope limit as the ratio QcCommands compares with Pipe.Slope; null (check skipped) when not given. */
+function percentToRatio(percent: unknown): number | null {
+  return typeof percent === "number" ? percent / 100 : null;
+}
+
+// The report's profile section is on here although the plugin's own default is off (it reads every profile entity by
+// entity, which is slow in a big drawing): the report is meant as the full QC pass the alias promises.
+const INCLUDE_PROFILES_NOTE = "check every profile of every alignment (default true, like the other include flags; slow in a drawing with many profiles: pass false to skip)";
+
 /**
  * Every argument any `civil3d_qc` action takes, all optional except `action`: the one input schema MCP clients see.
  * The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
@@ -50,8 +64,8 @@ const canonicalQcInputShape = {
   maxGradeBreak: z.number().optional().describe("check_profile: largest grade change allowed without a vertical curve, in PERCENT (default 0.5)"),
   minKValue: z.number().optional(),
   minCover: z.number().optional(),
-  maxSlope: z.number().optional(),
-  minSlope: z.number().optional(),
+  maxSlope: z.number().optional().describe(`check_pipe_network: ${PIPE_MAX_SLOPE_NOTE}`),
+  minSlope: z.number().optional().describe(`check_pipe_network: ${PIPE_MIN_SLOPE_NOTE}`),
   minVelocity: z.number().optional(),
   maxVelocity: z.number().optional(),
   spikeThreshold: z.number().optional(),
@@ -59,7 +73,7 @@ const canonicalQcInputShape = {
   outputPath: z.string().optional(),
   overwrite: z.boolean().optional(),
   includeAlignments: z.boolean().optional(),
-  includeProfiles: z.boolean().optional(),
+  includeProfiles: z.boolean().optional().describe(`generate_report: ${INCLUDE_PROFILES_NOTE}`),
   includeCorridors: z.boolean().optional(),
   includePipeNetworks: z.boolean().optional(),
   includeSurfaces: z.boolean().optional(),
@@ -121,15 +135,16 @@ const QcCorridorArgsSchema = z.object({
 });
 
 /**
- * `check_pipe_network`: each pipe of a gravity network against the limits given, in drawing units. Cover and
- * velocity are the values stored on the pipe; a pipe with no stored velocity reads 0 and isn't reported as slow.
+ * `check_pipe_network`: each pipe of a gravity network against the limits given: slopes in PERCENT (sent to the
+ * plugin as a ratio), cover and velocity in drawing units. Cover and velocity are the values stored on the pipe; a
+ * pipe with no stored velocity reads 0 and isn't reported as slow.
  */
 const QcPipeNetworkArgsSchema = z.object({
   action: z.literal("check_pipe_network"),
   name: z.string(),
   minCover: z.number().nonnegative().optional(),
-  maxSlope: z.number().positive().optional(),
-  minSlope: z.number().nonnegative().optional(),
+  maxSlope: z.number().positive().optional().describe(PIPE_MAX_SLOPE_NOTE),
+  minSlope: z.number().nonnegative().optional().describe(PIPE_MIN_SLOPE_NOTE),
   minVelocity: z.number().nonnegative().optional(),
   maxVelocity: z.number().positive().optional(),
 });
@@ -155,7 +170,7 @@ const QcReportArgsSchema = z.object({
   outputPath: z.string(),
   overwrite: z.boolean().optional(),
   includeAlignments: z.boolean().optional(),
-  includeProfiles: z.boolean().optional(),
+  includeProfiles: z.boolean().optional().describe(INCLUDE_PROFILES_NOTE),
   includeCorridors: z.boolean().optional(),
   includePipeNetworks: z.boolean().optional(),
   includeSurfaces: z.boolean().optional(),
@@ -248,8 +263,8 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("qcCheckPipeNetwork", {
           name: args.name,
           minCover: args.minCover ?? null,
-          maxSlope: args.maxSlope ?? null,
-          minSlope: args.minSlope ?? null,
+          maxSlope: percentToRatio(args.maxSlope),
+          minSlope: percentToRatio(args.minSlope),
           minVelocity: args.minVelocity ?? null,
           maxVelocity: args.maxVelocity ?? null,
         }),
@@ -286,6 +301,7 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
           outputPath: args.outputPath,
           overwrite: args.overwrite ?? false,
           includeAlignments: args.includeAlignments ?? true,
+          // On by default here, off in the plugin: see INCLUDE_PROFILES_NOTE.
           includeProfiles: args.includeProfiles ?? true,
           includeCorridors: args.includeCorridors ?? true,
           includePipeNetworks: args.includePipeNetworks ?? true,
@@ -384,12 +400,12 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_check_pipe_network",
       displayName: "Civil 3D QC Check Pipe Network",
-      description: "Runs QC checks on a Civil 3D pipe network.",
+      description: "Runs QC checks on a Civil 3D pipe network: slopes in PERCENT, cover and velocity in drawing units.",
       inputShape: {
         name: z.string(),
         minCover: z.number().nonnegative().optional(),
-        maxSlope: z.number().positive().optional(),
-        minSlope: z.number().nonnegative().optional(),
+        maxSlope: z.number().positive().optional().describe(PIPE_MAX_SLOPE_NOTE),
+        minSlope: z.number().nonnegative().optional().describe(PIPE_MIN_SLOPE_NOTE),
         minVelocity: z.number().nonnegative().optional(),
         maxVelocity: z.number().positive().optional(),
       },
@@ -435,7 +451,7 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         outputPath: z.string(),
         overwrite: z.boolean().optional(),
         includeAlignments: z.boolean().optional(),
-        includeProfiles: z.boolean().optional(),
+        includeProfiles: z.boolean().optional().describe(INCLUDE_PROFILES_NOTE),
         includeCorridors: z.boolean().optional(),
         includePipeNetworks: z.boolean().optional(),
         includeSurfaces: z.boolean().optional(),

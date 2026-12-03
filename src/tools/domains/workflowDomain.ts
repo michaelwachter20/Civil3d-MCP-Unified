@@ -43,6 +43,17 @@ const WorkflowSurveyAdjustMethodSchema = z.enum(["least_squares", "compass", "tr
 const WorkflowDuplicatePolicySchema = z.enum(["skip", "overwrite", "rename"]);
 const WorkflowVolumeReportFormatSchema = z.enum(["summary", "detailed"]);
 const WorkflowGradingSideSchema = z.enum(["left", "right", "both"]);
+// The plugin publishes under the object's own name; shortcutName doesn't rename anything (DataShortcutCommands has no
+// such option), it only picks which references the sync step reports.
+const PUBLISH_SHORTCUT_NAME_NOTE = "data_shortcut_publish_sync: NOT a new name (the shortcut always takes the object's name); only which references the sync step reports. Default objectName.";
+// qc_fix_and_verify's fix step renames layers; these say which arguments rename and what each does.
+const QC_FIX_LAYER_PREFIX_NOTE = "qc_fix_and_verify: the audits report layers without this prefix, and the fix RENAMES every one of them by putting the prefix in front (all layers except 0, Defpoints and xref layers). Run with dryRun first.";
+const QC_FIX_SPACES_NOTE = "qc_fix_and_verify: RENAME every layer with a space in its name, spaces to underscores. Default false here.";
+const QC_FIX_MAX_NAME_LENGTH_NOTE = "qc_fix_and_verify: RENAMES every layer whose name is longer than this by cutting it (default 64, so longer names are cut even when this is left out).";
+const AUDIT_LINEWEIGHTS_NOTE = "also report layers whose lineweight is ByLayer (default false)";
+const AUDIT_COLORS_NOTE = "also report layers whose color is ByLayer or ByBlock (default false)";
+// pipe.size_network reads the velocity window in the drawing's units and defaults it to match them.
+const TARGET_VELOCITY_NOTE = "pipe_network_design: preferred full-flow velocity, in the drawing's velocity units (ft/s in a drawing in feet, m/s in a metric one); default window 2-10 ft/s or 0.61-3.05 m/s";
 const WorkflowShortcutReferenceSchema = z.object({
   projectFolder: z.string(),
   shortcutName: z.string(),
@@ -123,11 +134,10 @@ const canonicalWorkflowInputShape = {
   format: WorkflowVolumeReportFormatSchema.optional(),
   objectType: WorkflowDataShortcutObjectTypeSchema.optional(),
   objectName: z.string().optional(),
-  shortcutName: z.string().optional(),
+  shortcutName: z.string().optional().describe(`data_shortcut_reference_sync: the published shortcut to reference. ${PUBLISH_SHORTCUT_NAME_NOTE}`),
   shortcutType: WorkflowDataShortcutObjectTypeSchema.optional(),
   references: z.array(WorkflowShortcutReferenceSchema).optional(),
   projectFolder: z.string().optional(),
-  description: z.string().optional(),
   templatePath: z.string().optional(),
   saveAs: z.string().optional(),
   limit: z.number().optional(),
@@ -136,8 +146,8 @@ const canonicalWorkflowInputShape = {
   defaultDesignFlow: z.number().positive().optional(),
   perPipeDesignFlows: z.array(PipeFlowSchema).optional(),
   manningsN: z.number().positive().optional(),
-  targetVelocityMin: z.number().positive().optional(),
-  targetVelocityMax: z.number().positive().optional(),
+  targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
+  targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
   applyChanges: z.boolean().optional(),
   runHydraulicAnalysis: z.boolean().optional(),
   designFlow: z.number().positive().optional(),
@@ -150,11 +160,11 @@ const canonicalWorkflowInputShape = {
   layoutNames: z.array(z.string()).optional(),
   plotStyleTable: z.string().optional(),
   paperSize: z.string().optional(),
-  layerPrefix: z.string().optional(),
-  checkLineweights: z.boolean().optional(),
-  checkColors: z.boolean().optional(),
-  fixSpaces: z.boolean().optional(),
-  maxNameLength: z.number().int().positive().optional(),
+  layerPrefix: z.string().optional().describe(`drawing_readiness_audit: report layers without this prefix. ${QC_FIX_LAYER_PREFIX_NOTE}`),
+  checkLineweights: z.boolean().optional().describe(`drawing_readiness_audit, qc_fix_and_verify: ${AUDIT_LINEWEIGHTS_NOTE}`),
+  checkColors: z.boolean().optional().describe(`drawing_readiness_audit, qc_fix_and_verify: ${AUDIT_COLORS_NOTE}`),
+  fixSpaces: z.boolean().optional().describe(QC_FIX_SPACES_NOTE),
+  maxNameLength: z.number().int().positive().optional().describe(QC_FIX_MAX_NAME_LENGTH_NOTE),
   colorIndex: z.number().int().min(1).max(255).optional(),
   lineweight: z.number().int().optional(),
   dryRun: z.boolean().optional(),
@@ -204,8 +214,7 @@ const DataShortcutPublishSyncArgsSchema = z.object({
   action: z.literal("data_shortcut_publish_sync"),
   objectType: WorkflowDataShortcutObjectTypeSchema,
   objectName: z.string(),
-  shortcutName: z.string().optional(),
-  description: z.string().optional(),
+  shortcutName: z.string().optional().describe(PUBLISH_SHORTCUT_NAME_NOTE),
   projectFolder: z.string().optional(),
   dryRun: z.boolean().optional(),
 });
@@ -237,8 +246,8 @@ const ProjectReferenceSetupArgsSchema = z.object({
 const DrawingReadinessAuditArgsSchema = z.object({
   action: z.literal("drawing_readiness_audit"),
   layerPrefix: z.string().optional(),
-  checkLineweights: z.boolean().optional(),
-  checkColors: z.boolean().optional(),
+  checkLineweights: z.boolean().optional().describe(AUDIT_LINEWEIGHTS_NOTE),
+  checkColors: z.boolean().optional().describe(AUDIT_COLORS_NOTE),
   limit: z.number().int().positive().optional(),
 });
 
@@ -289,13 +298,19 @@ const PlanProductionPublishArgsSchema = z.object({
   }
 });
 
+/**
+ * `qc_fix_and_verify`: audit, fix, re-audit of the layer standards. The fix renames layers: `layerPrefix` is put in
+ * front of every layer name without it, names longer than `maxNameLength` (default 64) are cut, and with `fixSpaces`
+ * spaces become underscores. fixSpaces defaults to false here (the plugin's fix would otherwise default it on), so a
+ * call that only asks for a prefix doesn't also rename every layer with a space.
+ */
 const QcFixAndVerifyArgsSchema = z.object({
   action: z.literal("qc_fix_and_verify"),
-  layerPrefix: z.string().optional(),
-  checkLineweights: z.boolean().optional(),
-  checkColors: z.boolean().optional(),
-  fixSpaces: z.boolean().optional(),
-  maxNameLength: z.number().int().positive().optional(),
+  layerPrefix: z.string().optional().describe(QC_FIX_LAYER_PREFIX_NOTE),
+  checkLineweights: z.boolean().optional().describe(AUDIT_LINEWEIGHTS_NOTE),
+  checkColors: z.boolean().optional().describe(AUDIT_COLORS_NOTE),
+  fixSpaces: z.boolean().optional().describe(QC_FIX_SPACES_NOTE),
+  maxNameLength: z.number().int().positive().optional().describe(QC_FIX_MAX_NAME_LENGTH_NOTE),
   colorIndex: z.number().int().min(1).max(255).optional(),
   lineweight: z.number().int().optional(),
   dryRun: z.boolean().optional(),
@@ -415,7 +430,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     // Native (dataShortcutPublishSyncWorkflow): publishes an object as a data shortcut, then syncs; needs approval
     // ("sync" in the name, and a non-retryable create). A dryRun publishes nothing and only lists what the sync would
-    // do, so it needs none.
+    // do, so it needs none. There is no description argument: createDataShortcut has nothing to put one on.
     data_shortcut_publish_sync: {
       action: "data_shortcut_publish_sync",
       inputSchema: DataShortcutPublishSyncArgsSchema,
@@ -430,7 +445,6 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           objectType: args.objectType,
           objectName: args.objectName,
           shortcutName: args.shortcutName,
-          description: args.description,
           projectFolder: args.projectFolder,
           dryRun: args.dryRun,
         }),
@@ -476,7 +490,9 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // Native (projectReferenceSetupWorkflow): references several shortcuts, syncs, reviews, optionally saves; needs
-    // approval, except a dryRun without saveAs (the plugin still saves to a given saveAs on a dry run).
+    // approval, except a dryRun without saveAs. The plugin skips the save on a dry run too (with a warning), so a dry
+    // run writes nothing even with saveAs; asking for a token then is kept on purpose, as the cautious side: a dry run
+    // that names a file to save to is treated as one the caller may mean to save.
     project_reference_setup: {
       action: "project_reference_setup",
       inputSchema: ProjectReferenceSetupArgsSchema,
@@ -496,7 +512,8 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // Native (drawingReadinessAuditWorkflow): health, drawing info, settings, object types, selection, layer standards;
-    // read-only, no approval.
+    // read-only, no approval. checkLineweights/checkColors left out reach the plugin as absent, which is off: the same
+    // default as civil3d_standards check_drawing_standards.
     drawing_readiness_audit: {
       action: "drawing_readiness_audit",
       inputSchema: DrawingReadinessAuditArgsSchema,
@@ -642,7 +659,9 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // Native (qcFixAndVerifyWorkflow): layer standards audit, fix, re-audit; "fix" in the name, so it needs approval,
-    // except a dryRun, where the fix step only lists its changes (layers opened for read).
+    // except a dryRun, where the fix step only lists its changes (layers opened for read). fixSpaces is sent as false
+    // when left out: absent, the plugin's fix step would turn it on and rename every layer with a space. Absent
+    // checkLineweights/checkColors are off in the plugin, as in check_drawing_standards.
     qc_fix_and_verify: {
       action: "qc_fix_and_verify",
       inputSchema: QcFixAndVerifyArgsSchema,
@@ -657,7 +676,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           layerPrefix: args.layerPrefix,
           checkLineweights: args.checkLineweights,
           checkColors: args.checkColors,
-          fixSpaces: args.fixSpaces,
+          fixSpaces: args.fixSpaces ?? false,
           maxNameLength: args.maxNameLength,
           colorIndex: args.colorIndex,
           lineweight: args.lineweight,
@@ -901,8 +920,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         objectType: WorkflowDataShortcutObjectTypeSchema,
         objectName: z.string(),
-        shortcutName: z.string().optional(),
-        description: z.string().optional(),
+        shortcutName: z.string().optional().describe(PUBLISH_SHORTCUT_NAME_NOTE),
         projectFolder: z.string().optional(),
         dryRun: z.boolean().optional(),
       },
@@ -914,7 +932,6 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           objectType: rawArgs.objectType,
           objectName: rawArgs.objectName,
           shortcutName: rawArgs.shortcutName,
-          description: rawArgs.description,
           projectFolder: rawArgs.projectFolder,
           dryRun: rawArgs.dryRun,
         },
@@ -992,9 +1009,9 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
       displayName: "Civil 3D Workflow Drawing Readiness Audit",
       description: "Checks plugin health, drawing metadata, settings, object types, current selection, and drawing standards in one readiness audit.",
       inputShape: {
-        layerPrefix: z.string().optional(),
-        checkLineweights: z.boolean().optional(),
-        checkColors: z.boolean().optional(),
+        layerPrefix: z.string().optional().describe("report layers whose name doesn't start with this prefix"),
+        checkLineweights: z.boolean().optional().describe(AUDIT_LINEWEIGHTS_NOTE),
+        checkColors: z.boolean().optional().describe(AUDIT_COLORS_NOTE),
         limit: z.number().int().positive().optional(),
       },
       supportedActions: ["drawing_readiness_audit"],
@@ -1020,8 +1037,8 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
         defaultDesignFlow: z.number().positive().optional(),
         perPipeDesignFlows: z.array(PipeFlowSchema).optional(),
         manningsN: z.number().positive().optional(),
-        targetVelocityMin: z.number().positive().optional(),
-        targetVelocityMax: z.number().positive().optional(),
+        targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
+        targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
         applyChanges: z.boolean().optional(),
         runHydraulicAnalysis: z.boolean().optional(),
         designFlow: z.number().positive().optional(),
@@ -1079,13 +1096,13 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_workflow_qc_fix_and_verify",
       displayName: "Civil 3D Workflow QC Fix And Verify",
-      description: "Audits drawing standards, applies fixes, and re-runs the audit to verify compliance.",
+      description: "Audits layer standards, fixes them by renaming and restyling layers (never 0, Defpoints or xref layers), and re-runs the audit to verify compliance. Names longer than 64 characters are cut even with no arguments. Run with dryRun first.",
       inputShape: {
-        layerPrefix: z.string().optional(),
-        checkLineweights: z.boolean().optional(),
-        checkColors: z.boolean().optional(),
-        fixSpaces: z.boolean().optional(),
-        maxNameLength: z.number().int().positive().optional(),
+        layerPrefix: z.string().optional().describe(QC_FIX_LAYER_PREFIX_NOTE),
+        checkLineweights: z.boolean().optional().describe(AUDIT_LINEWEIGHTS_NOTE),
+        checkColors: z.boolean().optional().describe(AUDIT_COLORS_NOTE),
+        fixSpaces: z.boolean().optional().describe(QC_FIX_SPACES_NOTE),
+        maxNameLength: z.number().int().positive().optional().describe(QC_FIX_MAX_NAME_LENGTH_NOTE),
         colorIndex: z.number().int().min(1).max(255).optional(),
         lineweight: z.number().int().optional(),
         dryRun: z.boolean().optional(),

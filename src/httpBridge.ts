@@ -87,15 +87,26 @@ function normalizeHost(authority: string | undefined): string | undefined {
 }
 
 /**
+ * A whole number from the environment within [min, max], else `fallback` with a logged error. A value such as "1MB"
+ * parsed to NaN, and a NaN body limit compared false against every size, which turned the limit off.
+ */
+function integerFromEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (Number.isInteger(value) && value >= min && value <= max) return value;
+  log.error(`${name} must be a whole number from ${min} to ${max}; using ${fallback}`, { value: raw });
+  return fallback;
+}
+
+/**
  * Settings from the options, else the environment, else the defaults (127.0.0.1, port 3000, 1 MiB bodies). Throws,
  * so the server doesn't start, when a non-loopback bind lacks a token or an allowed-hosts list, or when either list
- * holds "*". With no allowed hosts on loopback, only localhost names are accepted.
+ * holds "*". With no allowed hosts on loopback, only localhost names are accepted. Exported for tests.
  */
-function resolveConfig(options: HttpBridgeOptions = {}): ResolvedHttpBridgeConfig {
-  const envPort = process.env.MCP_HTTP_PORT ? parseInt(process.env.MCP_HTTP_PORT, 10) : 3000;
-  const envMaxBody = process.env.MCP_HTTP_MAX_BODY_BYTES
-    ? parseInt(process.env.MCP_HTTP_MAX_BODY_BYTES, 10)
-    : 1048576;
+export function resolveConfig(options: HttpBridgeOptions = {}): ResolvedHttpBridgeConfig {
+  const envPort = integerFromEnv("MCP_HTTP_PORT", 3000, 1, 65535);
+  const envMaxBody = integerFromEnv("MCP_HTTP_MAX_BODY_BYTES", 1048576, 1, Number.MAX_SAFE_INTEGER);
 
   const config: ResolvedHttpBridgeConfig = {
     host: options.host ?? process.env.MCP_HTTP_HOST ?? "127.0.0.1",
@@ -147,14 +158,11 @@ class HttpBridgeError extends Error {
   }
 }
 
-/** The `POST /execute` body: a tool name (as listed by `GET /tools`) and its arguments. */
-type ExecuteRequest = {
-  tool?: string;
-  parameters?: Record<string, unknown>;
-};
-
-/** Reads the request body as JSON, stopping with 413 once it passes `maxBodyBytes`; an empty body is `{}`. */
-async function readJsonBody(request: IncomingMessage, maxBodyBytes: number): Promise<ExecuteRequest> {
+/**
+ * Reads the request body as JSON, stopping with 413 once it passes `maxBodyBytes`; an empty body is `{}`. Any JSON
+ * value comes back; handleExecute checks it is the `{ tool, parameters }` object `POST /execute` expects.
+ */
+async function readJsonBody(request: IncomingMessage, maxBodyBytes: number): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
 
@@ -177,30 +185,31 @@ async function readJsonBody(request: IncomingMessage, maxBodyBytes: number): Pro
   }
 
   try {
-    return JSON.parse(raw) as ExecuteRequest;
+    return JSON.parse(raw) as unknown;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new HttpBridgeError(400, "CIVIL3D.INVALID_JSON", `Invalid JSON body: ${message}`);
   }
 }
 
-/** True when no token is configured, or the request carries it as `Authorization: Bearer ...` or `X-MCP-Token`. */
+/**
+ * True when no token is configured, or the request carries it as `Authorization: Bearer ...` or `X-MCP-Token`.
+ * Either valid credential is enough: a client (or a proxy in front of it) may send an unrelated Authorization header
+ * along with the right X-MCP-Token, which used to be refused because only the Bearer value was checked.
+ */
 function isAuthorized(request: IncomingMessage, authToken: string | undefined): boolean {
   if (!authToken) {
     return true; // auth disabled when MCP_HTTP_TOKEN is unset
   }
 
   const header = request.headers["authorization"];
-  if (typeof header === "string" && header.startsWith("Bearer ")) {
-    return tokensEqual(header.slice("Bearer ".length).trim(), authToken);
-  }
+  const bearerValid = typeof header === "string" && header.startsWith("Bearer ")
+    && tokensEqual(header.slice("Bearer ".length).trim(), authToken);
 
   const altHeader = request.headers["x-mcp-token"];
-  if (typeof altHeader === "string") {
-    return tokensEqual(altHeader.trim(), authToken);
-  }
+  const altValid = typeof altHeader === "string" && tokensEqual(altHeader.trim(), authToken);
 
-  return false;
+  return bearerValid || altValid;
 }
 
 /** Constant-time token comparison, so response timing doesn't reveal how much of a guessed token was right. */
@@ -245,6 +254,11 @@ function writeJson(response: ServerResponse, statusCode: number, payload: unknow
   response.end(JSON.stringify(payload));
 }
 
+/** A JSON object: not null, not an array. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The value if it is an object, else `{}` (health answers are read field by field). */
 function objectResult(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -261,15 +275,20 @@ function writeError(
 }
 
 /**
- * The HTTP status for a plugin domain code, or the server's own approval codes (409, like a conflict); 499 for a
- * cancelled request, as nginx uses it; 500 for anything unknown.
+ * The HTTP status for a plugin domain code, or the server's own approval and session codes (409, like a conflict);
+ * 401 for a session password still needed, wrong or locked; 403 when the user's AI permissions refuse the call; 423
+ * (Locked) while the user has paused the AI connection; 499 for a cancelled request, as nginx uses it; 500 for
+ * anything unknown. These used to fall through to 500, which reads as a server bug, not as the user's decision.
  */
-function statusForDomainCode(code: string): number {
+export function statusForDomainCode(code: string): number {
   if (code === "CIVIL3D.INVALID_JSON" || code === "CIVIL3D.INVALID_REQUEST" || code === "CIVIL3D.INVALID_INPUT") return 400;
-  if (code === "CIVIL3D.AUTH_REQUIRED") return 401;
-  if (code === "CIVIL3D.FORBIDDEN" || code === "CIVIL3D.PATH_NOT_ALLOWED" || code === "CIVIL3D.FILE_TYPE_NOT_ALLOWED") return 403;
+  if (code === "CIVIL3D.AUTH_REQUIRED" || code.startsWith("CIVIL3D.PASSWORD_")) return 401;
+  if (code === "CIVIL3D.FORBIDDEN" || code === "CIVIL3D.PATH_NOT_ALLOWED" || code === "CIVIL3D.FILE_TYPE_NOT_ALLOWED"
+    || code === "CIVIL3D.PERMISSION_DENIED") return 403;
+  if (code === "CIVIL3D.PAUSED") return 423;
   if (code === "CIVIL3D.OBJECT_NOT_FOUND" || code === "CIVIL3D.METHOD_NOT_FOUND") return 404;
-  if (code === "CIVIL3D.CONFLICT" || code === "CIVIL3D.APPROVAL_REQUIRED" || code === "CIVIL3D.APPROVAL_INVALID") return 409;
+  if (code === "CIVIL3D.CONFLICT" || code === "CIVIL3D.APPROVAL_REQUIRED" || code === "CIVIL3D.APPROVAL_INVALID"
+    || code === "CIVIL3D.SESSION_REQUIRED") return 409;
   if (code === "CIVIL3D.CANCELLED") return 499;
   if (code === "CIVIL3D.REQUEST_TOO_LARGE") return 413;
   if (code === "CIVIL3D.TIMEOUT") return 504;
@@ -478,15 +497,24 @@ async function handleExecute(
   maxBodyBytes: number,
 ): Promise<void> {
   try {
-    const body = await readJsonBody(request, maxBodyBytes);
+    const body: unknown = await readJsonBody(request, maxBodyBytes);
+    // A JSON `null`, array or scalar body used to throw a TypeError here (500); it is the caller's mistake.
+    if (!isPlainObject(body)) {
+      writeError(response, 400, "CIVIL3D.INVALID_INPUT", "Request body must be a JSON object: { \"tool\": ..., \"parameters\": { ... } }.");
+      return;
+    }
     if (!body.tool || typeof body.tool !== "string") {
       writeError(response, 400, "CIVIL3D.INVALID_INPUT", "Request body must include a string 'tool' property.");
       return;
     }
 
-    const parameters = body.parameters && typeof body.parameters === "object"
-      ? body.parameters
-      : {};
+    // Absent (or null) parameters mean none; anything else must be an object. An array used to pass as "an object"
+    // and reach the tool as { "0": ... }.
+    if (body.parameters !== undefined && body.parameters !== null && !isPlainObject(body.parameters)) {
+      writeError(response, 400, "CIVIL3D.INVALID_INPUT", "'parameters' must be a JSON object of the tool's arguments.");
+      return;
+    }
+    const parameters = isPlainObject(body.parameters) ? body.parameters : {};
 
     const result = await executeBridgeTool(body.tool, parameters);
     writeJson(response, 200, result);

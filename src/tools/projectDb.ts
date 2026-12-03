@@ -525,26 +525,49 @@ export async function withProjectDb<T>(file: string, work: (project: ProjectDb) 
 // ---------------------------------------------------------------- moving from the JSON notes files
 
 /**
+ * Whether parsed JSON has the shape of a pre-2.3.0 notes file: an object with a `notes` list, and `name` (text) and
+ * `folders` (list) when present. Any other .json in the projects folder (another program's, a user's export) is not
+ * ours: it is neither imported nor turned into a job database.
+ */
+export function isOldNotesFile(data: unknown): data is { name?: string; folders?: unknown[]; notes: unknown[] } {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const candidate = data as { name?: unknown; folders?: unknown; notes?: unknown };
+  return Array.isArray(candidate.notes)
+    && (candidate.name === undefined || typeof candidate.name === "string")
+    && (candidate.folders === undefined || Array.isArray(candidate.folders));
+}
+
+/** The parsed file when it is an old notes file (isOldNotesFile), else undefined; never throws. */
+function readOldNotesFile(jsonFile: string): { name?: string; folders?: unknown[]; notes: unknown[] } | undefined {
+  try {
+    const data: unknown = JSON.parse(readFileSync(jsonFile, "utf8").replace(/^﻿/, ""));
+    return isOldNotesFile(data) ? data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Imports an old <slug>.json ({name, folders, notes}) once, in one transaction, then renames it to
  * <slug>.json.imported. Each note becomes a fact of the tool that wrote it (its "source"; none = civil3d) with its
- * times kept. A file that doesn't parse is left alone. Returns the number of notes imported.
+ * times kept. A file that doesn't parse, or isn't shaped like a notes file, is left alone. Returns the number of
+ * notes imported.
  */
 export function importJsonNotes(db: DatabaseSync, jsonFile: string): number {
   const done = `${jsonFile}.imported`;
   const rename = () => { try { renameSync(jsonFile, done); } catch { /* in use: retried on the next open */ } };
+  // Shape first: a file that isn't ours is never renamed, even next to a database that already imported its notes.
+  const data = readOldNotesFile(jsonFile);
+  if (!data) return 0;
   if (metaValue(db, "json_notes_imported")) {
     rename();
     return 0;
   }
-  let data: { name?: unknown; folders?: unknown; notes?: unknown };
-  try {
-    data = JSON.parse(readFileSync(jsonFile, "utf8").replace(/^﻿/, ""));
-  } catch {
-    return 0;
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data)) return 0;
   let count = 0;
   immediate(db, () => {
+    // Checked again under the write lock: another server (or tool) may have imported the file between the check
+    // above and BEGIN IMMEDIATE, and importing twice would add every note twice.
+    if (metaValue(db, "json_notes_imported")) return;
     setMeta(db, "json_notes_imported", nowIso());
     if (data.name && !metaValue(db, "project_name")) setMeta(db, "project_name", String(data.name));
     for (const folder of Array.isArray(data.folders) ? data.folders : []) {
@@ -583,14 +606,22 @@ interface PartRow { id: number; file_id: string; label: string | null; block_id:
 /** Decompressed blocks by id, kept while one answer reads several parts (the contract: cache a block). */
 export type BlockCache = Map<number, Buffer>;
 
-/** A decompressed block, from `blocks` or read and added to it. */
-function block(db: DatabaseSync, blockId: number, blocks: BlockCache): Buffer {
+/** A decompressed block, from `blocks` or read and added to it; undefined when the database has no such block. */
+function blockIfPresent(db: DatabaseSync, blockId: number, blocks: BlockCache): Buffer | undefined {
   let found = blocks.get(blockId);
   if (!found) {
-    const row = db.prepare("SELECT codec, data FROM text_blocks WHERE id = ?").get(blockId) as { codec: string; data: Uint8Array };
+    const row = db.prepare("SELECT codec, data FROM text_blocks WHERE id = ?").get(blockId) as { codec: string; data: Uint8Array } | undefined;
+    if (!row) return undefined;
     found = decompress(row.codec, row.data);
     blocks.set(blockId, found);
   }
+  return found;
+}
+
+/** A decompressed block, from `blocks` or read and added to it; throws a readable error when it is missing. */
+function block(db: DatabaseSync, blockId: number, blocks: BlockCache): Buffer {
+  const found = blockIfPresent(db, blockId, blocks);
+  if (!found) throw new Error(`the job database has no text block ${blockId}`);
   return found;
 }
 
@@ -607,7 +638,8 @@ export const fullText = (db: DatabaseSync, fileId: string) =>
 
 /** One part's text; `blocks` keeps the decompressed blocks for the next part of the same answer. */
 export function partText(db: DatabaseSync, partId: number, blocks: BlockCache = new Map()): { fileId: string; label: string | null; text: string } {
-  const part = db.prepare("SELECT id, file_id, label, block_id, offset, length FROM text_parts WHERE id = ?").get(partId) as unknown as PartRow;
+  const part = db.prepare("SELECT id, file_id, label, block_id, offset, length FROM text_parts WHERE id = ?").get(partId) as unknown as PartRow | undefined;
+  if (!part) throw new Error(`the job database has no text part ${partId}`);
   const text = block(db, part.block_id, blocks).subarray(part.offset, part.offset + part.length).toString("utf8");
   return { fileId: part.file_id, label: part.label, text };
 }
@@ -637,14 +669,20 @@ export function searchText(db: DatabaseSync, text: string, limit = 20): TextHit[
   const rows = db.prepare("SELECT rowid FROM text_search WHERE text_search MATCH ? ORDER BY rank LIMIT ?").all(query, limit) as Array<{ rowid: number }>;
   const words = (text.toLowerCase().match(PIECE) ?? []).filter((word) => word.length > 1);
   const blocks: BlockCache = new Map();
-  return rows.map(({ rowid }) => {
+  const partRow = db.prepare("SELECT id, file_id, label, block_id, offset, length FROM text_parts WHERE id = ?");
+  return rows.flatMap(({ rowid }) => {
     if (blocks.size >= SEARCH_BLOCK_CACHE) blocks.delete(blocks.keys().next().value!);
-    const part = partText(db, rowid, blocks);
+    // A search row whose part or block is gone (a database caught mid-rewrite, or damaged) is skipped: it used to
+    // throw a TypeError that lost every other result of the search.
+    const row = partRow.get(rowid) as unknown as PartRow | undefined;
+    const data = row ? blockIfPresent(db, row.block_id, blocks) : undefined;
+    if (!row || !data) return [];
+    const part = { fileId: row.file_id, label: row.label, text: data.subarray(row.offset, row.offset + row.length).toString("utf8") };
     const lower = part.text.toLowerCase();
     const found = (words.length ? words : [text.toLowerCase()]).map((word) => lower.indexOf(word)).filter((at) => at >= 0);
     const start = Math.max((found.length ? Math.min(...found) : 0) - 100, 0);
     const snippet = part.text.slice(start, start + 240).replace(/\s+/g, " ").trim();
-    return { fileId: part.fileId, partId: rowid, label: part.label, snippet: `${start ? "…" : ""}${snippet}` };
+    return [{ fileId: part.fileId, partId: rowid, label: part.label, snippet: `${start ? "…" : ""}${snippet}` }];
   });
 }
 
@@ -756,14 +794,17 @@ export function jobIndex(force = false): { jobs: Job[]; errors: string[] } {
   const present = new Set(names.map((name) => name.toLowerCase()));
   for (const json of names.filter((name) => /\.json$/i.test(name))) {
     const db = json.replace(/\.json$/i, ".db");
+    // Only an old notes file is ours. Any other .json here (another program's, a user's export) is left alone: it
+    // used to become an empty job database named after it, and be opened read-write on every refresh.
+    const parsed = readOldNotesFile(path.join(directory, json));
+    if (!parsed) continue;
     try {
       if (present.has(db.toLowerCase())) {
         // An old notes file next to its database: imported by a write open (once; then renamed).
         withProjectDbSync(path.join(directory, db), () => undefined, { write: true });
         continue;
       }
-      const parsed = JSON.parse(readFileSync(path.join(directory, json), "utf8").replace(/^﻿/, "")) as { name?: unknown };
-      withProjectDbSync(path.join(directory, db), () => undefined, { create: true, name: typeof parsed?.name === "string" ? parsed.name : json.replace(/\.json$/i, "") });
+      withProjectDbSync(path.join(directory, db), () => undefined, { create: true, name: typeof parsed.name === "string" && parsed.name ? parsed.name : json.replace(/\.json$/i, "") });
     } catch (error) {
       errors.push(`${json}: ${messageOf(error)}`);
     }
@@ -787,9 +828,13 @@ export function jobIndex(force = false): { jobs: Job[]; errors: string[] } {
   return index;
 }
 
-/** The job whose folder (source_root or a folders row) contains the file; the deepest folder wins. */
+/**
+ * The job whose folder (source_root or a folders row) contains the file; the deepest folder wins. Only a full path
+ * (drive or \\server\share) can belong to a job: an unsaved drawing's "Drawing1.dwg" used to be resolved against
+ * this server's working folder and could match whatever job that happened to be in.
+ */
 export function jobForPath(file: string | undefined): { job: Job; root: JobRoot } | undefined {
-  if (!file) return undefined;
+  if (!file || !path.win32.isAbsolute(file) || !/^(?:[A-Za-z]:|[\\/]{2})/.test(file)) return undefined;
   const directory = pathKey(directoryOf(file));
   let best: { job: Job; root: JobRoot } | undefined;
   for (const job of jobIndex().jobs) {

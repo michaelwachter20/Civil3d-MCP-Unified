@@ -52,6 +52,17 @@ export function jobNames(directory?: string): string[] {
   return [...names];
 }
 
+/**
+ * A job name as a whole-word, case-insensitive pattern whose words may be joined by spaces, "_", "-" or nothing:
+ * "Elm Street Drainage" also finds "Elm_Street_Drainage", "elm-street-drainage" and "ElmStreetDrainage", as a file,
+ * layer or variable name would spell it. Exact text only let those through. Undefined for a name with no words.
+ */
+function jobNamePattern(name: string): RegExp | undefined {
+  const words = name.trim().split(/[\s_-]+/).filter(Boolean);
+  if (words.length === 0) return undefined;
+  return new RegExp(`(?<![A-Za-z0-9])${words.map(escapeRegExp).join("[\\s_-]*")}(?![A-Za-z0-9])`, "i");
+}
+
 /** At most this many problems of one kind are listed (the rest are counted), so a long text gives a readable message. */
 export const MAX_PROBLEMS_PER_KIND = 5;
 
@@ -88,7 +99,7 @@ export function jobDataProblems(text: string, names?: string[]): string[] {
   if (UNC_PATH.test(flat) || UNC_PATH.test(flat.replace(/\\\\/g, "\\"))) problems.push("a network path (\\\\server\\share)");
   const jobs: string[] = [];
   for (const name of [...(names ?? jobNames())].sort((left, right) => right.length - left.length)) {
-    if (new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, "i").test(text)) {
+    if (jobNamePattern(name)?.test(text)) {
       jobs.push(`the name of the job '${name}'`);
     }
   }

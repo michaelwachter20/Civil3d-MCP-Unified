@@ -43,6 +43,16 @@ const StyleObjectTypeSchema = z.enum([
 
 const GenericStandardsResponseSchema = z.object({}).passthrough();
 
+// The layer fix renames layers, which the bare argument names don't make obvious: each of these, when it applies, is a
+// rename of every layer it matches (never 0, Defpoints or xref layers). Shared by the action schema, the canonical
+// tool and the alias so the three say the same.
+const FIX_LAYER_PREFIX_NOTE = "fix_drawing_standards: RENAMES every layer whose name doesn't start with this prefix by putting the prefix in front (all layers except 0, Defpoints and xref layers). Run with dryRun first.";
+const FIX_SPACES_NOTE = "fix_drawing_standards: RENAMES every layer with a space in its name, spaces to underscores. Default true; pass false to leave spaces alone.";
+const FIX_MAX_NAME_LENGTH_NOTE = "fix_drawing_standards: RENAMES every layer whose name is longer than this by cutting it (default 64).";
+// The plugin's own default for both switches is off: these ByLayer/ByBlock findings are info, not errors.
+const CHECK_LINEWEIGHTS_NOTE = "check_drawing_standards: also report layers whose lineweight is ByLayer (default false)";
+const CHECK_COLORS_NOTE = "check_drawing_standards: also report layers whose color is ByLayer or ByBlock (default false)";
+
 const StyleSummarySchema = z.object({
   name: z.string(),
   handle: z.string(),
@@ -86,11 +96,11 @@ const canonicalStandardsInputShape = {
   maxResults: z.number().optional(),
   checkMissing: z.boolean().optional(),
   checkStyleViolations: z.boolean().optional(),
-  layerPrefix: z.string().optional(),
-  checkLineweights: z.boolean().optional(),
-  checkColors: z.boolean().optional(),
-  fixSpaces: z.boolean().optional(),
-  maxNameLength: z.number().optional(),
+  layerPrefix: z.string().optional().describe(`check_drawing_standards: report layers whose name doesn't start with this prefix. ${FIX_LAYER_PREFIX_NOTE}`),
+  checkLineweights: z.boolean().optional().describe(CHECK_LINEWEIGHTS_NOTE),
+  checkColors: z.boolean().optional().describe(CHECK_COLORS_NOTE),
+  fixSpaces: z.boolean().optional().describe(FIX_SPACES_NOTE),
+  maxNameLength: z.number().optional().describe(FIX_MAX_NAME_LENGTH_NOTE),
   colorIndex: z.number().optional(),
   lineweight: z.number().optional(),
   dryRun: z.boolean().optional(),
@@ -167,25 +177,30 @@ const QcLabelsArgsSchema = z.object({
   checkStyleViolations: z.boolean().optional(),
 });
 
+/**
+ * `check_drawing_standards`: layer names (prefix, length, spaces), frozen layers and, when asked, ByLayer lineweights
+ * and ByLayer/ByBlock colors. Both switches default to off, the plugin's own default, as in the workflows that run
+ * the same check (drawing_readiness_audit, qc_fix_and_verify).
+ */
 const QcDrawingStandardsArgsSchema = z.object({
   action: z.literal("check_drawing_standards"),
   layerPrefix: z.string().optional(),
-  checkLineweights: z.boolean().optional(),
-  checkColors: z.boolean().optional(),
+  checkLineweights: z.boolean().optional().describe(CHECK_LINEWEIGHTS_NOTE),
+  checkColors: z.boolean().optional().describe(CHECK_COLORS_NOTE),
 });
 
 /**
- * `fix_drawing_standards`: renames and restyles layers (never 0, Defpoints or xref layers). Spaces become underscores
- * (`fixSpaces`, default on), `layerPrefix` is added where missing, names are cut to `maxNameLength` (default 64).
- * `colorIndex` (ACI 1-255) and `lineweight` (AutoCAD's LineWeight value, hundredths of a millimetre, e.g. 25 for
- * 0.25 mm) go on the layers that break the matching check, or on all of them with `applyToAllLayers`. `dryRun` only
- * lists the changes.
+ * `fix_drawing_standards`: renames and restyles layers (never 0, Defpoints or xref layers). Even with no arguments it
+ * renames: spaces become underscores (`fixSpaces`, default on) and names are cut to `maxNameLength` (default 64);
+ * `layerPrefix` is put in front of every layer name without it. `colorIndex` (ACI 1-255) and `lineweight` (AutoCAD's
+ * LineWeight value, hundredths of a millimetre, e.g. 25 for 0.25 mm) go on the layers that break the matching check,
+ * or on all of them with `applyToAllLayers`. `dryRun` only lists the changes.
  */
 const QcFixDrawingStandardsArgsSchema = z.object({
   action: z.literal("fix_drawing_standards"),
-  layerPrefix: z.string().optional(),
-  fixSpaces: z.boolean().optional(),
-  maxNameLength: z.number().int().positive().optional(),
+  layerPrefix: z.string().optional().describe(FIX_LAYER_PREFIX_NOTE),
+  fixSpaces: z.boolean().optional().describe(FIX_SPACES_NOTE),
+  maxNameLength: z.number().int().positive().optional().describe(FIX_MAX_NAME_LENGTH_NOTE),
   colorIndex: z.number().int().min(1).max(255).optional(),
   lineweight: z.number().int().optional(),
   dryRun: z.boolean().optional(),
@@ -357,8 +372,8 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("qcCheckDrawingStandards", {
           layerPrefix: args.layerPrefix ?? null,
-          checkLineweights: args.checkLineweights ?? true,
-          checkColors: args.checkColors ?? true,
+          checkLineweights: args.checkLineweights ?? false,
+          checkColors: args.checkColors ?? false,
         }),
       ),
     },
@@ -514,11 +529,11 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_check_drawing_standards",
       displayName: "Civil 3D QC Check Drawing Standards",
-      description: "Audits the active drawing against CAD standards for layer naming, lineweights, and colors.",
+      description: "Audits the active drawing against CAD standards for layer naming and, when asked, lineweights and colors.",
       inputShape: {
-        layerPrefix: z.string().optional(),
-        checkLineweights: z.boolean().optional(),
-        checkColors: z.boolean().optional(),
+        layerPrefix: z.string().optional().describe("report layers whose name doesn't start with this prefix"),
+        checkLineweights: z.boolean().optional().describe("also report layers whose lineweight is ByLayer (default false)"),
+        checkColors: z.boolean().optional().describe("also report layers whose color is ByLayer or ByBlock (default false)"),
       },
       supportedActions: ["check_drawing_standards"],
       resolveAction: (rawArgs) => ({
@@ -534,11 +549,11 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_fix_drawing_standards",
       displayName: "Civil 3D QC Fix Drawing Standards",
-      description: "Automatically remediates drawing-standard layer issues.",
+      description: "Fixes drawing-standard layer issues by renaming and restyling layers (never 0, Defpoints or xref layers). Even with no arguments it renames: spaces become underscores and names longer than 64 characters are cut. Run with dryRun first.",
       inputShape: {
-        layerPrefix: z.string().optional(),
-        fixSpaces: z.boolean().optional(),
-        maxNameLength: z.number().int().positive().optional(),
+        layerPrefix: z.string().optional().describe(FIX_LAYER_PREFIX_NOTE),
+        fixSpaces: z.boolean().optional().describe(FIX_SPACES_NOTE),
+        maxNameLength: z.number().int().positive().optional().describe(FIX_MAX_NAME_LENGTH_NOTE),
         colorIndex: z.number().int().min(1).max(255).optional(),
         lineweight: z.number().int().optional(),
         dryRun: z.boolean().optional(),

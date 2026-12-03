@@ -16,13 +16,27 @@ import { createRpcRequestId } from "./requestContext.js";
 import { withOutcome } from "./callOutcome.js";
 
 const log = createLogger("SocketClient");
+
+/**
+ * A positive whole number from the environment, else `fallback`. A value such as "2m" or "0" used to become NaN or 0,
+ * and setTimeout treats both as about 1 ms, so every command "timed out" at once with its outcome unknown.
+ */
+export function positiveIntFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw.trim());
+  if (Number.isFinite(value) && value > 0) return Math.floor(value);
+  log.warn(`${name} is not a positive number; using the default`, { value: raw, default: fallback });
+  return fallback;
+}
+
 /** How long one command may take before it is rejected (CIVIL3D_COMMAND_TIMEOUT, ms; default two minutes). */
-const COMMAND_TIMEOUT_MS = parseInt(process.env.CIVIL3D_COMMAND_TIMEOUT ?? "120000", 10);
+const COMMAND_TIMEOUT_MS = positiveIntFromEnv("CIVIL3D_COMMAND_TIMEOUT", 120_000);
 /**
  * How long a method that waits for the user to close one of Civil 3D's dialogs may take (CIVIL3D_DIALOG_TIMEOUT, ms;
  * default 30 minutes, never less than COMMAND_TIMEOUT_MS): the plugin answers only when the dialog is closed.
  */
-const DIALOG_TIMEOUT_MS = Math.max(parseInt(process.env.CIVIL3D_DIALOG_TIMEOUT ?? "1800000", 10), COMMAND_TIMEOUT_MS);
+const DIALOG_TIMEOUT_MS = Math.max(positiveIntFromEnv("CIVIL3D_DIALOG_TIMEOUT", 1_800_000), COMMAND_TIMEOUT_MS);
 /**
  * Plugin methods that hold the request open while the user works in a Civil 3D dialog: the STM export/import and the
  * gravity network analysis (StmCommands.cs), and data shortcut synchronization, alone or inside a workflow.
@@ -45,22 +59,42 @@ const USER_DIALOG_METHODS = new Set([
  */
 export const SCRIPT_REPLY_MARGIN_MS = 45_000;
 
+/** The idle wait SCRIPT_REPLY_MARGIN_MS already allows for (the plugin's default CIVIL3D_IDLE_WAIT_SECONDS). */
+const DEFAULT_IDLE_WAIT_MS = 30_000;
+
+/** Plugin methods that run C# under the plugin's script limit (ScriptEngine.Timeout). */
+const SCRIPT_METHODS = new Set(["executeCode", "queryCode", "scriptRun"]);
+
 /**
- * The timeout for one plugin method: DIALOG_TIMEOUT_MS for those that wait on a dialog, else COMMAND_TIMEOUT_MS. A call
- * that sets its own script limit (`timeoutSeconds` in params: executeCode, queryCode, scriptRun) is waited on at least
- * that long plus SCRIPT_REPLY_MARGIN_MS.
+ * The plugin's script limit and idle wait when a call doesn't set its own, read from this server's environment: the
+ * plugin reads the same variable names (ScriptEngine.cs, CivilExecution.cs), and a user-wide variable reaches both.
+ * Read per call so a test or a restarted client sees the current value.
+ */
+function pluginScriptDefaults(): { scriptMs: number; extraIdleMs: number } {
+  const scriptSeconds = positiveIntFromEnv("CIVIL3D_SCRIPT_TIMEOUT_SECONDS", 110);
+  const idleSeconds = positiveIntFromEnv("CIVIL3D_IDLE_WAIT_SECONDS", DEFAULT_IDLE_WAIT_MS / 1000);
+  return { scriptMs: scriptSeconds * 1000, extraIdleMs: Math.max(0, idleSeconds * 1000 - DEFAULT_IDLE_WAIT_MS) };
+}
+
+/**
+ * The timeout for one plugin method: DIALOG_TIMEOUT_MS for those that wait on a dialog, else COMMAND_TIMEOUT_MS. A
+ * script method (executeCode, queryCode, scriptRun) is waited on at least its script limit plus SCRIPT_REPLY_MARGIN_MS
+ * (plus any idle wait set longer than the default): the call's own `timeoutSeconds`, or the plugin's default limit when
+ * it sets none. Without the default, a legitimate 110 s script that first waited for Civil 3D to be idle outlived
+ * the 120 s command timeout here, and the caller was told the outcome was unknown although the plugin finished.
  */
 export function commandTimeoutMs(command: string, params?: unknown): number {
   const base = USER_DIALOG_METHODS.has(command) ? DIALOG_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
   const seconds = params && typeof params === "object" && "timeoutSeconds" in params
     ? (params as { timeoutSeconds?: unknown }).timeoutSeconds
     : undefined;
-  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
-    ? Math.max(base, seconds * 1000 + SCRIPT_REPLY_MARGIN_MS)
-    : base;
+  const explicitMs = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
+  if (explicitMs === undefined && !SCRIPT_METHODS.has(command)) return base;
+  const { scriptMs, extraIdleMs } = pluginScriptDefaults();
+  return Math.max(base, (explicitMs ?? scriptMs) + SCRIPT_REPLY_MARGIN_MS + extraIdleMs);
 }
 /** Largest answer accepted before the connection is dropped (CIVIL3D_MAX_RESPONSE_BYTES; default 8 MiB). */
-const MAX_RESPONSE_BYTES = parseInt(process.env.CIVIL3D_MAX_RESPONSE_BYTES ?? "8388608", 10);
+const MAX_RESPONSE_BYTES = positiveIntFromEnv("CIVIL3D_MAX_RESPONSE_BYTES", 8_388_608);
 
 /** A request waiting for its answer: settled by the answer, the timeout, or the connection failing. */
 interface PendingRequest {

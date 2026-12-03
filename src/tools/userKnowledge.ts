@@ -301,6 +301,9 @@ const columnIndex = (reference: string | undefined) =>
 // The text runs of a shared or inline string; <rPh> (phonetic guides for East Asian text) is left out.
 const runText = (xml: string) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((match) => decodeXml(match[1])).join("");
 
+/** Columns in an Excel worksheet (A..XFD); a cell reference past them is not read. */
+const EXCEL_MAX_COLUMNS = 16384;
+
 /**
  * An .xlsx's cell values, one part per sheet in workbook order (or sheetN.xml order when the workbook doesn't say):
  * each non-empty row a tab-separated line. Values only: formulas, formats and dates as numbers are not interpreted.
@@ -329,6 +332,9 @@ function excelText(zip: Zip): TextPart[] {
         else if (t === "b" && value !== undefined) text = value === "1" ? "TRUE" : "FALSE";
         else if (value !== undefined) text = decodeXml(value);
         const column = r ? columnIndex(r) : cells.length;
+        // Excel has 16384 columns (A..XFD). A made-up reference such as "ZZZZZZZZ1" asked for ~2e11 empty cells and
+        // hung the server; a cell past the last column can't be real, so it is skipped.
+        if (column >= EXCEL_MAX_COLUMNS) continue;
         while (cells.length < column) cells.push("");
         cells[column >= 0 ? column : cells.length] = text.replace(/\s+/g, " ").trim();
       }

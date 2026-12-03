@@ -151,10 +151,16 @@ export async function withFileLock<T>(target: string, work: () => T | Promise<T>
   const lock = `${target}.lock`;
   mkdirSync(path.dirname(lock), { recursive: true });
   const started = Date.now();
+  const content = `${process.pid}\n`;
+  let ours: { ino: number; birthtimeMs: number } | undefined;
   for (;;) {
     try {
       const fd = openSync(lock, "wx");
-      try { writeSync(fd, `${process.pid}\n`); } finally { closeSync(fd); }
+      try { writeSync(fd, content); } finally { closeSync(fd); }
+      try {
+        const stat = statSync(lock);
+        ours = { ino: stat.ino, birthtimeMs: stat.birthtimeMs };
+      } catch { /* taken over already; release checks the content alone */ }
       break;
     } catch (error) {
       // EPERM/EACCES: Windows still deleting the previous lock; it is held until it is gone.
@@ -171,8 +177,25 @@ export async function withFileLock<T>(target: string, work: () => T | Promise<T>
   try {
     return await work();
   } finally {
-    try { unlinkSync(lock); } catch { /* taken over meanwhile, or removed by hand */ }
+    releaseLock(lock, content, ours);
   }
+}
+
+/**
+ * Removes the lock only while it is still the one this call made. Work that ran past a minute can have its lock taken
+ * over as left behind; deleting it blindly then freed another process's (or another call's) lock while it was
+ * writing. The content holds the process id (the format TBC MCP shares), and the file's identity tells two calls of
+ * this process apart.
+ */
+function releaseLock(lock: string, content: string, ours: { ino: number; birthtimeMs: number } | undefined) {
+  try {
+    if (readFileSync(lock, "utf8") !== content) return;
+    if (ours) {
+      const stat = statSync(lock);
+      if (stat.ino !== ours.ino || stat.birthtimeMs !== ours.birthtimeMs) return;
+    }
+    unlinkSync(lock);
+  } catch { /* gone already: taken over meanwhile, or removed by hand */ }
 }
 
 // ---------------------------------------------------------------- backups

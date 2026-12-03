@@ -4,7 +4,7 @@
  *
  *   resolveAction (exposure) -> inputSchema.parse -> (refusal of an `unsupported` action) -> approvalPolicy.enforce
  *     -> action.execute -> responseSchema.parse -> MCP result (text + structuredContent + resource link for big reports,
- *        naming any arguments the action's schema dropped as `ignoredArguments`)
+ *        naming any arguments the action's schema or an alias's resolveAction dropped as `ignoredArguments`)
  *
  * plus a request id for the logs, MCP progress notifications, optional idempotency keys, and one error shape
  * (buildToolErrorResult) for everything a handler throws. toolManifest.ts calls captureDomainToolHandlers (for
@@ -214,6 +214,22 @@ export function ignoredArgumentNames(sent: unknown, parsed: unknown): string[] {
   return Object.keys(sent).filter((key) => !RUNTIME_ARGUMENTS.has(key) && sent[key] !== undefined && !(key in parsed));
 }
 
+/**
+ * Raw arguments the exposure doesn't list and that didn't reach the validated arguments. An alias's resolveAction
+ * builds the action's arguments itself and may leave a misnamed optional argument out, so comparing only the
+ * resolved and parsed arguments never saw it. A key the exposure doesn't list but that still reached the action
+ * (passed through and accepted) had an effect and isn't reported. `action` is checked too: an alias that fixes its
+ * action and drops the one sent should say so. Exported for tests.
+ */
+export function droppedByExposure(exposure: DomainToolExposure, rawArgs: unknown, parsed: unknown): string[] {
+  if (!isRecord(rawArgs)) return [];
+  const listed = new Set(Object.keys(exposure.inputShape));
+  const reached = isRecord(parsed) ? parsed : {};
+  return Object.keys(rawArgs).filter((key) =>
+    key !== "approvalToken" && key !== "idempotencyKey" && rawArgs[key] !== undefined
+    && !listed.has(key) && !(key in reached));
+}
+
 /** An object answer with `ignoredArguments` added when any were ignored; other answers are returned unchanged. */
 export function withIgnoredArguments(result: unknown, ignored: string[]): unknown {
   if (ignored.length === 0 || !isRecord(result)) return result;
@@ -248,6 +264,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const DRAWING_CHANGING_CAPABILITIES = new Set<ToolCapability>([
   "create", "edit", "delete", "manage", "generate", "export", "import",
 ]);
+
+/**
+ * The call's arguments as the approval token is hashed: through the tool's own input shape, as
+ * civil3d_request_approval hashes them (defaults filled, unknown keys such as idempotencyKey left out), plus the
+ * token. MCP calls arrive with defaults already filled, but the HTTP bridge, civil3d_tools_call and the orchestrator
+ * pass raw arguments, so hashing those as sent refused every action with a default (a point's z) and every call with
+ * an idempotencyKey. Exported for tests.
+ */
+export function approvalArguments(exposure: DomainToolExposure, rawArgs: JsonObject): JsonObject {
+  const parsed = z.object(exposure.inputShape).safeParse(rawArgs);
+  const normalized = (parsed.success ? parsed.data : rawArgs) as JsonObject;
+  return rawArgs.approvalToken === undefined ? normalized : { ...normalized, approvalToken: rawArgs.approvalToken };
+}
 
 /**
  * What approvalPolicy.ts needs to decide on one call of an action: its declaration, plus `readOnlyCall` when the
@@ -348,7 +377,10 @@ async function executeExposure(
   }
 
   const parsedArgs = asInvalidInput(() => actionDefinition.inputSchema.parse(resolved.args));
-  const ignoredArguments = ignoredArgumentNames(resolved.args, parsedArgs);
+  const ignoredArguments = [...new Set([
+    ...ignoredArgumentNames(resolved.args, parsedArgs),
+    ...droppedByExposure(exposure, rawArgs, parsedArgs),
+  ])];
   if (actionDefinition.unsupported !== undefined) {
     throw unsupportedActionError(actionDefinition);
   }
@@ -363,7 +395,7 @@ async function executeExposure(
 
   const executeOnce = async () => {
     // The decision uses the validated arguments (what execute will get); the token hash uses the raw ones.
-    await approvalPolicy.enforce(approvalTargetFor(exposure.toolName, actionDefinition, parsedArgs as JsonObject), rawArgs);
+    await approvalPolicy.enforce(approvalTargetFor(exposure.toolName, actionDefinition, parsedArgs as JsonObject), approvalArguments(exposure, rawArgs));
     await emitProgress(
       progressExtra,
       50,
@@ -548,7 +580,7 @@ function createExposureHandler(
         const failed = buildToolErrorResult(exposure.toolName, actionName, error);
         const actionDefinition = actionName ? definition.actions[actionName] : undefined;
         const advice = await adviseOnFailure(exposure.toolName, actionName, rawArgs, failed.errorCode,
-          error instanceof Error ? error.message : String(error), actionDefinition?.pluginMethods ?? []);
+          error instanceof Error ? error.message : String(error), actionDefinition?.pluginMethods ?? [], outcomeOf(failed) ?? outcomeOf(error));
         if (advice.note || advice.relatedLessons) {
           failed.content.push({ type: "text" as const, text: JSON.stringify(advice, null, 2) });
         }

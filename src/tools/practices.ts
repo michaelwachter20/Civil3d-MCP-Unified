@@ -157,7 +157,20 @@ function cleanText(practice: string): string {
   return text;
 }
 
-const cleanTopics = (topics: string[] | undefined) => [...new Set((topics ?? []).map(oneLine).filter(Boolean))];
+/**
+ * The topics as distinct one-line words; throws INVALID_INPUT when one holds job data. Topics are saved and shared
+ * like the practice itself, so a job's name or file as a topic broke the same rule the text check enforces.
+ */
+function cleanTopics(topics: string[] | undefined): string[] {
+  const cleaned = [...new Set((topics ?? []).map(oneLine).filter(Boolean))];
+  for (const topic of cleaned) {
+    const reason = jobDataIn(topic);
+    if (reason) {
+      throw knowledgeError("CIVIL3D.INVALID_INPUT", `Not saved: the topic '${topic}' is refused because ${reason}. Topics must be general words (drainage, labels, survey).`);
+    }
+  }
+  return cleaned;
+}
 
 /**
  * Adds a practice as "practice-<next>" with source "civil3d"; ids count every entry, retired and other tools' too, so
@@ -165,11 +178,12 @@ const cleanTopics = (topics: string[] | undefined) => [...new Set((topics ?? [])
  */
 export async function addPractice(practice: string, topics?: string[]) {
   const text = cleanText(practice);
+  const cleanedTopics = cleanTopics(topics);
   return change((entries) => {
     const duplicate = entries.find((entry) => entry && !entry.retired && String(entry.practice ?? "").toLowerCase() === text.toLowerCase());
     if (duplicate) return { success: true, action: "unchanged", practice: present(duplicate), note: "That practice is already recorded." };
     const next = Math.max(0, ...entries.map((entry) => Number(/^practice-(\d+)$/.exec(String(entry?.id))?.[1] ?? 0))) + 1;
-    const entry: Practice = { id: `practice-${next}`, practice: text, topics: cleanTopics(topics), source: TOOL, added: new Date().toISOString() };
+    const entry: Practice = { id: `practice-${next}`, practice: text, topics: cleanedTopics, source: TOOL, added: new Date().toISOString() };
     entries.push(entry);
     return { success: true, action: "added", practice: present(entry), path: practicesFile() };
   });
@@ -192,10 +206,11 @@ function ownEntry(entries: Practice[], id: string): Practice {
 /** Rewrites one of Civil 3D MCP's own practices (topics only when given) and stamps `updated`. */
 export async function updatePractice(id: string, practice: string, topics?: string[]) {
   const text = cleanText(practice);
+  const cleanedTopics = topics ? cleanTopics(topics) : undefined;
   return change((entries) => {
     const entry = ownEntry(entries, id);
     entry.practice = text;
-    if (topics) entry.topics = cleanTopics(topics);
+    if (cleanedTopics) entry.topics = cleanedTopics;
     entry.updated = new Date().toISOString();
     return { success: true, action: "updated", practice: present(entry) };
   });

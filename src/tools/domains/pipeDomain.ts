@@ -7,7 +7,8 @@
  * Most actions forward to one plugin method. Two run in Node and call several: `size_network` (picks a catalog part
  * for each pipe with Manning's equation, optionally resizing) and `automate_profile_view` (makes sure a surface
  * profile exists, then creates a profile view). workflowDomain.ts reuses `size_network` and `hydraulic_analysis`.
- * The sizing math (`partDiameter`, `fullFlowCapacity`, `sizePipe`) is exported so tests can check it offline.
+ * The sizing math (`partDiameter`, `fullFlowCapacity`, `sizePipe`, `defaultVelocityWindow`) is exported so tests can
+ * check it offline.
  *
  * Approval (approvalPolicy.ts): reads (list, get*, check_interference, catalog_list, calculate_hgl,
  * hydraulic_analysis) need none. Every create/add/edit/delete action needs an approvalToken, and so do size_network
@@ -39,6 +40,10 @@ const OptionalPoint3DSchema = z.object({
  */
 const STRUCTURE_DEPTH_NOTE =
   "add_structure: depth from the rim down to the sump (the structure's height, e.g. 8), not Civil 3D's sump depth below the lowest pipe.";
+
+/** size_network's velocity window is in the drawing's units; its default follows them (defaultVelocityWindow). */
+const TARGET_VELOCITY_MIN_NOTE = "slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
+const TARGET_VELOCITY_MAX_NOTE = "fastest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 10 ft/s or 3.05 m/s)";
 
 const PipeFlowSchema = z.object({
   pipeName: z.string(),
@@ -116,8 +121,8 @@ const canonicalPipeInputShape = {
   minSlope: z.number().nonnegative().optional(),
   defaultDesignFlow: z.number().positive().optional(),
   perPipeDesignFlows: z.array(PipeFlowSchema).optional(),
-  targetVelocityMin: z.number().positive().optional(),
-  targetVelocityMax: z.number().positive().optional(),
+  targetVelocityMin: z.number().positive().optional().describe(`size_network: ${TARGET_VELOCITY_MIN_NOTE}`),
+  targetVelocityMax: z.number().positive().optional().describe(`size_network: ${TARGET_VELOCITY_MAX_NOTE}`),
   applyChanges: z.boolean().optional(),
   profileViewName: z.string().optional(),
   insertX: z.number().optional(),
@@ -216,14 +221,22 @@ const PipeStructurePropertiesArgsSchema = z.object({
   structureName: z.string(),
 });
 /**
- * size_network's defaults. The schema fills them in for a call through the tool; `execute` applies them again, because
- * workflowDomain.ts's pipe_network_design calls `execute` directly, without the schema. Left to the schema alone, a
- * workflow call without them sized every pipe with n = NaN and reported the existing size as large enough.
+ * size_network's defaults. The schema fills in Manning's n for a call through the tool; `execute` applies it again,
+ * because workflowDomain.ts's pipe_network_design calls `execute` directly, without the schema. Left to the schema
+ * alone, a workflow call without it sized every pipe with n = NaN and reported the existing size as large enough.
  */
 const DEFAULT_MANNINGS_N = 0.013;
-const DEFAULT_TARGET_VELOCITY_MIN = 2.0;
-const DEFAULT_TARGET_VELOCITY_MAX = 10.0;
 
+/**
+ * The velocity window size_network prefers when none is given: the usual 2-10 ft/s, in the drawing's units (in a
+ * metric drawing 0.61-3.05 m/s), as the plugin's hydraulic analysis defaults its own limits. It can only be chosen
+ * once the network's units are read, so the schemas leave the window out; a fixed 2-10 in the schema was taken as
+ * 2-10 m/s in a metric drawing.
+ */
+export function defaultVelocityWindow(drawingUnits: string): { min: number; max: number } {
+  const toDrawingUnits = drawingUnits === "feet" ? 1 : 0.3048;
+  return { min: 2 * toDrawingUnits, max: 10 * toDrawingUnits };
+}
 const PipeSizeNetworkArgsSchema = z.object({
   action: z.literal("size_network"),
   networkName: z.string(),
@@ -231,8 +244,8 @@ const PipeSizeNetworkArgsSchema = z.object({
   defaultDesignFlow: z.number().positive().optional(),
   perPipeDesignFlows: z.array(PipeFlowSchema).optional(),
   manningsN: z.number().positive().optional().default(DEFAULT_MANNINGS_N),
-  targetVelocityMin: z.number().positive().optional().default(DEFAULT_TARGET_VELOCITY_MIN),
-  targetVelocityMax: z.number().positive().optional().default(DEFAULT_TARGET_VELOCITY_MAX),
+  targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_MIN_NOTE),
+  targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_MAX_NOTE),
   applyChanges: z.boolean().optional().default(false),
 });
 const PipeAutomateProfileViewArgsSchema = z.object({
@@ -693,12 +706,13 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         let appliedCount = 0;
 
         const drawingUnits = network.units ?? "other";
+        const velocityWindow = defaultVelocityWindow(drawingUnits);
         for (const pipe of network.pipes) {
           const flow = flowMap.get(pipe.name.toLowerCase()) ?? args.defaultDesignFlow;
           const { recommendation, swapTo } = sizePipe(pipe, parts, flow == null ? undefined : Number(flow), {
             manningsN: Number(args.manningsN ?? DEFAULT_MANNINGS_N),
-            velocityMin: Number(args.targetVelocityMin ?? DEFAULT_TARGET_VELOCITY_MIN),
-            velocityMax: Number(args.targetVelocityMax ?? DEFAULT_TARGET_VELOCITY_MAX),
+            velocityMin: Number(args.targetVelocityMin ?? velocityWindow.min),
+            velocityMax: Number(args.targetVelocityMax ?? velocityWindow.max),
             applyChanges: Boolean(args.applyChanges),
             drawingUnits,
           });
@@ -1056,7 +1070,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_pipe_network_size",
       displayName: "Civil 3D Pipe Network Size",
       description: "Sizes gravity-network pipes from Manning full-flow capacity, chooses matching catalog parts, and optionally applies the selected sizes back to the drawing (applyChanges; each resized pipe is its own undo step).",
-      inputShape: { networkName: z.string(), partsList: z.string().optional(), defaultDesignFlow: z.number().positive().optional(), perPipeDesignFlows: z.array(PipeFlowSchema).optional(), manningsN: z.number().positive().optional().default(0.013), targetVelocityMin: z.number().positive().optional().default(2), targetVelocityMax: z.number().positive().optional().default(10), applyChanges: z.boolean().optional().default(false) },
+      inputShape: { networkName: z.string(), partsList: z.string().optional(), defaultDesignFlow: z.number().positive().optional(), perPipeDesignFlows: z.array(PipeFlowSchema).optional(), manningsN: z.number().positive().optional().default(0.013), targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_MIN_NOTE), targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_MAX_NOTE), applyChanges: z.boolean().optional().default(false) },
       supportedActions: ["size_network"],
       resolveAction: (rawArgs) => ({ action: "size_network", args: { action: "size_network", networkName: rawArgs.networkName, partsList: rawArgs.partsList, defaultDesignFlow: rawArgs.defaultDesignFlow, perPipeDesignFlows: rawArgs.perPipeDesignFlows, manningsN: rawArgs.manningsN, targetVelocityMin: rawArgs.targetVelocityMin, targetVelocityMax: rawArgs.targetVelocityMax, applyChanges: rawArgs.applyChanges } }),
     },

@@ -21,7 +21,10 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 const AreaUnitsSchema = z.enum(["acres", "hectares"]);
 const IntensityUnitsSchema = z.enum(["in_per_hr", "mm_per_hr"]);
 const DetentionMethodSchema = z.enum(["modified_rational", "triangular_hydrograph"]);
-const OutletTypeSchema = z.enum(["orifice", "weir", "riser"]);
+// The stage-storage step (DetentionCommands) works out orifice and weir outlets only; a riser was computed as an orifice.
+const OutletTypeSchema = z.enum(["orifice", "weir"]);
+/** The stage-storage step reads outletDiameter in inches and gives discharge only in a drawing in feet. */
+const OUTLET_DIAMETER_NOTE = "runoff_detention_workflow: orifice diameter in INCHES (e.g. 12), whatever the drawing's units; discharge is only worked out in a drawing in feet";
 
 /** For actions whose answer isn't checked field by field: any object passes. */
 const GenericHydrologyResponseSchema = z.object({}).passthrough();
@@ -228,7 +231,7 @@ const canonicalHydrologyInputShape = {
   topElevation: z.number().optional(),
   elevationIncrement: z.number().optional(),
   outletType: OutletTypeSchema.optional(),
-  outletDiameter: z.number().optional(),
+  outletDiameter: z.number().optional().describe(OUTLET_DIAMETER_NOTE),
   weirLength: z.number().optional(),
   dischargeCoefficient: z.number().optional(),
   networkName: z.string().optional(),
@@ -427,7 +430,7 @@ const RunoffDetentionWorkflowArgsSchema = z.object({
   topElevation: z.number().optional(),
   elevationIncrement: z.number().positive().optional(),
   outletType: OutletTypeSchema.optional(),
-  outletDiameter: z.number().positive().optional(),
+  outletDiameter: z.number().positive().optional().describe(OUTLET_DIAMETER_NOTE),
   weirLength: z.number().positive().optional(),
   dischargeCoefficient: z.number().positive().optional(),
 }).superRefine((value, ctx) => {
@@ -1019,7 +1022,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
         topElevation: z.number().optional(),
         elevationIncrement: z.number().positive().optional(),
         outletType: OutletTypeSchema.optional(),
-        outletDiameter: z.number().positive().optional(),
+        outletDiameter: z.number().positive().optional().describe(OUTLET_DIAMETER_NOTE),
         weirLength: z.number().positive().optional(),
         dischargeCoefficient: z.number().positive().optional(),
       },

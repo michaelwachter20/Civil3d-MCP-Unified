@@ -504,7 +504,9 @@ export const POINT_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         easting: z.number(),
         northing: z.number(),
-        elevation: z.number().optional(),
+        // Required: createCogoPoints needs a z, and filling a missing one with 0 made a point at elevation 0 that looked
+        // surveyed.
+        elevation: z.number().describe("the point's elevation, drawing units (required: a point isn't given 0 for you)"),
         rawDescription: z.string().optional(),
       },
       supportedActions: ["create"],
@@ -515,7 +517,7 @@ export const POINT_DOMAIN_DEFINITION: DomainToolDefinition = {
           points: [{
             x: rawArgs.easting,
             y: rawArgs.northing,
-            z: rawArgs.elevation ?? 0,
+            z: rawArgs.elevation,
             description: rawArgs.rawDescription,
           }],
         },

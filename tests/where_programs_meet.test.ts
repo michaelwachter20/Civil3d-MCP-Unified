@@ -55,6 +55,7 @@ describe("where Civil 3D MCP meets the job's database", () => {
   it("a second job can't take a folder that belongs to a job", async () => {
     await expect(linkProjectFolder("1234 Elm St", job)).rejects.toThrow(/already belongs to the job 'Elm Street Drainage'/);
     expect((await linkProjectFolder(ELM, job)).action).toBe("unchanged");
+    mkdirSync(join(job, "Phase 2"));   // link wants a folder that exists
     expect((await linkProjectFolder("Elm subfolder job", join(job, "Phase 2"))).action).toBe("created");
   });
 

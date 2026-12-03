@@ -3,7 +3,7 @@
  * `civil3d_assembly_create`, `civil3d_subassembly_create` and `civil3d_assembly_edit`. The plugin side is
  * AssemblyCreationCommands.cs, which uses only the documented Civil 3D API; domainRuntime.ts turns the definition into
  * validated, approval-checked MCP tools. Every action forwards to one plugin method; Node only splits `insertionPoint`
- * into the plugin's `insertX` / `insertY`.
+ * into the plugin's `insertX` / `insertY` and refuses an edit that asks for a change without naming the subassembly.
  *
  * Assemblies are found by name, subassemblies by name within their assembly. corridorDomain.ts uses an assembly by
  * name when it adds a corridor region.
@@ -16,6 +16,9 @@ import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const GenericAssemblyResponseSchema = z.object({}).passthrough();
+
+/** edit's subassemblyName is what turns a listing into a change; said on every schema that has it. */
+const EDIT_SUBASSEMBLY_NOTE = "edit: the subassembly to change; required with delete or parameters (without it, edit only lists the assembly's subassemblies)";
 
 /** A subassembly parameter value: a number (in the units the subassembly's own help gives), text or a flag. */
 const AssemblyParameterValueSchema = z.union([z.number(), z.string(), z.boolean()]);
@@ -65,7 +68,7 @@ const canonicalAssemblyInputShape = {
   side: z.enum(["Left", "Right", "Both"]).optional(),
   attach: z.enum(["outer", "baseline"]).optional(),
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
-  subassemblyName: z.string().optional(),
+  subassemblyName: z.string().optional().describe(EDIT_SUBASSEMBLY_NOTE),
   delete: z.boolean().optional(),
 };
 
@@ -110,15 +113,29 @@ const AssemblyCreateSubassemblyArgsSchema = z.object({
 /**
  * Three things in one action: without `subassemblyName` it lists the assembly's subassemblies; with it and
  * `delete: true` it erases that subassembly; otherwise it writes `parameters` to it, refusing the whole edit (nothing
- * committed) if any parameter isn't writable.
+ * committed) if any parameter isn't writable. `delete` or `parameters` without `subassemblyName` is refused by
+ * `execute` (editWithoutTarget): the plugin would only list, and the caller would think the change was made.
  */
 const AssemblyEditArgsSchema = z.object({
   action: z.literal("edit"),
   assemblyName: z.string(),
-  subassemblyName: z.string().optional(),
+  subassemblyName: z.string().optional().describe(EDIT_SUBASSEMBLY_NOTE),
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
   delete: z.boolean().optional(),
 });
+
+/**
+ * The refusal for an edit that asks to change something (delete, parameters) without naming the subassembly, or null
+ * when the call is fine. Checked in `execute` rather than as a schema refine so that the approval check, which parses
+ * the same schema, still sees such a call as a write (approval_calls.test.ts); the plugin is never reached with it.
+ */
+export function editWithoutTarget(args: { subassemblyName?: unknown; parameters?: unknown; delete?: unknown }): Error | null {
+  const named = String(args.subassemblyName ?? "").trim() !== "";
+  if (named || (args.delete !== true && args.parameters === undefined)) return null;
+  return Object.assign(new Error(
+    "Invalid input: subassemblyName is required with delete or parameters (without it the edit only lists the assembly's subassemblies, so nothing would change). Use get or edit with only assemblyName to see their names.",
+  ), { code: "CIVIL3D.INVALID_INPUT" });
+}
 
 /**
  * The assembly domain: `civil3d_assembly` (list and inspect assemblies, create assemblies and subassemblies, edit)
@@ -203,14 +220,18 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
       safeForRetry: false,
       pluginMethods: ["editAssembly"],
       readOnlyWhen: (args) => !String(args.subassemblyName ?? "").trim() && args.parameters === undefined && args.delete !== true,
-      execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("editAssembly", {
-          assemblyName: args.assemblyName,
-          subassemblyName: args.subassemblyName ?? null,
-          parameters: args.parameters ?? null,
-          delete: args.delete ?? false,
-        }),
-      ),
+      execute: async (args) => {
+        const refusal = editWithoutTarget(args);
+        if (refusal) throw refusal;
+        return await withApplicationConnection(
+          async (appClient) => await appClient.sendCommand("editAssembly", {
+            assemblyName: args.assemblyName,
+            subassemblyName: args.subassemblyName ?? null,
+            parameters: args.parameters ?? null,
+            delete: args.delete ?? false,
+          }),
+        );
+      },
     },
   },
   // The canonical tool first; the rest are aliases, listed to MCP clients only with CIVIL3D_ENABLE_TOOL_ALIASES=true.
@@ -281,7 +302,7 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
       description: "Inspects or modifies an existing Civil 3D assembly, including subassembly parameter edits and deletion.",
       inputShape: {
         assemblyName: z.string(),
-        subassemblyName: z.string().optional(),
+        subassemblyName: z.string().optional().describe(EDIT_SUBASSEMBLY_NOTE),
         parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
         delete: z.boolean().optional(),
       },

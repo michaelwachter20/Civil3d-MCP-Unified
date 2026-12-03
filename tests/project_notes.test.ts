@@ -14,7 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   addProjectNote, linkProjectFolder, listProjectNotes, listProjects, locatePath, projectChanges, projectChecks, projectEntity, projectFileDetails,
   projectForDrawing, projectLatest, projectNotesOnce, projectOverview, projectTimeline, removeProjectNote, resetProjectNotesAnnouncements, searchProject,
-  setActiveDrawingResolverForTesting, unlinkProjectFolder, updateProjectNote,
+  setActiveDrawingResolverForTesting, setFolderExistsCheckForTesting, unlinkProjectFolder, updateProjectNote,
 } from "../src/tools/projectNotes.js";
 import { ftsQuery, invalidateJobIndex, jobIndex, pathKey, slug } from "../src/tools/projectDb.js";
 import { hasApprovalRisk } from "../src/tools/approvalPolicy.js";
@@ -45,12 +45,15 @@ describe("project notes on the suite's project database", () => {
     copyFileSync(join(FIXTURES, "fixture.db"), join(projects(), "elm-street-drainage.db"));
     drawing = undefined;
     setActiveDrawingResolverForTesting(async () => drawing);
+    // The made-up job folders (C:\Jobs\...) aren't on disk; link's existence check is tested in review_core_knowledge.
+    setFolderExistsCheckForTesting(() => true);
     invalidateJobIndex();
     resetProjectNotesAnnouncements();
   });
 
   afterEach(() => {
     setActiveDrawingResolverForTesting(undefined);
+    setFolderExistsCheckForTesting(undefined);
     invalidateJobIndex();
     if (previous === undefined) delete process.env.PROJECT_KNOWLEDGE_DIR; else process.env.PROJECT_KNOWLEDGE_DIR = previous;
     rmSync(root, { recursive: true, force: true });

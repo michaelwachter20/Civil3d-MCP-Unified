@@ -2,7 +2,8 @@
  * Advice added to a failed tool call (idea from Jjo37/new-acad's project memory and block policy, written for this
  * repo): the lessons whose topics the failure mentions (they were only attached to C# runs before), and, when the very
  * same call has failed the same way before, how many times and that sending it unchanged again won't help. A busy or
- * cancelled call is said to be fine to retry; the approval steps are normal flow and get no advice.
+ * unreachable Civil 3D is said to be fine to retry, but never a call whose outcome is unknown (timed out or cancelled
+ * while it may have run); the approval steps are normal flow and get no advice.
  * Used by domainRuntime.ts's error path. Kept in memory for 30 minutes; nothing is written.
  */
 import { createHash } from "node:crypto";
@@ -69,8 +70,14 @@ export async function adviseOnFailure(
   code: string,
   message: string,
   pluginMethods: string[] = [],
+  outcome?: string,
 ): Promise<FailureAdvice> {
   if (NO_ADVICE.has(code)) return {};
+  if (outcome === "unknown") {
+    // A timed-out or cancelled call may still have run in Civil 3D: "try again" here could apply a change twice
+    // (it used to say exactly that, next to the outcome advice saying never to resend).
+    return { note: "This call may still have run in Civil 3D: check the drawing before sending it again." };
+  }
   if (TRANSIENT.has(code) || /failed to connect/i.test(message)) {
     // About Civil 3D's state, not the call: no lessons.
     return { note: "This failure is about Civil 3D's state, not the call: trying again once Civil 3D is free can work." };

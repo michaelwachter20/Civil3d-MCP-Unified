@@ -201,6 +201,14 @@ function isNoActiveDrawingError(error: unknown): boolean {
     /no active (?:civil 3d )?drawing|no active (?:civil 3d )?document/i.test(message);
 }
 
+/** Whether the fingerprint failed because Civil 3D couldn't be reached or no session was chosen (nothing was asked). */
+function isCivil3DUnreachable(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  const message = error instanceof Error ? error.message : String(error);
+  return ["CIVIL3D.UNAVAILABLE", "CIVIL3D.SESSION_REQUIRED", "CIVIL3D.CONNECTION_FAILED"].includes(code) ||
+    /ECONNREFUSED|failed to connect|connection to civil 3d plugin (?:timed out|at .* closed)|not running|no civil 3d session/i.test(message);
+}
+
 /** Issues and checks approval tokens. The clock and fingerprint source can be replaced in tests. */
 export class ApprovalPolicyService {
   private readonly grants = new Map<string, ApprovalGrant>();
@@ -210,12 +218,17 @@ export class ApprovalPolicyService {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  /** The drawing fingerprint, or a fixed placeholder when no drawing is open and the action doesn't need one. */
+  /**
+   * The drawing fingerprint; for an action that doesn't need a drawing, a fixed placeholder when Civil 3D can't give
+   * one: no drawing open, Civil 3D closed or not reachable, or several sessions and none chosen. Those actions
+   * (removing a preference, a lesson, a practice) used to need a reachable Civil 3D with one drawing to be approved.
+   * When Civil 3D answers, the token is still bound to its session and drawing.
+   */
   private async fingerprintFor(target: ApprovalTarget): Promise<string> {
     try {
       return await this.drawingFingerprint();
     } catch (error) {
-      if (target.requiresActiveDrawing === false && isNoActiveDrawingError(error)) {
+      if (target.requiresActiveDrawing === false && (isNoActiveDrawingError(error) || isCivil3DUnreachable(error))) {
         return NO_ACTIVE_DRAWING_FINGERPRINT;
       }
       throw error;
@@ -313,7 +326,16 @@ export class ApprovalPolicyService {
       );
     }
 
-    const activeDrawingFingerprint = await this.fingerprintFor(target);
+    let activeDrawingFingerprint: string;
+    try {
+      activeDrawingFingerprint = await this.fingerprintFor(target);
+    } catch (error) {
+      // Civil 3D couldn't be asked (busy, not reachable): nothing ran and nothing was checked, so the token stays
+      // usable for a retry instead of being reported as "already used".
+      grant.usedAt = undefined;
+      throw error;
+    }
+
     if (grant.drawingFingerprint !== activeDrawingFingerprint) {
       throw new ApprovalValidationError("The active drawing or Civil 3D session changed after approval (another drawing, an edit in this one, or another session chosen with civil3d_session). Nothing was run; request approval again for the current drawing and session.");
     }

@@ -167,6 +167,13 @@ function extractPoint3D(request: string, fieldLabel: string): Point3D | undefine
 }
 
 /**
+ * Refuses a name capture that starts with a linking word ("from", "for", ...). The leading `\s*` matters: the pattern
+ * before the capture can give back its spaces, so the capture would otherwise start at " from" and slip past. The word
+ * must be followed by a space or the end, so names such as "In-Road" or "At_Grade" still count.
+ */
+const NAME_STOP_WORD_LOOKAHEAD = String.raw`(?!\s*(?:from|on|for|using|with|of|to|in|at)(?:\s|$))`;
+
+/**
  * An object's name from phrasing such as "surface named EG", "rebuild corridor Main Road" or "for alignment CL-1";
  * the name stops at the next keyword (alignment, profile, spacing, file, layer, ...), so "on alignment" isn't swallowed.
  * The words are whole words ("comparison surface" is not "on surface"), and a labelled `surface: X` is left to the labels.
@@ -178,13 +185,14 @@ function extractObjectName(request: string, objectType: string): string | undefi
     return directMatch;
   }
 
-  const verbMatch = new RegExp(`\\b(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i")
+  // A name never starts with a linking word: without this, "create profile from surface EG" names the profile "from".
+  const verbMatch = new RegExp(`\\b(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i")
     .exec(request)?.[1]?.trim();
   if (verbMatch) {
     return verbMatch;
   }
 
-  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
+  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
   return forMatch;
 }
 
@@ -287,7 +295,7 @@ function extractParams(request: string): RouteParams {
   const createSurfaceName = /(?:create|make|add)\s+(?:a\s+|an\s+)?surface\s+(?!from\b)(?:named|called)?\s*([a-z0-9_\-]+)/i.exec(request)?.[1];
   const createSurfaceFromDemName = /(?:create|make|add)\s+(?:a\s+|an\s+)?surface\s+from\s+dem\s+(?:named|called)?\s*([a-z0-9_\-]+)/i.exec(request)?.[1];
   const createLayoutProfileName = /(?:create|make|add)\s+(?:a\s+)?(?:layout|design|proposed)\s+profile\s+(?:named|called)?\s*([a-z0-9_\-]+)(?=\s+(?:on|for|using)\b|$)/i.exec(request)?.[1];
-  const profileFromSurfaceName = /(?:profile)\s+(?:named|called)?\s*([a-z0-9_\-]+)/i.exec(request)?.[1];
+  const profileFromSurfaceName = new RegExp(String.raw`(?:profile)\s+(?:named|called)?\s*${NAME_STOP_WORD_LOOKAHEAD}([a-z0-9_\-]+)`, "i").exec(request)?.[1];
   const normalizedRequest = normalize(request);
   const resolvedQuotedName = quotedValue ?? undefined;
   const genericObjectName = namedSurface ?? namedAlignment ?? namedCorridor ?? resolvedQuotedName;

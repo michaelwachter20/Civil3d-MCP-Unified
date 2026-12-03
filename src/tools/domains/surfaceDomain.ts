@@ -32,6 +32,14 @@ const Point3DSchema = z.object({
 
 const Point2DOr3DSchema = z.union([Point3DSchema, Point2DSchema]);
 
+/**
+ * add_breakline makes standard breaklines only (SurfaceCommands.AddSurfaceBreaklineAsync refuses any other type), so
+ * wall and proximity aren't offered. Proximity and non-destructive breaklines from drawing objects:
+ * add_breaklines_from_objects with `kind`.
+ */
+const BreaklineTypeSchema = z.enum(["standard"]);
+const BREAKLINE_TYPE_NOTE = "add_breakline: only standard; for proximity or non-destructive breaklines from drawing objects use add_breaklines_from_objects with kind";
+
 /** For actions whose answer isn't checked field by field: any object passes. */
 const GenericSurfaceResponseSchema = z.object({}).passthrough();
 
@@ -274,11 +282,10 @@ const canonicalSurfaceInputShape = {
   x: z.number().optional(),
   y: z.number().optional(),
   points: z.array(Point2DOr3DSchema).optional(),
-  analysisType: z.enum(["elevations", "slopes", "contours", "watersheds"]).optional(),
   style: z.string().optional(),
   layer: z.string().optional(),
   description: z.string().optional(),
-  breaklineType: z.enum(["standard", "wall", "proximity"]).optional(),
+  breaklineType: BreaklineTypeSchema.optional().describe(BREAKLINE_TYPE_NOTE),
   boundaryType: z.enum(["show", "hide", "outer", "data_clip"]).optional(),
   minorInterval: z.number().optional(),
   majorInterval: z.number().optional(),
@@ -287,8 +294,7 @@ const canonicalSurfaceInputShape = {
   method: z.enum(["tin_volume", "average_end_area", "prismoidal", "grid", "points", "transect"]).optional(),
   format: z.enum(["summary", "detailed"]).optional(),
   boundary: z.array(Point2DSchema).optional(),
-  ranges: z.array(z.object({ min: z.number(), max: z.number(), color: z.number().int().min(1).max(255).optional() })).optional(),
-  numRanges: z.number().int().optional(),
+  ranges: z.array(z.object({ min: z.number(), max: z.number(), color: z.number().int().min(1).max(255).optional() })).optional().describe("set_analysis: the bands to write (the analyze_* actions read the stored bands and take none)"),
   depthThreshold: z.number().positive().optional(),
   mergeAdjacentWatersheds: z.boolean().optional(),
   gridSpacing: z.number().positive().optional(),
@@ -408,10 +414,10 @@ const SurfaceGetElevationAlongArgsSchema = z.object({
   points: z.array(Point2DSchema).min(1),
 });
 
+// get_statistics takes no analysisType: the plugin only echoed it back, the statistics are the same whatever it said.
 const SurfaceGetStatisticsArgsSchema = z.object({
   action: z.literal("get_statistics"),
   name: z.string(),
-  analysisType: z.enum(["elevations", "slopes", "contours", "watersheds"]).optional(),
 });
 
 const SurfaceCreateArgsSchema = z.object({
@@ -437,7 +443,7 @@ const SurfaceAddPointsArgsSchema = z.object({
 const SurfaceAddBreaklineArgsSchema = z.object({
   action: z.literal("add_breakline"),
   name: z.string(),
-  breaklineType: z.enum(["standard", "wall", "proximity"]),
+  breaklineType: BreaklineTypeSchema.describe(BREAKLINE_TYPE_NOTE),
   points: z.array(Point3DSchema),
   description: z.string().optional(),
 });
@@ -483,24 +489,21 @@ const SurfaceVolumeByRegionArgsSchema = z.object({
   boundary: z.array(Point2DSchema).min(3),
 });
 
+// The analyze_* actions read the bands stored on the surface's Analysis tab and take no ranges: the plugin only echoed
+// ranges/numRanges back, so they suggested a computation that never happened. Bands are written with set_analysis.
 const SurfaceAnalyzeSlopeArgsSchema = z.object({
   action: z.literal("analyze_slope"),
   name: z.string(),
-  ranges: z.array(z.object({ min: z.number(), max: z.number() })).optional(),
-  numRanges: z.number().int().min(2).max(20).optional(),
 });
 
 const SurfaceAnalyzeElevationArgsSchema = z.object({
   action: z.literal("analyze_elevation"),
   name: z.string(),
-  ranges: z.array(z.object({ min: z.number(), max: z.number() })).optional(),
-  numRanges: z.number().int().min(2).max(20).optional(),
 });
 
 const SurfaceAnalyzeDirectionsArgsSchema = z.object({
   action: z.literal("analyze_directions"),
   name: z.string(),
-  numRanges: z.number().int().min(4).max(16).optional(),
 });
 
 const SurfaceWatershedAddArgsSchema = z.object({
@@ -650,7 +653,6 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("getSurfaceStatistics", {
           name: args.name,
-          analysisType: args.analysisType,
         }),
       ),
     },
@@ -751,7 +753,8 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // compute_volume, volume_calculate and volume_report all measure through a temporary TIN volume surface in the
-    // plugin (a read, nothing is left in the drawing); volume_calculate's `method` is only echoed back.
+    // plugin (a read, nothing is left in the drawing); volume_calculate's `method` must be tin_volume (the default):
+    // the plugin refuses average_end_area and prismoidal with CIVIL3D.INVALID_INPUT.
     compute_volume: {
       action: "compute_volume",
       inputSchema: SurfaceComputeVolumeArgsSchema,
@@ -816,7 +819,8 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // The analyze_* actions return the ranges stored on the surface's Analysis tab; they fail when none are stored.
+    // The analyze_* actions return the ranges stored on the surface's Analysis tab (set_analysis writes them); they fail
+    // when none are stored.
     analyze_slope: {
       action: "analyze_slope",
       inputSchema: SurfaceAnalyzeSlopeArgsSchema,
@@ -828,8 +832,6 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("analyzeSurfaceSlope", {
           name: args.name,
-          ranges: args.ranges ?? null,
-          numRanges: args.numRanges ?? 5,
         }),
       ),
     },
@@ -844,8 +846,6 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("analyzeSurfaceElevation", {
           name: args.name,
-          ranges: args.ranges ?? null,
-          numRanges: args.numRanges ?? 5,
         }),
       ),
     },
@@ -860,7 +860,6 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("analyzeSurfaceDirections", {
           name: args.name,
-          numRanges: args.numRanges ?? 8,
         }),
       ),
     },
@@ -1228,7 +1227,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         name: z.string().optional(),
         points: z.array(Point2DOr3DSchema).optional(),
         description: z.string().optional(),
-        breaklineType: z.enum(["standard", "wall", "proximity"]).optional(),
+        breaklineType: BreaklineTypeSchema.optional().describe(BREAKLINE_TYPE_NOTE),
         boundaryType: z.enum(["show", "hide", "outer", "data_clip"]).optional(),
         minorInterval: z.number().optional(),
         majorInterval: z.number().optional(),
@@ -1305,11 +1304,9 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface_analyze_slope",
       displayName: "Civil 3D Surface Analyze Slope",
-      description: "Analyze slope distribution across a Civil 3D surface.",
+      description: "Reads the slope bands stored on a Civil 3D surface's Analysis tab (civil3d_surface action=set_analysis writes them).",
       inputShape: {
         name: z.string(),
-        ranges: z.array(z.object({ min: z.number(), max: z.number() })).optional(),
-        numRanges: z.number().int().min(2).max(20).optional(),
       },
       supportedActions: ["analyze_slope"],
       resolveAction: (rawArgs) => ({
@@ -1317,19 +1314,15 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         args: {
           action: "analyze_slope",
           name: rawArgs.name,
-          ranges: rawArgs.ranges,
-          numRanges: rawArgs.numRanges,
         },
       }),
     },
     {
       toolName: "civil3d_surface_analyze_elevation",
       displayName: "Civil 3D Surface Analyze Elevation",
-      description: "Analyze elevation band distribution across a Civil 3D surface.",
+      description: "Reads the elevation bands stored on a Civil 3D surface's Analysis tab (civil3d_surface action=set_analysis writes them).",
       inputShape: {
         name: z.string(),
-        ranges: z.array(z.object({ min: z.number(), max: z.number() })).optional(),
-        numRanges: z.number().int().min(2).max(20).optional(),
       },
       supportedActions: ["analyze_elevation"],
       resolveAction: (rawArgs) => ({
@@ -1337,18 +1330,15 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         args: {
           action: "analyze_elevation",
           name: rawArgs.name,
-          ranges: rawArgs.ranges,
-          numRanges: rawArgs.numRanges,
         },
       }),
     },
     {
       toolName: "civil3d_surface_analyze_directions",
       displayName: "Civil 3D Surface Analyze Directions",
-      description: "Analyze aspect and facing-direction distribution across a Civil 3D surface.",
+      description: "Reads the direction (aspect) bands stored on a Civil 3D surface's Analysis tab.",
       inputShape: {
         name: z.string(),
-        numRanges: z.number().int().min(4).max(16).optional(),
       },
       supportedActions: ["analyze_directions"],
       resolveAction: (rawArgs) => ({
@@ -1356,7 +1346,6 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         args: {
           action: "analyze_directions",
           name: rawArgs.name,
-          numRanges: rawArgs.numRanges,
         },
       }),
     },

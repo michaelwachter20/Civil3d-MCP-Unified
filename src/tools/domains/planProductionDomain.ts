@@ -645,7 +645,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_sheet_set_export",
       displayName: "Civil 3D Sheet Set Export",
       description: "Exports all sheets in a Plan Production sheet set to a single multi-page PDF.",
-      inputShape: { sheetSetName: z.string(), outputPath: z.string(), overwrite: z.boolean().optional(), plotStyleTable: z.string().optional() },
+      inputShape: { sheetSetName: z.string(), outputPath: z.string(), overwrite: z.boolean().optional(), plotStyleTable: z.string().optional(), paperSize: z.string().optional() },
       supportedActions: ["sheet_set_export"],
       resolveAction: (rawArgs) => ({
         action: "sheet_set_export",
@@ -655,6 +655,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
           outputPath: rawArgs.outputPath,
           overwrite: rawArgs.overwrite,
           plotStyleTable: rawArgs.plotStyleTable,
+          paperSize: rawArgs.paperSize,
         },
       }),
     },

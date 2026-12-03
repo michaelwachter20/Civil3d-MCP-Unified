@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
   addProjectNote, linkProjectFolder, listProjects, locatePath, projectChanges, projectChecks, projectEntity, projectFileDetails, projectLatest,
   projectOverview, projectTimeline, resetProjectNotesAnnouncements, searchProject, setActiveDrawingResolverForTesting,
+  setFolderExistsCheckForTesting,
 } from "../src/tools/projectNotes.js";
 import {
   BUSY_MESSAGE, forgetDamageForTesting, invalidateJobIndex, jobIndex, quickCheck, schemaIndexes, setProjectDbTimingForTesting,
@@ -56,6 +57,8 @@ describe("opening the project database: read-only reads, busy, damaged, backups"
     mkdirSync(projects(), { recursive: true });
     copyFileSync(join(FIXTURES, "fixture.db"), elm());
     setActiveDrawingResolverForTesting(async () => undefined);
+    // The job folders linked here are made up and not on disk.
+    setFolderExistsCheckForTesting(() => true);
     setProjectDbTimingForTesting({ busyTimeoutMs: 50, retryWaitMs: 50, retryTotalMs: 600 });
     invalidateJobIndex();
     resetProjectNotesAnnouncements();
@@ -63,6 +66,7 @@ describe("opening the project database: read-only reads, busy, damaged, backups"
 
   afterEach(() => {
     setActiveDrawingResolverForTesting(undefined);
+    setFolderExistsCheckForTesting(undefined);
     setProjectDbTimingForTesting(undefined);
     invalidateJobIndex();
     forgetDamageForTesting();

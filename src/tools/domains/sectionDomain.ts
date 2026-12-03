@@ -93,10 +93,17 @@ const SectionCreateSampleLinesArgsSchema = z.object({
   }
 });
 
+// view_create's offsets are a signed range (Civil 3D's SetOffsetRange(left, right)), unlike create_sample_lines'
+// leftWidth, a positive distance: a view 30 left and 40 right is leftOffset -30, rightOffset 40.
+const VIEW_LEFT_OFFSET_NOTE = "view_create: left end of the offset range, SIGNED (left of the alignment is negative: -30 for 30 left; unlike leftWidth, which is a positive distance). Give it with rightOffset and less than it.";
+const VIEW_RIGHT_OFFSET_NOTE = "view_create: right end of the offset range, signed (right of the alignment is positive). Give it with leftOffset and greater than it.";
+
 /**
  * Section views for every sample line of the group, placed from `insertionPoint` [x, y] in model space. Style and
  * band set are names (the drawing's defaults when left out); the offsets and station range narrow what the views
- * show.
+ * show. Given together, the offsets must have left below right, as the plugin requires: checked here so a range
+ * given with unsigned widths (30, 40) is refused with a reason before it reaches the drawing. One offset alone is left
+ * to the plugin, which refuses it.
  */
 const SectionViewCreateArgsSchema = z.object({
   action: z.literal("view_create"),
@@ -105,10 +112,18 @@ const SectionViewCreateArgsSchema = z.object({
   insertionPoint: z.tuple([z.number(), z.number()]),
   style: z.string().optional(),
   bandSetStyle: z.string().optional(),
-  leftOffset: z.number().optional(),
-  rightOffset: z.number().nonnegative().optional(),
+  leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
+  rightOffset: z.number().nonnegative().optional().describe(VIEW_RIGHT_OFFSET_NOTE),
   stationStart: z.number().optional(),
   stationEnd: z.number().optional(),
+}).superRefine((value, ctx) => {
+  if (value.leftOffset !== undefined && value.rightOffset !== undefined && value.leftOffset >= value.rightOffset) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "leftOffset must be less than rightOffset: the offsets are signed, so 30 left is -30.",
+      path: ["leftOffset"],
+    });
+  }
 });
 
 const SectionViewListArgsSchema = z.object({
@@ -185,8 +200,8 @@ const canonicalSectionInputShape = {
   insertionPoint: z.tuple([z.number(), z.number()]).optional(),
   style: z.string().optional(),
   bandSetStyle: z.string().optional(),
-  leftOffset: z.number().optional(),
-  rightOffset: z.number().nonnegative().optional(),
+  leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
+  rightOffset: z.number().nonnegative().optional().describe(VIEW_RIGHT_OFFSET_NOTE),
   stationStart: z.number().optional(),
   stationEnd: z.number().optional(),
   applyToAll: z.boolean().optional(),
@@ -397,8 +412,8 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         insertionPoint: z.tuple([z.number(), z.number()]),
         style: z.string().optional(),
         bandSetStyle: z.string().optional(),
-        leftOffset: z.number().optional(),
-        rightOffset: z.number().nonnegative().optional(),
+        leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
+        rightOffset: z.number().nonnegative().optional().describe(VIEW_RIGHT_OFFSET_NOTE),
         stationStart: z.number().optional(),
         stationEnd: z.number().optional(),
       },

@@ -73,7 +73,6 @@ const canonicalProjectInputShape = {
   sourceFilePath: z.string().optional(),
   objectName: z.string().optional(),
   objectType: DataShortcutObjectTypeSchema.optional(),
-  description: z.string().optional(),
   projectFolder: z.string().optional(),
   shortcutName: z.string().optional(),
   shortcutType: DataShortcutObjectTypeSchema.optional(),
@@ -292,7 +291,6 @@ export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         objectType: DataShortcutObjectTypeSchema,
         objectName: z.string(),
-        description: z.string().optional(),
         projectFolder: z.string().optional(),
       },
       supportedActions: ["data_shortcut_create"],
@@ -302,7 +300,6 @@ export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
           action: "data_shortcut_create",
           objectType: rawArgs.objectType,
           objectName: rawArgs.objectName,
-          description: rawArgs.description,
           projectFolder: rawArgs.projectFolder,
         },
       }),

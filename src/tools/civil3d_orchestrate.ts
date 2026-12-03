@@ -16,7 +16,8 @@ import { getProjectContext, type ProjectContext } from "../orchestration/Project
 import { buildWorkflowPlan } from "../orchestration/WorkflowPlanner.js";
 import { resolveParamsFromSelection } from "../orchestration/SelectionResolver.js";
 import { executeRegisteredTool } from "./toolHandlerRegistry.js";
-import { findManifestAction } from "./toolManifest.js";
+import { findManifestAction, MIGRATED_DOMAIN_DEFINITIONS } from "./toolManifest.js";
+import type { DomainToolDefinition, DomainToolExposure } from "./domainRuntime.js";
 import { TOOL_CATALOG } from "./tool_catalog.js";
 
 /** The orchestrator's input: `request` or `toolName` (+ toolAction, toolParameters), plus any route parameter given directly. */
@@ -305,10 +306,25 @@ function buildDirectExecutionContext(args: OrchestrateArgs) {
   };
 }
 
+/** The manifest exposure registered under `toolName`, if any. */
+function findExposure(toolName: string | undefined): DomainToolExposure | undefined {
+  if (!toolName) return undefined;
+  for (const definition of MIGRATED_DOMAIN_DEFINITIONS as DomainToolDefinition[]) {
+    const exposure = definition.exposures.find((candidate) => candidate.toolName === toolName);
+    if (exposure) return exposure;
+  }
+  return undefined;
+}
+
 /**
  * The arguments sent to the tool on a direct call: the action (explicit, from toolParameters, or the route's own
  * unless it is the placeholder "execute"), then the route parameters, then toolParameters, which win; undefined
  * values are dropped.
+ *
+ * A single-action alias (an exposure whose input has no `action`) gets no `action` unless it is one the alias
+ * supports: the explicit routes name their action with a readable verb ("generate", "check", "export"), and an alias's
+ * resolveAction spreads the raw arguments over its own fixed action, so that verb replaced it and every direct call to
+ * civil3d_detention_stage_storage, civil3d_pay_items_export and the like failed as an unsupported action.
  */
 function buildExactToolParameters(
   args: OrchestrateArgs,
@@ -321,15 +337,26 @@ function buildExactToolParameters(
     ?? (typeof parameterObject.action === "string" ? String(parameterObject.action) : undefined)
     ?? (selectedAction !== "execute" ? selectedAction : undefined);
 
-  const exactParameters = {
+  const exactParameters: Record<string, unknown> = {
     ...(explicitAction ? { action: explicitAction } : {}),
     ...params,
     ...parameterObject,
   };
 
+  const exposure = findExposure(args.toolName);
+  if (exposure && !("action" in exposure.inputShape)
+    && !(typeof exactParameters.action === "string" && exposure.supportedActions.includes(exactParameters.action))) {
+    delete exactParameters.action;
+  }
+
   return Object.fromEntries(
     Object.entries(exactParameters).filter(([, value]) => value !== undefined),
   );
+}
+
+/** The exact arguments a direct (toolName) call would send, without reading the drawing or running anything. For tests. */
+export function directToolArguments(args: OrchestrateArgs): Record<string, unknown> {
+  return buildDirectExecutionContext(Civil3DOrchestrateInputSchema.parse(args)).exactParameters;
 }
 
 /** What planning uses when it doesn't read the drawing: no counts, no object types, no selection. */

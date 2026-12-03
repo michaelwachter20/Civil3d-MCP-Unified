@@ -348,7 +348,8 @@ describe("user knowledge (the job's User Knowledge folder)", () => {
   });
 
   it("works on its own: a job database it created, or one another tool made, with no analyzer data", async () => {
-    // Created by link: an empty database.
+    // Created by link: an empty database. Link wants a folder that exists.
+    mkdirSync(join(root, "jobs", "site-a"), { recursive: true });
     const linked = await linkProjectFolder("Site A", join(root, "jobs", "site-a"));
     const doc = join(linked.userKnowledgeFolder, "brief.docx");
     writeFileSync(doc, DOCX);

@@ -68,6 +68,18 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
           clearTimeout(timeout);
           appClient.socket.removeListener("connect", onConnect);
           appClient.socket.removeListener("error", onError);
+          appClient.socket.removeListener("close", onClose);
+        };
+
+        // A cancel while connecting destroys the socket with no error, which emits only "close": without this the
+        // caller waited out the whole connect timeout.
+        const onClose = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          reject(withOutcome(new Error(`Connection to Civil 3D plugin at ${CIVIL3D_HOST}:${CIVIL3D_PORT} closed before it was made`), "not_started"));
         };
 
         const onConnect = () => {
@@ -95,6 +107,7 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
 
         appClient.socket.on("connect", onConnect);
         appClient.socket.on("error", onError);
+        appClient.socket.on("close", onClose);
 
         const timeout = setTimeout(() => {
           if (settled) {

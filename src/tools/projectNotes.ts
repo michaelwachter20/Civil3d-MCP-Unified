@@ -410,16 +410,42 @@ export async function readUserKnowledge(file: string, name?: string, options: { 
   };
 }
 
+/** Whether the path is a folder on this computer; never throws (an unreachable share is "no"). */
+function isExistingDirectory(folder: string): boolean {
+  if (folderCheck) return folderCheck(folder);
+  try {
+    return existsSync(folder) && statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+let folderCheck: ((folder: string) => boolean) | undefined;
+
+/** For tests whose made-up job folders (C:\Jobs\...) aren't on disk: how link checks a folder exists (undefined = the disk). */
+export function setFolderExistsCheckForTesting(check: ((folder: string) => boolean) | undefined) {
+  folderCheck = check;
+}
+
 /**
  * action=link: creates the project database if needed and links a folder to it (default: the active drawing's folder)
  * as a folders row with tool = 'civil3d'; also creates the job's User Knowledge folder. Throws INVALID_INPUT when
- * there is no folder, or when the folder already belongs to another job (one folder, one job).
+ * there is no folder, when it isn't a full path to an existing folder, or when the folder already belongs to another
+ * job (one folder, one job).
  */
 export async function linkProjectFolder(name: string, folder?: string) {
   const drawing = folder ? undefined : await activeDrawingPath();
   // A drawing never saved has no folder: its name alone would resolve to the server's working folder.
   const target = folder ?? (drawing && path.win32.isAbsolute(drawing) ? directoryOf(drawing) : undefined);
   if (!target) throw knowledgeError("CIVIL3D.INVALID_INPUT", "No folder given and the active drawing has no folder yet (save it first, or give folder).");
+  // A relative folder would be stored as given and then compared against full paths (never matching a drawing), and
+  // a mistyped one would link a job to a folder that isn't there: both are refused before anything is written.
+  if (!path.win32.isAbsolute(target) || !/^(?:[A-Za-z]:|[\\/]{2})/.test(target)) {
+    throw knowledgeError("CIVIL3D.INVALID_INPUT", `'${target}' is not a full path. Give the job folder's full path (for example X:\\Jobs\\Elm Street Drainage), or leave folder out to link the active drawing's folder.`);
+  }
+  if (!isExistingDirectory(target)) {
+    throw knowledgeError("CIVIL3D.INVALID_INPUT", `The folder '${target}' doesn't exist on this computer (or isn't a folder). Check the path with the user; nothing was linked.`);
+  }
   const existing = jobByName(name);
   const file = existing?.file ?? databaseFileFor(name);
   const normalized = normalizePath(target);
@@ -774,7 +800,10 @@ function findFile(db: DatabaseSync, file: string): FileRow {
   // Inside an archive the stored path keeps its forward slashes: only the part before '::' is a Windows path.
   const [outer, ...inside] = file.split("::");
   const asStored = [outer.replace(/\//g, "\\"), ...inside].join("::");
-  const wanted = (path.win32.isAbsolute(file) ? storedPath(db, file) : undefined) ?? asStored;
+  // Only the outer part is a path on this computer: storedPath on the whole "outer.zip::inner/path" turned the
+  // inner slashes into backslashes, so no member of an archive was ever found by its full path.
+  const outerStored = path.win32.isAbsolute(outer) ? storedPath(db, outer) : undefined;
+  const wanted = outerStored !== undefined ? [outerStored, ...inside].join("::") : asStored;
   const byId = db.prepare(`SELECT ${columns} FROM files WHERE id = ?`).get(file) as unknown as FileRow | undefined;
   if (byId) return byId;
   // `= ? COLLATE NOCASE` so files_path_nocase answers it.

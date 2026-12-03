@@ -19,6 +19,10 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const GenericProfileResponseSchema = z.object({}).passthrough();
 
+// set_grade takes the grade as a fraction, as get shows it (ProfileEditCommands refuses anything above 1), while the QC
+// profile checks take percent: said on every schema that has it, so 2 isn't sent for 2 %.
+const SET_GRADE_NOTE = "set_grade: the new grade as a FRACTION, as get shows it: 0.02 = 2 %, -0.015 = -1.5 % (values above 1 are refused)";
+
 const ProfileSummarySchema = z.object({
   name: z.string(),
   handle: z.string(),
@@ -221,7 +225,7 @@ const ProfileSetGradeArgsSchema = z.object({
   alignmentName: z.string(),
   profileName: z.string(),
   entityIndex: z.number().int().min(0),
-  grade: z.number(),
+  grade: z.number().describe(SET_GRADE_NOTE),
 });
 
 const ProfileCheckKValuesArgsSchema = z.object({
@@ -294,7 +298,7 @@ const canonicalProfileInputShape = {
   length: z.number().positive().optional(),
   curveType: z.enum(["symmetric_parabola", "asymmetric_parabola"]).optional(),
   entityIndex: z.number().int().min(0).optional().describe("set_grade: the entity, numbered by station as get shows"),
-  grade: z.number().optional(),
+  grade: z.number().optional().describe(SET_GRADE_NOTE),
   designSpeed: z.number().positive().optional(),
   insertX: z.number().optional(),
   insertY: z.number().optional(),
@@ -802,7 +806,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         alignmentName: z.string(),
         profileName: z.string(),
         entityIndex: z.number().int().min(0).describe("The tangent, numbered by station as civil3d_profile get shows"),
-        grade: z.number(),
+        grade: z.number().describe("the new grade as a FRACTION, as civil3d_profile get shows it: 0.02 = 2 %, -0.015 = -1.5 % (values above 1 are refused)"),
       },
       supportedActions: ["set_grade"],
       resolveAction: (rawArgs) => ({
