@@ -1,9 +1,11 @@
 // The About window of the "Civil 3D MCP" ribbon tab (About button) and the C3DMCPABOUT command: what the plugin is, its
 // version, who made it and what it is built on, and the MIT license in full. The license text must stay the same as
-// the repository's LICENSE file; tests/ribbon_about.test.ts checks it. Plain WPF, built in code (no XAML, no files
-// shipped); runs on the main (UI) thread only. No drawing access.
+// the repository's LICENSE file; tests/ribbon_about.test.ts checks it. The project names and the repository address are
+// links that open in the user's browser (fixed addresses only). Plain WPF, built in code (no XAML, no files shipped);
+// runs on the main (UI) thread only. No drawing access.
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace Civil3DMcpPlugin;
@@ -44,16 +46,77 @@ internal static class AboutWindow
   internal static string Version =>
     typeof(PluginEntry).Assembly.GetName().Version?.ToString(3) ?? "unknown";
 
-  /// <summary>The lines above the license: name, version, maintainer, what it is built on, where it lives.</summary>
+  /// <summary>Where this fork lives.</summary>
+  internal const string RepositoryUrl = "https://github.com/michaelwachter20/civil3d-mcp-unified";
+
+  /// <summary>The two projects this one is built on (as in LICENSE and THIRD_PARTY_NOTICES.md).</summary>
+  internal const string SacredGUrl = "https://github.com/Sacred-G/Civil3D-mcp";
+  internal const string BarbosaihanUrl = "https://github.com/barbosaihan/civil3d-mcp";
+
+  /// <summary>One line saying what the plugin does.</summary>
+  private const string Purpose =
+    "Lets an AI assistant work in the drawing open in Autodesk Civil 3D 2027, with your approval for every change.";
+
+  /// <summary>The one line about Autodesk.</summary>
+  private const string NotAutodesk = "Not an Autodesk product; not affiliated with or endorsed by Autodesk.";
+
+  /// <summary>The lines above the license as plain text (the command-line fallback): name, version, maintainer, what
+  /// it is built on, where it lives.</summary>
   internal static string Summary =>
     $"Civil 3D MCP {Version}\n" +
-    "Lets an AI assistant work in the drawing open in Autodesk Civil 3D 2027, with your approval for every change.\n" +
+    Purpose + "\n" +
     "\n" +
     $"Maintained by {Maintainer}.\n" +
-    "Built on Sacred-G/Civil3D-mcp by Steven Bouldin and barbosaihan/civil3d-mcp by lisiting01.\n" +
-    "https://github.com/michaelwachter20/civil3d-mcp-unified\n" +
+    $"Built on Sacred-G/Civil3D-mcp ({SacredGUrl}) by Steven Bouldin and barbosaihan/civil3d-mcp ({BarbosaihanUrl}) by lisiting01.\n" +
+    RepositoryUrl + "\n" +
     "\n" +
-    "Not an Autodesk product; not affiliated with or endorsed by Autodesk.";
+    NotAutodesk;
+
+  /// <summary>The same lines for the window, with the project names and the repository address as links.</summary>
+  private static TextBlock Header()
+  {
+    var header = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+    header.Inlines.Add(new Bold(new Run($"Civil 3D MCP {Version}")));
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new Run(Purpose));
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new Run($"Maintained by {Maintainer}."));
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new Run("Built on "));
+    header.Inlines.Add(Link("Sacred-G/Civil3D-mcp", SacredGUrl));
+    header.Inlines.Add(new Run(" by Steven Bouldin and "));
+    header.Inlines.Add(Link("barbosaihan/civil3d-mcp", BarbosaihanUrl));
+    header.Inlines.Add(new Run(" by lisiting01."));
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(Link(RepositoryUrl, RepositoryUrl));
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new LineBreak());
+    header.Inlines.Add(new Run(NotAutodesk));
+    return header;
+  }
+
+  /// <summary>A link that opens <paramref name="url"/> (one of the fixed addresses above, never caller text) in the
+  /// user's browser.</summary>
+  private static Hyperlink Link(string text, string url)
+  {
+    var link = new Hyperlink(new Run(text)) { NavigateUri = new Uri(url), ToolTip = url };
+    link.RequestNavigate += (_, e) =>
+    {
+      try
+      {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+      }
+      catch (System.Exception exception)
+      {
+        PluginLog.Warn("About", $"Could not open {e.Uri.AbsoluteUri}: {exception.Message}");
+        PluginEntry.Say($"Civil 3D MCP: open {e.Uri.AbsoluteUri} in your browser.");
+      }
+
+      e.Handled = true;
+    };
+    return link;
+  }
 
   /// <summary>Shows the window, owned by Civil 3D's main window so it stays on top of it. Never throws: on any
   /// failure the same text goes to the command line.</summary>
@@ -61,12 +124,7 @@ internal static class AboutWindow
   {
     try
     {
-      var header = new TextBlock
-      {
-        Text = Summary,
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(0, 0, 0, 12),
-      };
+      var header = Header();
       var license = new TextBox
       {
         Text = LicenseText,

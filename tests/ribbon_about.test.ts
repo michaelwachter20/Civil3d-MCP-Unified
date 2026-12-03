@@ -24,11 +24,18 @@ describe("ribbon About window", () => {
     expect(csharpConstString(plugin("AboutWindow.cs"), "LicenseText")).toBe(license);
   });
 
-  it("names the maintainer and the projects it is built on", () => {
+  it("names the maintainer and links the projects it is built on and its own repository", () => {
     const about = plugin("AboutWindow.cs");
     expect(csharpConstString(about, "Maintainer")).toBe("Michael Wachter");
-    expect(about).toContain("Sacred-G/Civil3D-mcp by Steven Bouldin");
-    expect(about).toContain("barbosaihan/civil3d-mcp by lisiting01");
+    expect(csharpConstString(about, "RepositoryUrl")).toBe("https://github.com/michaelwachter20/civil3d-mcp-unified");
+    expect(csharpConstString(about, "SacredGUrl")).toBe("https://github.com/Sacred-G/Civil3D-mcp");
+    expect(csharpConstString(about, "BarbosaihanUrl")).toBe("https://github.com/barbosaihan/civil3d-mcp");
+    expect(about).toContain("Link(\"Sacred-G/Civil3D-mcp\", SacredGUrl)");
+    expect(about).toContain("Link(\"barbosaihan/civil3d-mcp\", BarbosaihanUrl)");
+    expect(about).toContain("Link(RepositoryUrl, RepositoryUrl)");
+    // Links open only the fixed addresses, in the browser.
+    expect(about.match(/Link\(/g)?.length).toBe(4);
+    expect(about).toContain("UseShellExecute = true");
   });
 
   it("opens from the ribbon and from the C3DMCPABOUT command", () => {

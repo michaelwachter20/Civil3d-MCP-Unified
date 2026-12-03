@@ -6,7 +6,8 @@
   ribbon has no alignment setting, so each row gets an empty spacer of half the spare width, worked out again when a
   row's text changes). A label with a status dot is given room for the dot, its gap and its text, so "AI may: Edit +
   C#" no longer wraps. The new **About** button (and the `C3DMCPABOUT` command) shows the version, the maintainer,
-  the projects it is built on and the MIT license word for word; a test keeps that text the same as `LICENSE`.
+  the projects it is built on and the MIT license word for word; a test keeps that text the same as `LICENSE`. The
+  project names and the repository address are links that open in the browser.
 
 - **From the review of shtirlitsDva/cad-mcp (no license: ideas only, nothing copied): bugs it showed, fixed.**
   - `civil3d_drawing selected_objects_info` cut the selection at 100 without a word, so 500 selected read as 100. It
