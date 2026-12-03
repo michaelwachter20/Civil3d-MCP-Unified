@@ -26,14 +26,11 @@
       ],
       "env": {
         "CIVIL3D_HOST": "${user_config.civil3d_host}",
-        "CIVIL3D_PORT": "${user_config.civil3d_port}",
         "CIVIL3D_ENABLE_TOOL_ALIASES": "${user_config.enable_tool_aliases}",
         "CIVIL3D_HELP_ROOT": "${user_config.help_root}",
         "CIVIL3D_HELP_VERSION": "${user_config.help_version}",
         "CIVIL3D_ENABLE_HELP_REINDEX": "${user_config.enable_help_reindex}",
-        "CIVIL3D_LOG_LEVEL": "${user_config.log_level}",
-        "MCP_HTTP_HOST": "127.0.0.1",
-        "MCP_HTTP_PORT": "${user_config.http_port}"
+        "CIVIL3D_LOG_LEVEL": "${user_config.log_level}"
       }
     }
   },
@@ -80,19 +77,10 @@
       "default": "localhost",
       "required": true
     },
-    "civil3d_port": {
-      "type": "number",
-      "title": "Civil 3D plugin port",
-      "description": "JSON-RPC/TCP port exposed by Civil3DMcpPlugin.dll.",
-      "default": 8080,
-      "min": 1,
-      "max": 65535,
-      "required": true
-    },
     "enable_tool_aliases": {
       "type": "boolean",
       "title": "Expose all tool aliases",
-      "description": "Off exposes the recommended compact 34-tool surface; on exposes all specialized drawing tools plus local help.",
+      "description": "Off exposes the recommended compact set of about 45 tools; on exposes all specialized drawing tools plus local help.",
       "default": false,
       "required": false
     },
@@ -123,15 +111,6 @@
       "description": "Logging threshold: debug, info, warn, or error.",
       "default": "info",
       "required": false
-    },
-    "http_port": {
-      "type": "number",
-      "title": "Local HTTP bridge port",
-      "description": "Loopback HTTP port for local clients. The default is 3000.",
-      "default": 3000,
-      "min": 1,
-      "max": 65535,
-      "required": true
     }
   }
 }

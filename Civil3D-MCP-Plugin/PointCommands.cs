@@ -140,13 +140,14 @@ public static class PointCommands
         if (startNumber.HasValue)
         {
           var wanted = (uint)(startNumber.Value + index);
-          // Checked again here: another point may have taken the number while the user was being asked.
-          if (civilDoc.CogoPoints.Contains(wanted))
+          // Checked again here: another point may have taken the number while the user was being asked. The new point
+          // itself may already have it (its automatic number can be the wanted one), which is no conflict.
+          if (point.PointNumber != wanted && civilDoc.CogoPoints.Contains(wanted))
           {
             throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Point number {wanted} was taken while waiting; nothing was created. Try again with another startNumber.");
           }
 
-          point.PointNumber = wanted;
+          if (point.PointNumber != wanted) point.PointNumber = wanted;
         }
 
         createdNumbers.Add(point.PointNumber);

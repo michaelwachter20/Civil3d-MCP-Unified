@@ -263,7 +263,10 @@ public static class CorridorCommands
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, name, OpenMode.ForRead);
       var corridorSurface = FindCorridorSurfaceByName(corridor, corridorSurfaceName, transaction);
       var referenceSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, referenceSurfaceName, OpenMode.ForRead);
-      return ComputeVolumeBetweenSurfaces(database, transaction, corridorSurface, referenceSurface);
+      // The reference (existing ground) is the base and the corridor the comparison, so cut is ground above the
+      // corridor, as surface volumes and earthwork_summary report it. The two were the other way round, which swapped
+      // cut and fill (seen live: 13,569 cut / 121,740 fill where the ground is mostly cut).
+      return ComputeVolumeBetweenSurfaces(database, transaction, referenceSurface, corridorSurface);
     });
   }
 

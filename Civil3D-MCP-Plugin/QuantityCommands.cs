@@ -945,11 +945,14 @@ public static class QuantityCommands
           $"Stations {from:F3} to {to:F3} must run forward within the alignment ({alignment.StartingStation:F3} to {alignment.EndingStation:F3}).");
       }
 
-      var stations = EarthworkMath.Stations(from, to, interval);
-      if (stations.Count > 5000)
+      // Counted before the list is built: a tiny interval would otherwise fill memory on Civil 3D's main thread.
+      var count = EarthworkMath.SectionCount(from, to, interval);
+      if (count > 5000 || from + interval == from)
       {
-        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"That is {stations.Count} sections; use a larger interval or a shorter range (5,000 at most).");
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"That is {count:N0} sections; use a larger interval or a shorter range (5,000 at most).");
       }
+
+      var stations = EarthworkMath.Stations(from, to, interval, 5000);
 
       var sections = new List<StationAreas>(stations.Count);
       var partial = new List<double>();

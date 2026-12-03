@@ -167,7 +167,9 @@ function resolveSessionTarget(): ConnectionTarget {
   const host = process.env.CIVIL3D_HOST ?? "localhost";
   const sessions = listSessions();
 
-  if (forcedPort !== undefined && Number.isInteger(forcedPort)) {
+  // A session the user chose (civil3d_session action=use) comes before a fixed CIVIL3D_PORT: the Claude Desktop
+  // extension used to set CIVIL3D_PORT=8080 always, which pinned it to session 1 whatever the user picked.
+  if (chosenSessionNumber === undefined && forcedPort !== undefined && Number.isInteger(forcedPort)) {
     const session = sessions.find((candidate) => candidate.port === forcedPort);
     return { host, port: forcedPort, key: session?.key, sessionNumber: session?.sessionNumber };
   }

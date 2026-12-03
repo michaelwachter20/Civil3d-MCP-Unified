@@ -105,12 +105,23 @@ public static class EarthworkMath
     return rows;
   }
 
+  /// <summary>How many sections <see cref="Stations"/> would give, worked out without building the list, so a tiny
+  /// interval is refused before it can fill memory (or loop forever where the step is below a double's resolution).</summary>
+  public static double SectionCount(double start, double end, double interval) =>
+    interval > 0 && end > start ? Math.Ceiling((end - start) / interval - 1e-9) + 1 : 1;
+
   /// <summary>
   /// The stations to section: <paramref name="start"/>, every <paramref name="interval"/> after it, and
-  /// <paramref name="end"/> (no near-duplicate at the end).
+  /// <paramref name="end"/> (no near-duplicate at the end). Refuses (ArgumentOutOfRangeException) more than
+  /// <paramref name="maximum"/> sections or a step too small to move the station.
   /// </summary>
-  public static List<double> Stations(double start, double end, double interval)
+  public static List<double> Stations(double start, double end, double interval, int maximum = 100_000)
   {
+    if (!(interval > 0) || SectionCount(start, end, interval) > maximum || start + interval == start)
+    {
+      throw new ArgumentOutOfRangeException(nameof(interval), $"Interval {interval} gives more than {maximum} sections.");
+    }
+
     var stations = new List<double>();
     for (var k = 0; ; k++)
     {
