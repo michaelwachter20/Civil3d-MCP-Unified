@@ -312,6 +312,12 @@ describe("the AI can look at the drawing", () => {
     expect(code).toContain("FileBoundary.DeleteTemporaryFile(path);");
     expect(code).toContain("CivilExecution.ReadAsync");
   });
+
+  it("picks a picture size in the area's orientation (a landscape view got a portrait picture live)", () => {
+    const code = plugin("ViewImageCommands.cs");
+    expect(code).toContain("Landscape(document, database, area, window)");
+    expect(code).toContain("OrderByDescending(size => size.Width >= size.Height == landscape)");
+  });
 });
 
 describe("a request that keeps nothing leaves the drawing unmarked", () => {

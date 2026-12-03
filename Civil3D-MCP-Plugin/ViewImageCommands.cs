@@ -72,7 +72,8 @@ public static class ViewImageCommands
 
       validator.SetPlotConfigurationName(settings, Device, null);
       validator.RefreshLists(settings);
-      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels);
+      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels,
+        Landscape(document, database, area, window));
       validator.SetPlotConfigurationName(settings, Device, media);
       if (window is Extents2d box)
       {
@@ -173,11 +174,33 @@ public static class ViewImageCommands
     return new Extents2d(new Point2d(minX, minY), new Point2d(maxX, maxY));
   }
 
+  /// <summary>Whether the area to picture is wider than tall: the window, the drawing's extents, or the current view
+  /// (seen live: without this a landscape view came out on a portrait size, half the picture empty).</summary>
+  private static bool Landscape(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? window)
+  {
+    try
+    {
+      if (window is Extents2d box) return box.MaxPoint.X - box.MinPoint.X >= box.MaxPoint.Y - box.MinPoint.Y;
+      if (area == "extents" && database.Extmax.X > database.Extmin.X)
+      {
+        return database.Extmax.X - database.Extmin.X >= database.Extmax.Y - database.Extmin.Y;
+      }
+
+      using var view = document.Editor.GetCurrentView();
+      return view.Width >= view.Height;
+    }
+    catch (Exception)
+    {
+      return true;
+    }
+  }
+
   /// <summary>
-  /// The device's largest pixel size whose longer side is at most <paramref name="maxPixels"/> (the smallest one when
-  /// none is that small). CIVIL3D.API_ERROR when the device lists no pixel sizes.
+  /// The device's largest pixel size whose longer side is at most <paramref name="maxPixels"/>, in the orientation of
+  /// the area (landscape or portrait) when the device has one; the smallest size when none is that small.
+  /// CIVIL3D.API_ERROR when the device lists no pixel sizes.
   /// </summary>
-  internal static (string Media, int Width, int Height) ChooseMedia(IEnumerable<string> mediaNames, int maxPixels)
+  internal static (string Media, int Width, int Height) ChooseMedia(IEnumerable<string> mediaNames, int maxPixels, bool landscape = true)
   {
     var sizes = mediaNames
       .Select(name => (Name: name, Match: PixelMedia.Match(name)))
@@ -195,7 +218,8 @@ public static class ViewImageCommands
 
     var fitting = sizes.Where(size => Math.Max(size.Width, size.Height) <= maxPixels).ToList();
     var chosen = fitting.Count > 0
-      ? fitting.OrderByDescending(size => size.Width * (long)size.Height).First()
+      ? fitting.OrderByDescending(size => size.Width >= size.Height == landscape)
+          .ThenByDescending(size => size.Width * (long)size.Height).First()
       : sizes.OrderBy(size => size.Width * (long)size.Height).First();
     return (chosen.Name, chosen.Width, chosen.Height);
   }
