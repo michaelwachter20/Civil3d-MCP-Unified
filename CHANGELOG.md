@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Fixes from building a "test everything" drawing live** (every object kind, through the dedicated tools first):
+  - Create tools use the drawing's own Civil 3D defaults when no style or layer is named: the style its feature
+    settings name (alignment "Proposed", its label set, profile, profile view and band set, surface, section view)
+    and the object layer of its drawing settings (C-ROAD, C-ROAD-PROF, C-ROAD-PROF-VIEW) when that layer exists.
+    Before, the first style in the list was taken (an alignment came out "Intersection Basic" on layer 0).
+    `civil3d_profile view_create` takes `layer`.
+  - `civil3d_assembly create_subassembly` hooks a new subassembly onto the outer top point of the last one on that
+    side, like clicking the marker in Civil 3D (a ditch after a lane); before, every one started at the baseline and
+    they overlapped. `attach: "baseline"` keeps the old behaviour. Names read "BasicLane - Left" instead of carrying a
+    GUID.
+  - `civil3d_profile add_pvi` adds a PVI before the profile's first one (Civil 3D refuses those) by prepending a
+    tangent, finds a duplicate at the profile's start (Civil 3D's PVI list can lag right after a change), and turns
+    Civil 3D's "Value does not fall within the expected range" into a message that says why.
+  - Arguments an action doesn't take are named in the answer (`ignoredArguments`) instead of being dropped without a
+    word. `civil3d_pipe add_structure` takes `structureName` and `add_pipe` takes `pipeName` (the names their get_*
+    actions use; `structureName` was ignored and the manhole got Civil 3D's default name), and the schema says
+    add_structure's `sumpDepth` is the rim-to-sump height.
+  - The change list of a write counts the parts of other objects (dimension, table and pipe-part graphics, block
+    definitions, vertices, attributes) as `inside` and new anonymous blocks as bookkeeping, instead of listing them as
+    added: a 7-dimension edit showed 66 "added" lines.
+  - A compile error from a namespace hiding a type (CS0118, e.g. `Subassembly`) gets a hint with the type's full name.
+  - A mismatched approval token says it is now used up and that every argument counts.
+
 - **Search mode for a smaller tool list** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT; `src/tools/toolSearch.ts`):
   with `CIVIL3D_TOOL_MODE=search` the server lists only the everyday tools plus `civil3d_tools` (search by words,
   describe a tool's inputs, run read-only actions; annotated read-only) and `civil3d_tools_call` (run any action;

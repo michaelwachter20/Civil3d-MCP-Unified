@@ -2,12 +2,14 @@
 // Called by the *Commands handlers (profiles, alignments, surfaces, sections, parcels, labels, plan production,
 // workflows, ...) inside their own CivilExecution.ReadAsync/WriteAsync transaction; serves no JSON-RPC method.
 // Rules: only reads (never creates a layer or style); a named item that isn't in the drawing is refused with
-// CIVIL3D.OBJECT_NOT_FOUND rather than replaced by a default. The one late-bound read (ProfileViewStyles) goes
-// through CivilObjectUtils.GetPropertyValue.
+// CIVIL3D.OBJECT_NOT_FOUND rather than replaced by a default. With no name, the drawing's own Civil 3D defaults
+// (feature settings and object layers, what Civil 3D's commands use) come first, then the collection's first style.
+// The one late-bound read (ProfileViewStyles) goes through CivilObjectUtils.GetPropertyValue.
 using System.Collections;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.Civil.ApplicationServices;
 using Autodesk.Civil.DatabaseServices;
+using Autodesk.Civil.Settings;
 
 namespace Civil3DMcpPlugin;
 
@@ -16,9 +18,11 @@ namespace Civil3DMcpPlugin;
 /// alignment, surface, section, parcel, label set, band set and group plot styles). Used throughout the *Commands
 /// classes; it never creates anything.
 /// <para>
-/// A create call still succeeds without naming a style: no name gives a default (the current layer, the first style
-/// in the collection, or <c>ObjectId.Null</c> for sites, band sets and plot styles, which callers read as "leave
-/// it"). A name that isn't in the drawing is refused with the names that are (<c>CIVIL3D.OBJECT_NOT_FOUND</c>), so a
+/// A create call still succeeds without naming a style: no name gives a default - the style the drawing's Civil 3D
+/// settings name for that kind of object (Edit Feature Settings, e.g. alignment style "Proposed"), or when it names
+/// none that is in the drawing, the first style in the collection; <c>ObjectId.Null</c> for sites, band sets and plot
+/// styles, which callers read as "leave it". Layers likewise: the object layer of the drawing's settings (e.g.
+/// C-ROAD for alignments) when that layer exists, else the current layer. A name that isn't in the drawing is refused with the names that are (<c>CIVIL3D.OBJECT_NOT_FOUND</c>), so a
 /// misspelled "Elm Stret Design" isn't quietly replaced by the first style. Names compare case-insensitively. The
 /// lookups run inside the command's transaction, so a refusal leaves the drawing as it was.
 /// </para>
@@ -50,6 +54,61 @@ public static class LookupUtils
     }
 
     throw NotFound("Layer", layerName, names);
+  }
+
+  /// <summary>
+  /// The layer for a new Civil 3D object of kind <paramref name="objectType"/>: the layer named
+  /// <paramref name="layerName"/> (as <see cref="GetLayerId"/>), else the object layer in the drawing's settings
+  /// (Drawing Settings, Object Layers: e.g. C-ROAD for alignments) when it has no prefix or suffix and the layer
+  /// exists, else the current layer. Never creates a layer.
+  /// </summary>
+  public static ObjectId GetObjectLayerId(
+    CivilDocument civilDoc,
+    Database database,
+    Transaction transaction,
+    string? layerName,
+    SettingsObjectLayerType objectType)
+  {
+    if (!string.IsNullOrWhiteSpace(layerName))
+    {
+      return GetLayerId(database, transaction, layerName);
+    }
+
+    var defaultName = SettingsDefault(() =>
+    {
+      var setting = civilDoc.Settings.DrawingSettings.ObjectLayerSettings.GetObjectLayerSetting(objectType);
+      // A prefix or suffix makes a per-object layer that Civil 3D would create; we never create layers.
+      return setting.Modifier == ObjectLayerModifierType.None ? setting.LayerName : null;
+    });
+    var layerTable = CivilObjectUtils.GetRequiredObject<LayerTable>(transaction, database.LayerTableId, OpenMode.ForRead);
+    return !string.IsNullOrWhiteSpace(defaultName) && layerTable.Has(defaultName)
+      ? layerTable[defaultName]
+      : database.Clayer;
+  }
+
+  /// <summary>
+  /// Reads one default from the drawing's Civil 3D settings, or null when the settings can't say (a settings object
+  /// that throws or an empty value): the caller then falls back to its older default.
+  /// </summary>
+  private static string? SettingsDefault(Func<string?> read)
+  {
+    try
+    {
+      var value = read();
+      return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+    catch (Exception)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>The name of the style a settings ObjectId points at, or null for none or an erased one.</summary>
+  private static string? StyleName(Transaction transaction, ObjectId styleId)
+  {
+    return styleId.IsNull || styleId.IsErased
+      ? null
+      : CivilObjectUtils.GetName(transaction.GetObject(styleId, OpenMode.ForRead));
   }
 
   /// <summary>The site named <paramref name="siteName"/> (ignoring case), or <c>ObjectId.Null</c> (no site, i.e.
@@ -90,45 +149,52 @@ public static class LookupUtils
   }
 
   // The style lookups below return the named style (a name that isn't there is refused), else with no name the
-  // collection's first style (see GetStyleId), unless their own comment says otherwise.
+  // drawing's settings default, else the collection's first style (see GetStyleId), unless their own comment says
+  // otherwise.
 
-  /// <summary>An alignment style by name, else the first.</summary>
+  /// <summary>An alignment style by name, else the drawing's default alignment style, else the first.</summary>
   public static ObjectId GetAlignmentStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.AlignmentStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.AlignmentStyles, transaction, styleName,
+      () => civilDoc.Settings.GetSettings<SettingsAlignment>().StyleSettings.AlignmentStyle.Value);
   }
 
-  /// <summary>A profile style by name, else the first.</summary>
+  /// <summary>A profile style by name, else the drawing's default profile style, else the first.</summary>
   public static ObjectId GetProfileStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.ProfileStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.ProfileStyles, transaction, styleName,
+      () => civilDoc.Settings.GetSettings<SettingsProfile>().StyleSettings.ProfileStyle.Value);
   }
 
-  /// <summary>A surface style by name, else the first.</summary>
+  /// <summary>A surface style by name, else the drawing's default surface style, else the first.</summary>
   public static ObjectId GetSurfaceStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.SurfaceStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.SurfaceStyles, transaction, styleName,
+      () => StyleName(transaction, civilDoc.Settings.GetSettings<SettingsSurface>().Styles.SurfaceStyleId.Value));
   }
 
-  /// <summary>An alignment label set style by name, else the first.</summary>
+  /// <summary>An alignment label set style by name, else the drawing's default alignment label set, else the first.</summary>
   public static ObjectId GetAlignmentLabelSetId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.LabelSetStyles.AlignmentLabelSetStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.LabelSetStyles.AlignmentLabelSetStyles, transaction, styleName,
+      () => civilDoc.Settings.GetSettings<SettingsAlignment>().StyleSettings.AlignmentLabelSet.Value);
   }
 
-  /// <summary>A profile label set style by name, else the first.</summary>
+  /// <summary>A profile label set style by name, else the drawing's default profile label set, else the first.</summary>
   public static ObjectId GetProfileLabelSetId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.LabelSetStyles.ProfileLabelSetStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.LabelSetStyles.ProfileLabelSetStyles, transaction, styleName,
+      () => civilDoc.Settings.GetSettings<SettingsProfile>().StyleSettings.ProfileLabelSet.Value);
   }
 
-  /// <summary>A profile view style by name, else the first; the collection is read by property name, and the result
-  /// is <c>ObjectId.Null</c> when the collection isn't there.</summary>
+  /// <summary>A profile view style by name, else the drawing's default profile view style, else the first; the
+  /// collection is read by property name, and the result is <c>ObjectId.Null</c> when the collection isn't there.</summary>
   public static ObjectId GetProfileViewStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
     var styles = CivilObjectUtils.GetPropertyValue<object>(civilDoc.Styles, "ProfileViewStyles");
     return styles != null
-      ? GetStyleId(styles, transaction, styleName)
+      ? GetStyleId(styles, transaction, styleName,
+        () => civilDoc.Settings.GetSettings<SettingsProfileView>().Styles.ProfileViewStyle.Value)
       : ObjectId.Null;
   }
 
@@ -143,6 +209,14 @@ public static class LookupUtils
     return GetStyleId(civilDoc.Styles.ProfileViewBandSetStyles, transaction, bandSetName);
   }
 
+  /// <summary>The band set for a new profile view when none is named: the drawing's default band set (Edit Feature
+  /// Settings, Profile View), else its first; <c>ObjectId.Null</c> when it has none.</summary>
+  public static ObjectId GetDefaultProfileViewBandSetId(CivilDocument civilDoc, Transaction transaction)
+  {
+    return GetStyleId(civilDoc.Styles.ProfileViewBandSetStyles, transaction, null,
+      () => civilDoc.Settings.GetSettings<SettingsProfileView>().Styles.ProfileViewBandStyle.Value);
+  }
+
   /// <summary>A parcel style by name, else the first.</summary>
   public static ObjectId GetParcelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
@@ -155,10 +229,11 @@ public static class LookupUtils
     return GetStyleId(civilDoc.Styles.LabelStyles.ParcelLabelStyles.AreaLabelStyles, transaction, styleName);
   }
 
-  /// <summary>A section view style by name, else the first.</summary>
+  /// <summary>A section view style by name, else the drawing's default section view style, else the first.</summary>
   public static ObjectId GetSectionViewStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
-    return GetStyleId(civilDoc.Styles.SectionViewStyles, transaction, styleName);
+    return GetStyleId(civilDoc.Styles.SectionViewStyles, transaction, styleName,
+      () => StyleName(transaction, civilDoc.Settings.GetSettings<SettingsSectionView>().Styles.SectionViewStyleId.Value));
   }
 
   /// <summary>A section view band set; <c>ObjectId.Null</c> (leave the bands) when none is named.</summary>
@@ -196,11 +271,28 @@ public static class LookupUtils
 
   /// <summary>
   /// The style in <paramref name="collection"/> whose name matches <paramref name="styleName"/> (case-insensitive).
-  /// With no name: the first style, or <c>ObjectId.Null</c> for an empty collection. A name that isn't there is
-  /// refused (<see cref="NotFound"/>).
+  /// With no name: the style <paramref name="settingsDefault"/> names (the drawing's Civil 3D settings) when it is in
+  /// the collection, else the first style, or <c>ObjectId.Null</c> for an empty collection. A name that isn't there
+  /// is refused (<see cref="NotFound"/>).
   /// </summary>
-  private static ObjectId GetStyleId(object collection, Transaction transaction, string? styleName)
+  private static ObjectId GetStyleId(object collection, Transaction transaction, string? styleName, Func<string?>? settingsDefault = null)
   {
+    if (string.IsNullOrWhiteSpace(styleName) && settingsDefault != null)
+    {
+      var defaultName = SettingsDefault(settingsDefault);
+      if (defaultName != null)
+      {
+        foreach (var objectId in EnumerateObjectIds(collection))
+        {
+          if (objectId != ObjectId.Null
+            && string.Equals(CivilObjectUtils.GetName(transaction.GetObject(objectId, OpenMode.ForRead)), defaultName, StringComparison.OrdinalIgnoreCase))
+          {
+            return objectId;
+          }
+        }
+      }
+    }
+
     var named = !string.IsNullOrWhiteSpace(styleName);
     var names = new List<string>();
 

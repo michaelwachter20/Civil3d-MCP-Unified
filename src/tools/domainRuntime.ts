@@ -3,7 +3,8 @@
  * into MCP tools and gives each call the same path:
  *
  *   resolveAction (exposure) -> inputSchema.parse -> (refusal of an `unsupported` action) -> approvalPolicy.enforce
- *     -> action.execute -> responseSchema.parse -> MCP result (text + structuredContent + resource link for big reports)
+ *     -> action.execute -> responseSchema.parse -> MCP result (text + structuredContent + resource link for big reports,
+ *        naming any arguments the action's schema dropped as `ignoredArguments`)
  *
  * plus a request id for the logs, MCP progress notifications, optional idempotency keys, and one error shape
  * (buildToolErrorResult) for everything a handler throws. toolManifest.ts calls captureDomainToolHandlers (for
@@ -198,6 +199,36 @@ export function takeImages(response: unknown): { result: unknown; images: Result
   return { result: { ...rest, imageCount: images.length }, images };
 }
 
+/** Arguments the runtime itself reads, not the action's schema. */
+const RUNTIME_ARGUMENTS = new Set(["action", "approvalToken", "idempotencyKey"]);
+
+/**
+ * The names of arguments the caller sent that the action's schema doesn't take. Zod drops unknown keys without a word,
+ * and a canonical tool's input lists every action's fields, so a name meant for one action reaches another unnoticed:
+ * `structureName` sent to add_structure (which takes `name`) made a structure with Civil 3D's default name. The
+ * answer names them (see withIgnoredArguments) so the caller can see what had no effect.
+ */
+export function ignoredArgumentNames(sent: unknown, parsed: unknown): string[] {
+  if (!isRecord(sent) || !isRecord(parsed)) return [];
+  return Object.keys(sent).filter((key) => !RUNTIME_ARGUMENTS.has(key) && sent[key] !== undefined && !(key in parsed));
+}
+
+/** An object answer with `ignoredArguments` added when any were ignored; other answers are returned unchanged. */
+export function withIgnoredArguments(result: unknown, ignored: string[]): unknown {
+  if (ignored.length === 0 || !isRecord(result)) return result;
+  return {
+    ...result,
+    ignoredArguments: {
+      names: ignored,
+      note: "These arguments are not used by this action and had no effect; check the action's inputs (civil3d_tools describe) for the right names.",
+    },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 /** Capabilities of an action that can change the drawing or write files from it (for the outcome advice). */
 const DRAWING_CHANGING_CAPABILITIES = new Set<ToolCapability>([
   "create", "edit", "delete", "manage", "generate", "export", "import",
@@ -302,6 +333,7 @@ async function executeExposure(
   }
 
   const parsedArgs = asInvalidInput(() => actionDefinition.inputSchema.parse(resolved.args));
+  const ignoredArguments = ignoredArgumentNames(resolved.args, parsedArgs);
   if (actionDefinition.unsupported !== undefined) {
     throw unsupportedActionError(actionDefinition);
   }
@@ -339,7 +371,8 @@ async function executeExposure(
       throw markExecuteFailure(withOutcome(error, "unknown"), actionDefinition);
     }
     // Pictures (civil3d_drawing view_image) travel as MCP image blocks, never inside the JSON text.
-    const { result: textResponse, images } = takeImages(validatedResponse);
+    const { result: imageless, images } = takeImages(validatedResponse);
+    const textResponse = withIgnoredArguments(imageless, ignoredArguments);
     const serializedResponse = JSON.stringify(textResponse, null, 2);
     const reportResource = maybeStoreReportResource(actionName, serializedResponse);
     const answer = fitAnswer(textResponse, serializedResponse, reportResource?.uri);

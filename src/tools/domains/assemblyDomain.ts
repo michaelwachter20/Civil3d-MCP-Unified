@@ -63,6 +63,7 @@ const canonicalAssemblyInputShape = {
   assemblyName: z.string().optional(),
   subassemblyType: z.string().optional(),
   side: z.enum(["Left", "Right", "Both"]).optional(),
+  attach: z.enum(["outer", "baseline"]).optional(),
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
   subassemblyName: z.string().optional(),
   delete: z.boolean().optional(),
@@ -91,14 +92,18 @@ const AssemblyCreateArgsSchema = z.object({
 
 /**
  * Imports a stock subassembly (`subassemblyType`, as Civil 3D's stock catalog names it) and attaches it to the
- * assembly; "Both" makes two, one per side. Each gets a unique name "<type>-<side>-<id>" and the given parameters.
- * The plugin refuses (and commits nothing) when the subassembly has no writable Side parameter.
+ * assembly; "Both" makes two, one per side. Like clicking the marker in Civil 3D, it hooks onto the outer top point
+ * of the last subassembly already on that side (a ditch after a lane); `attach: "baseline"` (or a side with none yet)
+ * starts a new group at the assembly's baseline point. Each is named "<type> - <side>" (" (2)" ... when taken) and
+ * gets the given parameters. The plugin refuses (and commits nothing) when the subassembly has no writable Side
+ * parameter.
  */
 const AssemblyCreateSubassemblyArgsSchema = z.object({
   action: z.literal("create_subassembly"),
   assemblyName: z.string(),
   subassemblyType: z.string(),
   side: z.enum(["Left", "Right", "Both"]),
+  attach: z.enum(["outer", "baseline"]).optional(),
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
 });
 
@@ -181,6 +186,7 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
           assemblyName: args.assemblyName,
           subassemblyType: args.subassemblyType,
           side: args.side,
+          attach: args.attach,
           parameters: args.parameters ?? {},
         }),
       ),
@@ -212,7 +218,7 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_assembly",
       displayName: "Civil 3D Assembly",
-      description: "Lists, inspects, creates, and edits Civil 3D assemblies and subassemblies through a single domain tool.",
+      description: "Lists, inspects, creates, and edits Civil 3D assemblies and subassemblies through a single domain tool. create_subassembly hooks a new subassembly onto the outer edge of the last one on that side (a ditch after a lane), like clicking the marker in Civil 3D; attach=baseline starts a new group at the assembly point instead.",
       inputShape: canonicalAssemblyInputShape,
       supportedActions: ["list", "get", "create", "create_subassembly", "edit"],
       resolveAction: (rawArgs) => ({
@@ -253,6 +259,7 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
         assemblyName: z.string(),
         subassemblyType: z.string(),
         side: z.enum(["Left", "Right", "Both"]),
+        attach: z.enum(["outer", "baseline"]).optional(),
         parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
       },
       supportedActions: ["create_subassembly"],
@@ -263,6 +270,7 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
           assemblyName: rawArgs.assemblyName,
           subassemblyType: rawArgs.subassemblyType,
           side: rawArgs.side,
+          attach: rawArgs.attach,
           parameters: rawArgs.parameters,
         },
       }),

@@ -20,7 +20,9 @@ namespace Civil3DMcpPlugin;
 /// that still leads to a live object. Modified and erased: the database's ObjectModified / ObjectErased events (they
 /// fire when objects close, which for a transaction is the commit), or for a preview the transaction's own write-opened
 /// objects. Tables, dictionaries, layout blocks and draw-order lists change whenever something is put into them; they are
-/// counted apart as bookkeeping so they don't hide the objects the write was about.
+/// counted apart as bookkeeping so they don't hide the objects the write was about. So are the parts of other objects
+/// (entities in block definitions and in the anonymous blocks of dimensions, tables and pipe parts, vertices,
+/// attributes), counted as <c>inside</c>.
 /// </summary>
 internal sealed class ScriptChangeList : IDisposable
 {
@@ -170,6 +172,9 @@ internal sealed class ScriptChangeList : IDisposable
     var changed = new Group();
     var removed = new Group();
     var bookkeeping = new SortedDictionary<string, int>(StringComparer.Ordinal);
+    var inside = new SortedDictionary<string, int>(StringComparer.Ordinal);
+    var ownerIsInside = new Dictionary<ObjectId, bool>();
+    bool Inside(ObjectId id, string className) => IsInsideObject(id, open, ownerIsInside, className, inside);
 
     var seedNow = _database.Handseed.Value;
     var scanEnd = Math.Min(seedNow, _firstNewHandle + MaxHandleScan);
@@ -178,7 +183,7 @@ internal sealed class ScriptChangeList : IDisposable
       try
       {
         if (!_database.TryGetObjectId(new Handle(value), out var id) || id.IsNull || id.IsErased) continue;
-        Add(added, id, open, items, bookkeeping, isNew: true);
+        Add(added, id, open, items, bookkeeping, isNew: true, Inside);
       }
       catch (Exception)
       {
@@ -186,8 +191,8 @@ internal sealed class ScriptChangeList : IDisposable
       }
     }
 
-    foreach (var id in modified) Add(changed, id, open, items, bookkeeping, isNew: false);
-    foreach (var id in erased) Add(removed, id, open, items, bookkeeping, isNew: false);
+    foreach (var id in modified) Add(changed, id, open, items, bookkeeping, isNew: false, Inside);
+    foreach (var id in erased) Add(removed, id, open, items, bookkeeping, isNew: false, Inside);
 
     var complete = !_overflow && seedNow <= scanEnd;
     return new Dictionary<string, object?>
@@ -197,14 +202,20 @@ internal sealed class ScriptChangeList : IDisposable
       ["modified"] = changed.ToJson(),
       ["erased"] = removed.ToJson(),
       ["bookkeeping"] = bookkeeping.Count > 0 ? bookkeeping : null,
+      // Parts of other objects (block definitions, the graphics Civil 3D and AutoCAD keep for dimensions, tables and
+      // pipe parts, polyline vertices, attributes), added, changed or erased with them: counted, not listed.
+      ["inside"] = inside.Count > 0 ? inside : null,
       ["complete"] = complete,
       ["note"] = complete ? null : "The write touched more objects than are listed; the counts may be short.",
     };
   }
 
   /// <summary>Counts the object by type; names it (handle, type, layer, name) while the group has room; tables,
-  /// dictionaries, layout blocks and draw-order lists that were only modified go to bookkeeping.</summary>
-  private void Add(Group group, ObjectId id, Func<ObjectId, DBObject?> open, int items, SortedDictionary<string, int> bookkeeping, bool isNew)
+  /// dictionaries, layout blocks and draw-order lists that were only modified, and new anonymous blocks (*D, *U, *T),
+  /// go to bookkeeping; parts of other objects go to <paramref name="inside"/>'s count instead.</summary>
+  private void Add(
+    Group group, ObjectId id, Func<ObjectId, DBObject?> open, int items, SortedDictionary<string, int> bookkeeping, bool isNew,
+    Func<ObjectId, string, bool> inside)
   {
     try
     {
@@ -212,6 +223,18 @@ internal sealed class ScriptChangeList : IDisposable
       var className = objectClass?.Name ?? "?";
       // Decided from the drawing class, so the (possibly many) modified objects needn't be opened.
       if (!isNew && IsBookkeeping(objectClass))
+      {
+        bookkeeping[className] = bookkeeping.TryGetValue(className, out var count) ? count + 1 : 1;
+        return;
+      }
+
+      if (IsDerived(objectClass, EntityClass) && inside(id, className))
+      {
+        return;
+      }
+
+      // A new anonymous block (the graphics of a dimension, table or pipe part) comes with its owner.
+      if (isNew && IsDerived(objectClass, BlockRecordClass) && TryOpen(open, id) is BlockTableRecord { IsAnonymous: true })
       {
         bookkeeping[className] = bookkeeping.TryGetValue(className, out var count) ? count + 1 : 1;
         return;
@@ -241,6 +264,57 @@ internal sealed class ScriptChangeList : IDisposable
   {
     ClassOf(typeof(SymbolTable)), ClassOf(typeof(DBDictionary)), ClassOf(typeof(DrawOrderTable)), ClassOf(typeof(BlockTableRecord)),
   });
+
+  private static readonly Lazy<Autodesk.AutoCAD.Runtime.RXClass?> EntityClass = new(() => ClassOf(typeof(AcEntity)));
+  private static readonly Lazy<Autodesk.AutoCAD.Runtime.RXClass?> BlockRecordClass = new(() => ClassOf(typeof(BlockTableRecord)));
+
+  private static bool IsDerived(Autodesk.AutoCAD.Runtime.RXClass? objectClass, Lazy<Autodesk.AutoCAD.Runtime.RXClass?> parent)
+  {
+    try
+    {
+      return objectClass != null && parent.Value != null && objectClass.IsDerivedFrom(parent.Value);
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  /// <summary>
+  /// True, after counting it in <paramref name="inside"/>, when the entity is a part of something else rather than an
+  /// object of its own: it belongs to a block that isn't a layout (a block definition, or the anonymous block AutoCAD
+  /// and Civil 3D keep a dimension's, table's or pipe part's graphics in), or to another object (a polyline's vertex, a
+  /// block reference's attribute, a sequence end). A live run listed 66 dimension lines "added" for a 7-dimension edit.
+  /// Owners are looked up once each.
+  /// </summary>
+  private bool IsInsideObject(
+    ObjectId id, Func<ObjectId, DBObject?> open, Dictionary<ObjectId, bool> ownerIsInside, string className, SortedDictionary<string, int> inside)
+  {
+    try
+    {
+      if (TryOpen(open, id) is not AcEntity entity) return false;
+      var ownerId = entity.OwnerId;
+      if (!ownerIsInside.TryGetValue(ownerId, out var isInside))
+      {
+        isInside = TryOpen(open, ownerId) switch
+        {
+          BlockTableRecord block => !block.IsLayout,
+          null => false,
+          _ => true,
+        };
+        ownerIsInside[ownerId] = isInside;
+      }
+
+      if (!isInside) return false;
+      var type = TypeName(className, entity);
+      inside[type] = inside.TryGetValue(type, out var count) ? count + 1 : 1;
+      return true;
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
 
   private static Autodesk.AutoCAD.Runtime.RXClass? ClassOf(Type type)
   {

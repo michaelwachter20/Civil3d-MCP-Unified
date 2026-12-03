@@ -12,6 +12,7 @@ using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.DatabaseServices;
+using Autodesk.Civil.Settings;
 
 namespace Civil3DMcpPlugin;
 
@@ -26,9 +27,11 @@ public static class ProfileEditCommands
 
   /// <summary>
   /// profileAddPvi (changes the drawing, one undo step): adds a PVI at <c>station</c> and <c>elevation</c> to profile
-  /// <c>profileName</c> of <c>alignmentName</c> (all required). Returns the values and success. Throws
+  /// <c>profileName</c> of <c>alignmentName</c> (all required). A station before the profile's first PVI is added by
+  /// prepending a fixed tangent to it (Civil 3D's AddPVI refuses those). Returns the values, success, and a note for
+  /// the first PVI of an empty profile (it shows once a second one makes a tangent). Throws
   /// CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment or profile, CIVIL3D.INVALID_INPUT for a station off the
-  /// alignment, CIVIL3D.CONFLICT when a PVI is already within 0.001 of the station.
+  /// alignment or one Civil 3D refuses, CIVIL3D.CONFLICT when a PVI is already within 0.001 of the station.
   /// </summary>
   public static Task<object?> AddPviAsync(JsonObject? parameters)
   {
@@ -42,17 +45,42 @@ public static class ProfileEditCommands
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
 
-      // Civil 3D says only "Value does not fall within the expected range" for both of these.
+      // Civil 3D says only "Value does not fall within the expected range" for all of these.
       AlignmentCommands.RequireStation(alignment, station);
-      foreach (ProfilePVI pvi in profile.PVIs)
+      foreach (var (pviStation, pviElevation) in PviPoints(profile))
       {
-        if (Math.Abs(pvi.RawStation - station) < 0.001)
+        if (Math.Abs(pviStation - station) < 0.001)
         {
-          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Profile '{profile.Name}' already has a PVI at station {station}, elevation {pvi.Elevation}.");
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Profile '{profile.Name}' already has a PVI at station {pviStation}, elevation {pviElevation}.");
         }
       }
 
-      profile.PVIs.AddPVI(station, elevation);
+      var hasGeometry = profile.Entities.Count > 0;
+      string? note = null;
+      try
+      {
+        if (hasGeometry && station < profile.StartingStation)
+        {
+          // AddPVI only inserts between or after PVIs; a tangent to the first PVI extends the profile backwards.
+          profile.Entities.AddFixedTangent(
+            new Point2d(station, elevation),
+            new Point2d(profile.StartingStation, profile.ElevationAt(profile.StartingStation)));
+        }
+        else
+        {
+          profile.PVIs.AddPVI(station, elevation);
+          if (!hasGeometry && profile.Entities.Count == 0)
+          {
+            note = "This is the profile's first PVI: Civil 3D keeps it but lists it (and draws the profile) only once a second PVI makes a tangent.";
+          }
+        }
+      }
+      catch (ArgumentException exception)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Civil 3D refused a PVI at station {station}, elevation {elevation} on profile '{profile.Name}' ({exception.Message}). "
+          + $"The profile runs from {profile.StartingStation} to {profile.EndingStation}; a PVI may already be at that station.");
+      }
 
       return new Dictionary<string, object?>
       {
@@ -61,8 +89,41 @@ public static class ProfileEditCommands
         ["station"] = station,
         ["elevation"] = elevation,
         ["success"] = true,
+        ["note"] = note,
       };
     });
+  }
+
+  /// <summary>
+  /// The profile's PVIs as (station, elevation): <c>Profile.PVIs</c> plus the two ends of its geometry. Right after a
+  /// change made in an earlier request the PVIs collection can lag behind (the PVI at the start was missing), while
+  /// the entities are current; interior entity ends are left out, since a curve's ends (BVC/EVC) aren't PVIs.
+  /// Also includes a lone first PVI, which has no entity yet.
+  /// </summary>
+  private static List<(double Station, double Elevation)> PviPoints(Profile profile)
+  {
+    var points = new List<(double Station, double Elevation)>();
+    void Add(double station, double elevation)
+    {
+      if (!points.Any(point => Math.Abs(point.Station - station) < 0.001))
+      {
+        points.Add((station, elevation));
+      }
+    }
+
+    var entities = profile.Entities.Cast<ProfileEntity>().OrderBy(entity => entity.StartStation).ToList();
+    if (entities.Count > 0)
+    {
+      Add(entities[0].StartStation, entities[0].StartElevation);
+      Add(entities[^1].EndStation, entities[^1].EndElevation);
+    }
+
+    foreach (ProfilePVI pvi in profile.PVIs)
+    {
+      Add(pvi.RawStation, pvi.Elevation);
+    }
+
+    return points;
   }
 
   // ─── profileDeletePvi ─────────────────────────────────────────────────────
@@ -321,10 +382,11 @@ public static class ProfileEditCommands
 
   /// <summary>
   /// profileViewCreate (changes the drawing, one undo step): a profile view <c>profileViewName</c> of
-  /// <c>alignmentName</c> at <c>insertX</c>/<c>insertY</c> (all required), with optional <c>style</c> and
-  /// <c>bandSet</c> (default: the drawing's first band set). Returns profileViewName, handle, alignmentName and the
-  /// insertion point. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, style or band set,
-  /// CIVIL3D.INVALID_INPUT when no band set is named and the drawing has none.
+  /// <c>alignmentName</c> at <c>insertX</c>/<c>insertY</c> (all required), with optional <c>style</c>,
+  /// <c>bandSet</c> and <c>layer</c> (defaults: the drawing's Civil 3D settings, as LookupUtils gives them; for the
+  /// band set its default, else the first). Returns profileViewName, handle, alignmentName and the insertion point.
+  /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, style, band set or layer, CIVIL3D.INVALID_INPUT when
+  /// no band set is named and the drawing has none.
   /// </summary>
   public static Task<object?> ProfileViewCreateAsync(JsonObject? parameters)
   {
@@ -341,9 +403,10 @@ public static class ProfileEditCommands
       var styleId = LookupUtils.GetProfileViewStyleId(
         civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "style"));
       var bandSetName = PluginRuntime.GetOptionalString(parameters, "bandSet");
-      // With no band set named, the drawing's first one; a drawing with none can't make a profile view this way.
+      // With no band set named, the drawing's default one (else its first); a drawing with none can't make a
+      // profile view this way.
       var bandSetId = string.IsNullOrWhiteSpace(bandSetName)
-        ? civilDoc.Styles.ProfileViewBandSetStyles.Cast<ObjectId>().FirstOrDefault()
+        ? LookupUtils.GetDefaultProfileViewBandSetId(civilDoc, transaction)
         : LookupUtils.GetProfileViewBandSetId(civilDoc, transaction, bandSetName);
       if (bandSetId.IsNull)
       {
@@ -352,8 +415,13 @@ public static class ProfileEditCommands
           "The drawing has no profile view band set styles, so no band set could be chosen. Import or create a band set style (e.g. from the drawing's template) and pass its name as bandSet.");
       }
 
+      // Read before creating, so an unknown layer is refused before anything is made. ProfileView.Create itself
+      // puts the view on the current layer, not the drawing's profile view layer.
+      var layerId = LookupUtils.GetObjectLayerId(
+        civilDoc, database, transaction, PluginRuntime.GetOptionalString(parameters, "layer"), SettingsObjectLayerType.ProfileView);
       var pvId = ProfileView.Create(alignment.ObjectId, insertionPoint, profileViewName, bandSetId, styleId);
-      var profileView = CivilObjectUtils.GetRequiredObject<ProfileView>(transaction, pvId, OpenMode.ForRead);
+      var profileView = CivilObjectUtils.GetRequiredObject<ProfileView>(transaction, pvId, OpenMode.ForWrite);
+      profileView.LayerId = layerId;
 
       return new Dictionary<string, object?>
       {

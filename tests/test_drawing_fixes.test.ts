@@ -1,0 +1,118 @@
+// Guards the fixes found by building the "test everything" drawing live (2026-12-03): arguments an action doesn't take
+// are named in the answer instead of silently dropped, add_structure/add_pipe take the names their get_* actions use,
+// create tools fall back to the drawing's own Civil 3D defaults (styles, object layers) instead of the first style,
+// add_pvi handles the start of a profile, and create_subassembly hooks onto the previous subassembly. Plugin parts are
+// checked as source text (no Civil 3D); the TypeScript parts run.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { captureDomainToolHandlers, ignoredArgumentNames, withIgnoredArguments, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
+import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
+import { PIPE_DOMAIN_DEFINITION } from "../src/tools/domains/pipeDomain.js";
+import { ASSEMBLY_DOMAIN_DEFINITION } from "../src/tools/domains/assemblyDomain.js";
+import { PROFILE_DOMAIN_DEFINITION } from "../src/tools/domains/profileDomain.js";
+
+const PLUGIN_FOLDER = join(import.meta.dirname, "..", "Civil3D-MCP-Plugin");
+const plugin = (file: string) => readFileSync(join(PLUGIN_FOLDER, file), "utf8");
+
+describe("arguments an action doesn't take are named, not silently dropped", () => {
+  it("lists the unknown names and leaves out the runtime's own and undefined ones", () => {
+    const sent = { action: "add", name: "a", structureName: "MH-1", approvalToken: "t", idempotencyKey: "k", extra: undefined };
+    expect(ignoredArgumentNames(sent, { action: "add", name: "a" })).toEqual(["structureName"]);
+    expect(ignoredArgumentNames(sent, "not an object")).toEqual([]);
+  });
+
+  it("adds them to an object answer only", () => {
+    expect(withIgnoredArguments({ ok: 1 }, [])).toEqual({ ok: 1 });
+    expect(withIgnoredArguments([1], ["x"])).toEqual([1]);
+    expect(withIgnoredArguments({ ok: 1 }, ["x"])).toMatchObject({ ok: 1, ignoredArguments: { names: ["x"] } });
+  });
+
+  it("reports them in a real call's answer", async () => {
+    const definition: DomainToolDefinition = {
+      domain: "drawing",
+      actions: {
+        add: {
+          action: "add", inputSchema: z.object({ action: z.literal("add"), name: z.string().optional() }), capabilities: ["query"],
+          requiresActiveDrawing: false, safeForRetry: true,
+          execute: async (args) => ({ named: args.name ?? null }),
+        },
+      },
+      exposures: [{
+        toolName: "test_ignored_arguments", displayName: "t", description: "t", inputShape: {}, supportedActions: ["add"],
+        resolveAction: (raw) => ({ action: "add", args: raw }),
+      }],
+    };
+    captureDomainToolHandlers(definition);
+    const result = await getToolHandler("test_ignored_arguments")!({ action: "add", structureName: "MH-1" }) as {
+      structuredContent: { result: { named: string | null; ignoredArguments?: { names: string[] } } };
+    };
+    expect(result.structuredContent.result.named).toBeNull();
+    expect(result.structuredContent.result.ignoredArguments?.names).toEqual(["structureName"]);
+  });
+});
+
+describe("pipe actions take the names their get_* actions use", () => {
+  it("add_structure takes structureName and add_pipe takes pipeName", () => {
+    const structure = PIPE_DOMAIN_DEFINITION.actions.add_structure.inputSchema as z.ZodTypeAny;
+    expect(structure.parse({ action: "add_structure", networkName: "N", x: 0, y: 0, partName: "P", structureName: "MH-1" }))
+      .toMatchObject({ structureName: "MH-1" });
+    const pipe = PIPE_DOMAIN_DEFINITION.actions.add_pipe.inputSchema as z.ZodTypeAny;
+    expect(pipe.parse({ action: "add_pipe", networkName: "N", startStructure: "A", endStructure: "B", partName: "P", pipeName: "P-1" }))
+      .toMatchObject({ pipeName: "P-1" });
+  });
+
+  it("says add_structure's sumpDepth is the rim-to-sump height", () => {
+    const structure = PIPE_DOMAIN_DEFINITION.actions.add_structure.inputSchema as z.ZodObject<z.ZodRawShape>;
+    expect(structure.shape.sumpDepth.description).toContain("rim down to the sump");
+  });
+});
+
+describe("create tools use the drawing's Civil 3D defaults", () => {
+  it("looks up the settings' default style before the first one", () => {
+    const code = plugin("LookupUtils.cs");
+    expect(code).toContain("SettingsAlignment>().StyleSettings.AlignmentStyle.Value");
+    expect(code).toContain("SettingsProfile>().StyleSettings.ProfileStyle.Value");
+    expect(code).toContain("SettingsProfileView>().Styles.ProfileViewStyle.Value");
+    expect(code).toContain("SettingsSurface>().Styles.SurfaceStyleId.Value");
+    expect(code).toContain("SettingsSectionView>().Styles.SectionViewStyleId.Value");
+    expect(code).toContain("public static ObjectId GetObjectLayerId(");
+    // A missing default layer is never created: the current layer is used instead.
+    expect(code).toContain(": database.Clayer;");
+  });
+
+  it("puts new alignments, profiles and profile views on the drawing's object layers", () => {
+    expect(plugin("AlignmentCommands.cs")).toContain("SettingsObjectLayerType.Alignment");
+    expect(plugin("ProfileCommands.cs").match(/SettingsObjectLayerType\.Profile\)/g)?.length).toBe(2);
+    expect(plugin("ProfileEditCommands.cs")).toContain("SettingsObjectLayerType.ProfileView");
+    expect(plugin("ProfileEditCommands.cs")).toContain("GetDefaultProfileViewBandSetId");
+    const viewCreate = PROFILE_DOMAIN_DEFINITION.actions.view_create.inputSchema as z.ZodTypeAny;
+    expect(viewCreate.parse({ action: "view_create", alignmentName: "A", profileViewName: "V", insertX: 0, insertY: 0, layer: "L" }))
+      .toMatchObject({ layer: "L" });
+  });
+});
+
+describe("add_pvi handles the ends of a profile", () => {
+  it("prepends before the first PVI and checks duplicates against the geometry's ends", () => {
+    const code = plugin("ProfileEditCommands.cs");
+    expect(code).toContain("profile.Entities.AddFixedTangent(");
+    expect(code).toContain("PviPoints(profile)");
+    expect(code).toContain("catch (ArgumentException exception)");
+  });
+});
+
+describe("create_subassembly hooks onto the previous subassembly", () => {
+  it("attaches to the outer point by default and names readably", () => {
+    const code = plugin("AssemblyCreationCommands.cs");
+    expect(code).toContain("assembly.AddSubassembly(subassemblyId, hook.Value.Point);");
+    expect(code).toContain("OuterHookPoint(assembly, transaction, sideValue)");
+    expect(code).not.toContain("Guid.NewGuid()");
+    const schema = ASSEMBLY_DOMAIN_DEFINITION.actions.create_subassembly.inputSchema as z.ZodTypeAny;
+    expect(schema.parse({ action: "create_subassembly", assemblyName: "A", subassemblyType: "BasicLane", side: "Both", attach: "baseline" }))
+      .toMatchObject({ attach: "baseline" });
+    expect(() => schema.parse({ action: "create_subassembly", assemblyName: "A", subassemblyType: "BasicLane", side: "Both", attach: "x" }))
+      .toThrow();
+  });
+});

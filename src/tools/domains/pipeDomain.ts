@@ -33,6 +33,13 @@ const OptionalPoint3DSchema = z.object({
   z: z.number().optional().default(0),
 });
 
+/**
+ * add_structure's sumpDepth is the structure's height from rim to sump (RimToSumpHeight), not Civil 3D's "Sump Depth"
+ * (below the lowest pipe): a caller who meant the latter made a 1 ft deep manhole.
+ */
+const STRUCTURE_DEPTH_NOTE =
+  "add_structure: depth from the rim down to the sump (the structure's height, e.g. 8), not Civil 3D's sump depth below the lowest pipe.";
+
 const PipeFlowSchema = z.object({
   pipeName: z.string(),
   designFlow: z.number().positive(),
@@ -99,7 +106,7 @@ const canonicalPipeInputShape = {
   x: z.number().optional(),
   y: z.number().optional(),
   rimElevation: z.number().optional(),
-  sumpDepth: z.number().optional(),
+  sumpDepth: z.number().optional().describe(STRUCTURE_DEPTH_NOTE),
   tailwaterElevation: z.number().optional(),
   designFlow: z.number().optional(),
   manningsN: z.number().positive().optional(),
@@ -162,6 +169,8 @@ const PipeAddPipeArgsSchema = z.object({
   endStructure: z.string().optional(),
   partName: z.string(),
   name: z.string().optional(),
+  /** The same as name: get_pipe calls it pipeName, so a caller naturally passes that here too. */
+  pipeName: z.string().optional(),
   diameter: z.number().optional(),
 }).superRefine((value, ctx) => {
   if (!value.startPoint && !value.startStructure) {
@@ -178,8 +187,10 @@ const PipeAddStructureArgsSchema = z.object({
   y: z.number(),
   partName: z.string(),
   name: z.string().optional(),
+  /** The same as name: get_structure calls it structureName, so a caller naturally passes that here too. */
+  structureName: z.string().optional(),
   rimElevation: z.number().optional(),
-  sumpDepth: z.number().optional(),
+  sumpDepth: z.number().optional().describe(STRUCTURE_DEPTH_NOTE),
 });
 const PipeCatalogListArgsSchema = z.object({ action: z.literal("catalog_list"), partsList: z.string().optional() });
 const PipeCalculateHglArgsSchema = z.object({
@@ -573,7 +584,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         startStructure: args.startStructure,
         endStructure: args.endStructure,
         partName: args.partName,
-        name: args.name,
+        name: args.name ?? args.pipeName,
         diameter: args.diameter,
       })),
     },
@@ -590,7 +601,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         x: args.x,
         y: args.y,
         partName: args.partName,
-        name: args.name,
+        name: args.name ?? args.structureName,
         rimElevation: args.rimElevation,
         sumpDepth: args.sumpDepth,
       })),

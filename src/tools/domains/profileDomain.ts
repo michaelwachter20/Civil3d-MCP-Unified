@@ -222,6 +222,7 @@ const ProfileViewCreateArgsSchema = z.object({
   insertY: z.number(),
   style: z.string().optional(),
   bandSet: z.string().optional(),
+  layer: z.string().optional(),
 });
 
 const ProfileViewBandSetArgsSchema = z.object({
@@ -610,6 +611,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           insertY: args.insertY,
           style: args.style,
           bandSet: args.bandSet,
+          layer: args.layer,
         }),
       ),
     },

@@ -138,10 +138,13 @@ public static class AssemblyCreationCommands
   /// <summary>
   /// createSubassembly: imports stock subassembly <c>subassemblyType</c> (e.g. BasicLane or Subassembly.BasicLane) on
   /// <c>side</c> Left, Right or Both (one per side) and attaches it to assembly <c>assemblyName</c> (all required).
-  /// Optional <c>parameters</c> object sets its stock parameters (Width, Slope...). Each gets a unique generated
-  /// name. Changes the drawing. Throws CIVIL3D.INVALID_INPUT for a bad side or a parameter the subassembly doesn't
-  /// have (message lists its parameters), CIVIL3D.API_ERROR when it has no Side parameter, CIVIL3D.OBJECT_NOT_FOUND
-  /// for an unknown assembly.
+  /// Like clicking the marker in Civil 3D, it hooks onto the outer top point of the last subassembly already on that
+  /// side (a ditch after a lane), or to the assembly's baseline point when that side has none or <c>attach</c> is
+  /// "baseline". Optional <c>parameters</c> object sets its stock parameters (Width, Slope...). Each is named
+  /// "&lt;type&gt; - &lt;side&gt;" (with " (2)", " (3)" ... when taken). Changes the drawing. Returns each one's name, handle,
+  /// side and what it was attached to. Throws CIVIL3D.INVALID_INPUT for a bad side or attach, or a parameter the
+  /// subassembly doesn't have (message lists its parameters), CIVIL3D.API_ERROR when it has no Side parameter,
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown assembly.
   /// </summary>
   public static Task<object?> CreateSubassemblyAsync(JsonObject? parameters)
   {
@@ -150,6 +153,9 @@ public static class AssemblyCreationCommands
     var side = PluginRuntime.GetRequiredString(parameters, "side");
     if (!new[] { "Left", "Right", "Both" }.Contains(side, StringComparer.OrdinalIgnoreCase))
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "side must be Left, Right, or Both.");
+    var attach = PluginRuntime.GetOptionalString(parameters, "attach") ?? "outer";
+    if (!new[] { "outer", "baseline" }.Contains(attach, StringComparer.OrdinalIgnoreCase))
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "attach must be outer (the default: after the last subassembly on that side) or baseline.");
 
     var subParams = ReadParameters(parameters?["parameters"] as JsonObject);
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -162,7 +168,13 @@ public static class AssemblyCreationCommands
 
       foreach (var requestedSide in requestedSides)
       {
-        var subassemblyName = $"{subassemblyType}-{requestedSide}-{Guid.NewGuid():N}";
+        var sideValue = requestedSide.Equals("Left", StringComparison.OrdinalIgnoreCase) ? SideLeft : SideRight;
+        // Found before the new one is added, so it isn't its own hook.
+        var hook = attach.Equals("outer", StringComparison.OrdinalIgnoreCase)
+          ? OuterHookPoint(assembly, transaction, sideValue)
+          : null;
+        var shortType = subassemblyType.Contains('.') ? subassemblyType[(subassemblyType.LastIndexOf('.') + 1)..] : subassemblyType;
+        var subassemblyName = UniqueSubassemblyName(civilDoc, transaction, $"{shortType} - {(sideValue == SideLeft ? "Left" : "Right")}");
         // The stock catalog's macros are "Subassembly.BasicLane"; the short name is what people write.
         var macro = subassemblyType.Contains('.') ? subassemblyType : "Subassembly." + subassemblyType;
         var subassemblyId = civilDoc.SubassemblyCollection.ImportStockSubassembly(
@@ -178,7 +190,7 @@ public static class AssemblyCreationCommands
             $"Stock subassembly '{subassemblyType}' has no Side parameter. No implicit side was assumed.");
         }
 
-        sideParameter.Value = requestedSide.Equals("Left", StringComparison.OrdinalIgnoreCase) ? SideLeft : SideRight;
+        sideParameter.Value = sideValue;
         var unknown = subParams.Keys.Except(ApplySubassemblyParameters(subassembly, subParams), StringComparer.OrdinalIgnoreCase).ToList();
         if (unknown.Count > 0)
         {
@@ -186,13 +198,24 @@ public static class AssemblyCreationCommands
             $"Stock subassembly '{subassemblyType}' has no parameter {string.Join(", ", unknown)}. Its parameters: {string.Join(", ", ParameterValues(subassembly).Keys)}.");
         }
 
-        assembly.AddSubassembly(subassemblyId);
+        string attachedTo;
+        if (hook != null)
+        {
+          assembly.AddSubassembly(subassemblyId, hook.Value.Point);
+          attachedTo = $"{hook.Value.Owner}, point {hook.Value.Point.Index} (offset {hook.Value.Point.Offset:0.###})";
+        }
+        else
+        {
+          assembly.AddSubassembly(subassemblyId);
+          attachedTo = "the assembly's baseline point (a new group)";
+        }
 
         created.Add(new Dictionary<string, object?>
         {
           ["name"] = CivilObjectUtils.GetName(subassembly) ?? subassemblyName,
           ["handle"] = CivilObjectUtils.GetHandle(subassembly),
-          ["side"] = requestedSide,
+          ["side"] = sideValue == SideLeft ? "Left" : "Right",
+          ["attachedTo"] = attachedTo,
         });
       }
 
@@ -204,6 +227,67 @@ public static class AssemblyCreationCommands
         ["added"] = true,
       };
     });
+  }
+
+  /// <summary>
+  /// The point a new subassembly on side <paramref name="sideValue"/> hooks onto, as Civil 3D's own "click the marker"
+  /// does: the outermost point (smallest offset on the left, largest on the right; the higher one on a tie, so the top
+  /// of a lane, not its subbase) of the last subassembly on that side, walking back along the chain past ones that
+  /// have no points yet (a side slope draws its points only once it has a target). Null when the side has none: the
+  /// caller then starts a new group at the baseline point.
+  /// </summary>
+  private static (Autodesk.Civil.DatabaseServices.Point Point, string Owner)? OuterHookPoint(Assembly assembly, Transaction transaction, int sideValue)
+  {
+    (Autodesk.Civil.DatabaseServices.Point Point, string Owner)? found = null;
+    foreach (AssemblyGroup group in assembly.Groups)
+    {
+      foreach (ObjectId subassemblyId in group.GetSubassemblyIds())
+      {
+        var subassembly = CivilObjectUtils.GetRequiredObject<Subassembly>(transaction, subassemblyId, OpenMode.ForRead);
+        if (subassembly.ParamsLong.FirstOrDefault(parameter => parameter.Key == "Side")?.Value != sideValue)
+        {
+          continue;
+        }
+
+        var points = subassembly.Points.Cast<Autodesk.Civil.DatabaseServices.Point>().ToList();
+        if (points.Count == 0)
+        {
+          continue;
+        }
+
+        var outer = sideValue == SideLeft
+          ? points.OrderBy(point => point.Offset).ThenByDescending(point => point.Elevation).First()
+          : points.OrderByDescending(point => point.Offset).ThenByDescending(point => point.Elevation).First();
+        found = (outer, subassembly.Name);
+      }
+    }
+
+    return found;
+  }
+
+  /// <summary><paramref name="baseName"/> if no subassembly in the drawing has it, else the first free
+  /// "<paramref name="baseName"/> (2)", "(3)", ... (names are unique per drawing).</summary>
+  private static string UniqueSubassemblyName(CivilDocument civilDoc, Transaction transaction, string baseName)
+  {
+    var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (ObjectId subassemblyId in civilDoc.SubassemblyCollection)
+    {
+      taken.Add(CivilObjectUtils.GetRequiredObject<Subassembly>(transaction, subassemblyId, OpenMode.ForRead).Name);
+    }
+
+    if (!taken.Contains(baseName))
+    {
+      return baseName;
+    }
+
+    for (var number = 2; ; number++)
+    {
+      var candidate = $"{baseName} ({number})";
+      if (!taken.Contains(candidate))
+      {
+        return candidate;
+      }
+    }
   }
 
   /// <summary>

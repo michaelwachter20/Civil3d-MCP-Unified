@@ -251,7 +251,12 @@ export class ApprovalPolicyService {
       grant.action !== target.action ||
       grant.parametersHash !== hashParameters(parameters)
     ) {
-      throw new ApprovalValidationError("Approval token does not match this tool action and its parameters.");
+      // The token was already taken out above, so it can't be probed with other parameters: say so, and that every
+      // argument counts (a live retry that added changeItems was refused, and the bare retry then found the token gone).
+      throw new ApprovalValidationError(
+        "Approval token does not match this tool action and its parameters, and is now used up. Nothing was run. " +
+        "Request a new approval with exactly the arguments you will send (every argument counts, e.g. changeItems or timeoutSeconds).",
+      );
     }
 
     const activeDrawingFingerprint = await this.fingerprintFor(target);

@@ -27,7 +27,8 @@ internal static class ScriptCompileHints
   /// <summary>
   /// The hints for <paramref name="errors"/> of <paramref name="compilation"/>, at most eight, each once. CS1061 and
   /// CS0117 (no such member) give the closest members; CS0246 and CS0103 (no such type or name) give the namespaces
-  /// that declare a public type of that name. Empty when there is nothing useful to say.
+  /// that declare a public type of that name; CS0118 (a namespace used as a type) gives the type's full name. Empty
+  /// when there is nothing useful to say.
   /// </summary>
   public static IReadOnlyList<string> For(Compilation compilation, IEnumerable<Diagnostic> errors)
   {
@@ -41,6 +42,7 @@ internal static class ScriptCompileHints
         {
           "CS1061" or "CS0117" => MissingMember(compilation, error),
           "CS0246" or "CS0103" => MissingType(compilation, error),
+          "CS0118" => NamespaceUsedAsType(compilation, error),
           _ => null,
         };
         if (hint != null && !hints.Contains(hint)) hints.Add(hint);
@@ -109,6 +111,36 @@ internal static class ScriptCompileHints
     if (namespaces.Count == 0) return ClosestTypeNames(compilation, name);
     return $"'{name}' is a type in {string.Join(", ", namespaces.Take(MaxNamespaces))}: write the full name " +
       $"({namespaces[0]}.{name}) or add `using {namespaces[0]};` at the top.";
+  }
+
+  /// <summary>
+  /// "'Subassembly' is also a namespace: write Autodesk.Civil.DatabaseServices.Subassembly ..." for CS0118, a type name
+  /// that an imported namespace of the same name hides (Autodesk.Civil has a Subassembly namespace).
+  /// </summary>
+  private static string? NamespaceUsedAsType(Compilation compilation, Diagnostic error)
+  {
+    var tree = error.Location.SourceTree;
+    if (tree == null) return null;
+    var name = tree.GetRoot()
+      .FindNode(error.Location.SourceSpan, getInnermostNodeForTie: true)
+      .AncestorsAndSelf()
+      .OfType<SimpleNameSyntax>()
+      .FirstOrDefault()?
+      .Identifier.ValueText;
+    if (string.IsNullOrEmpty(name)) return null;
+
+    var namespaces = new List<string>();
+    foreach (var root in NamespaceRoots)
+    {
+      var rootSymbol = compilation.GlobalNamespace.GetNamespaceMembers().FirstOrDefault(ns => ns.Name == root);
+      if (rootSymbol != null) CollectNamespacesDeclaring(rootSymbol, name, namespaces);
+      if (namespaces.Count >= MaxNamespaces) break;
+    }
+
+    if (namespaces.Count == 0) return null;
+    var full = $"{namespaces[0]}.{name}";
+    return $"'{name}' is also a namespace, which hides the type: write the full name ({full}) or add an alias at the " +
+      $"top, e.g. `using {name}Type = {full};`.";
   }
 
   /// <summary>

@@ -90,6 +90,28 @@ internal static class ScriptToolChecks
     Assert(hints.Any(hint => hint.Contains("System.Text")), $"No namespace hint for StringBuilder: {string.Join(" | ", hints)}");
     Assert(ScriptCompileHints.Distance("StationOfset", "StationOffset") == 1, "One missing letter isn't one edit.");
     Assert(ScriptCompileHints.Distance("Elevaiton", "Elevation") == 1, "Two swapped letters aren't one edit.");
+    NamespaceHidingATypeGetsItsFullName();
+  }
+
+  /// <summary>Civil 3D's stock subassemblies live in a top-level namespace "Subassembly", which hides the type
+  /// Autodesk.Civil.DatabaseServices.Subassembly (CS0118 in a live script); the hint gives the full name.</summary>
+  private static void NamespaceHidingATypeGetsItsFullName()
+  {
+    const string source = """
+      namespace Subassembly { public class BasicLane { } }
+      namespace Autodesk.Civil.DatabaseServices { public class Subassembly { public string Name = ""; } }
+      """;
+    const string usage = """
+      using Autodesk.Civil.DatabaseServices;
+      internal static class Use { internal static string Name(object o) => ((Subassembly)o).Name; }
+      """;
+    var compilation = CSharpCompilation.Create("hide", new[] { CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText(usage) },
+      new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) },
+      new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+    Assert(errors.Any(e => e.Id == "CS0118"), $"The clash didn't give CS0118: {string.Join(" | ", errors.Select(e => e.Id))}");
+    var hints = ScriptCompileHints.For(compilation, errors);
+    Assert(hints.Any(hint => hint.Contains("Autodesk.Civil.DatabaseServices.Subassembly")), $"No full-name hint: {string.Join(" | ", hints)}");
   }
 
   private static void ApiLookupNamesTypesAndMembers()
