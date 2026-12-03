@@ -256,7 +256,7 @@ export class ApprovalPolicyService {
 
     const activeDrawingFingerprint = await this.fingerprintFor(target);
     if (grant.drawingFingerprint !== activeDrawingFingerprint) {
-      throw new ApprovalValidationError("The active drawing changed after approval. Request approval for the current drawing.");
+      throw new ApprovalValidationError("The active drawing or Civil 3D session changed after approval (another drawing, an edit in this one, or another session chosen with civil3d_session). Nothing was run; request approval again for the current drawing and session.");
     }
   }
 }
