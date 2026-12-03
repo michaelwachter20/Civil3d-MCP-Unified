@@ -417,6 +417,9 @@ try
   // Safety fixes: no exports into the shared folder, held folder locks, temporary copies, strict point numbers (SafetyFixChecks.cs).
   SafetyFixChecks.Run(testRoot, allowedRoot);
 
+// Script tools: await refusal, compile hints, API lookup, backup copies (ScriptToolChecks.cs).
+ScriptToolChecks.Run(testRoot);
+
   Console.WriteLine("P1 disconnect cancellation, P2 filesystem/JSON-RPC, P4 bounded-job, UTF-8 request, point text, pipe arithmetic, station and point creation checks passed.");
 }
 finally

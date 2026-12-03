@@ -216,6 +216,50 @@ internal static class FileBoundary
     }
   }
 
+  /// <summary>
+  /// Copies <paramref name="sourcePath"/> (read only, shared with Civil 3D, which may hold the file open) to a
+  /// bare-named file inside a plugin-owned <paramref name="directory"/>, never replacing a file that exists: the copy
+  /// goes to a hidden temp name first and is moved into place, with the directory held open against swaps. The copy keeps
+  /// the source's last-write time, so a later caller can tell whether the source changed since. For WriteSafety's
+  /// drawing backups. CIVIL3D.CONFLICT when the target exists, CIVIL3D.FILE_IO_ERROR when the copy fails.
+  /// </summary>
+  public static string CopyFileIntoDirectoryAtomic(string sourcePath, string directory, string fileName)
+  {
+    var path = ResolveFileWithinDirectory(directory, fileName, createDirectory: true);
+    using var directoryLock = LockDirectory(Path.GetDirectoryName(path)!);
+    if (File.Exists(path))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"File already exists: {path}.");
+    }
+
+    var tempPath = Path.Combine(Path.GetDirectoryName(path)!, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+    try
+    {
+      File.Copy(sourcePath, tempPath, overwrite: false);
+      File.SetLastWriteTimeUtc(tempPath, File.GetLastWriteTimeUtc(sourcePath));
+      File.Move(tempPath, path, overwrite: false);
+      return path;
+    }
+    catch (Exception exception)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.FILE_IO_ERROR", $"Unable to copy '{sourcePath}' to '{path}': {exception.Message}");
+    }
+    finally
+    {
+      try
+      {
+        if (File.Exists(tempPath))
+        {
+          File.Delete(tempPath);
+        }
+      }
+      catch
+      {
+        // Best effort cleanup of a hidden temp file.
+      }
+    }
+  }
+
   /// <summary>Deletes a bare-named file inside a plugin-owned directory.</summary>
   public static bool DeleteFileWithinDirectory(string directory, string fileName)
   {

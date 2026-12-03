@@ -1,5 +1,5 @@
 // ScriptCommands.cs - the JSON-RPC face of the Roslyn code-execution engine and of acad_command.
-// Methods (CommandDispatcher.cs): executeCode, queryCode, compileCode, getScriptingStatus, runAcadCommand,
+// Methods (CommandDispatcher.cs): executeCode, queryCode, compileCode, getScriptingStatus, apiLookup, runAcadCommand,
 // scriptSave, scriptList, scriptGet, scriptRun, scriptDelete. Caller: src/tools/domains/scriptingDomain.ts
 // (civil3d_execute, civil3d_query, acad_command, civil3d_script). PluginEntry calls the MCPRUN / MCPSCRIPTS helpers.
 // The work is done by ScriptSandbox + ScriptSymbolCheck (what code may do), ScriptEngine (compile and run inside the
@@ -40,7 +40,8 @@ public static class ScriptCommands
   /// <summary>
   /// <c>executeCode</c> (civil3d_execute): compiles and runs AI-written C# as a drawing change. Reads <c>code</c>
   /// (required), <c>description</c>, <c>args</c> (object, given to the script as <c>Args</c>) and <c>timeoutSeconds</c>
-  /// (1-1800, this call's limit; past it nothing is committed, see ScriptEngine.RunInDocumentAsync). The transaction is
+  /// (1-1800, this call's limit; past it nothing is committed, see ScriptEngine.RunInDocumentAsync), and the
+  /// WriteSafety switches <c>requireSaved</c> and <c>backup</c> (checked before anything runs). The transaction is
   /// committed and the run is one undo step. Returns the run (see <see cref="Describe"/>). Throws
   /// CIVIL3D.SANDBOX_VIOLATION, CIVIL3D.COMPILATION_ERROR, CIVIL3D.SCRIPT_ERROR, CIVIL3D.TIMEOUT (nothing committed
   /// in those cases), and the PointCreationGate refusal when the user says no to code that creates COGO points.
@@ -77,7 +78,8 @@ public static class ScriptCommands
 
     // Compile on the request thread so AutoCAD is not blocked by Roslyn.
     var compiled = await Task.Run(() => ScriptEngine.Compile(code, write));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, timeLimit);
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, timeLimit,
+      write ? WriteSafety.Read(parameters) : null);
     return Describe(run, write ? "execute" : "query", null);
   }
 
@@ -118,6 +120,20 @@ public static class ScriptCommands
       ["followView"] = ViewFollower.Enabled,
       ["globals"] = new[] { "Document", "CivilDoc", "Database", "Transaction", "Editor", "Args", "ModelSpace", "IsWriteMode", "CancellationToken", "Print(obj)", "Get<T>(id, mode)", "AddToModelSpace(entity)", "FromHandle(hex)" },
       ["imports"] = ScriptEngine.Imports,
+    });
+  }
+
+  /// <summary>
+  /// <c>apiLookup</c> (civil3d_script action=api): searches the Autodesk types and members a script can use (see
+  /// <see cref="ScriptApiLookup.Lookup"/> for the parameters). Uses the symbols of a tiny read script compiled the same
+  /// way as every script (cached), off the main thread. Doesn't touch the drawing.
+  /// </summary>
+  public static async Task<object?> ApiLookupAsync(JsonObject? parameters)
+  {
+    return await Task.Run(() =>
+    {
+      var compiled = ScriptEngine.Compile("return 0;", writeMode: false);
+      return (object?)ScriptApiLookup.Lookup(compiled.Script.GetCompilation(), parameters);
     });
   }
 
@@ -300,7 +316,8 @@ public static class ScriptCommands
     }
 
     var compiled = await Task.Run(() => ScriptEngine.Compile(script.Code, script.IsWrite));
-    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}", timeLimit);
+    var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}", timeLimit,
+      script.IsWrite ? WriteSafety.Read(parameters) with { Description = $"Running saved script {script.Name}" } : null);
     return Describe(run, script.IsWrite ? "execute" : "query", script.Name);
   }
 
@@ -342,6 +359,7 @@ public static class ScriptCommands
     };
 
     if (scriptName != null) result["script"] = scriptName;
+    if (run.Safety != null) result["safety"] = run.Safety.ToJson();
     if (run.Warnings.Count > 0) result["warnings"] = run.Warnings;
     if (run.Committed && run.UndoGrouped) result["undo"] = "All changes from this run form one undo step (UNDO 1 reverts them).";
     return result;

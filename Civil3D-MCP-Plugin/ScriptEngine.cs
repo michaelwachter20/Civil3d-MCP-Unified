@@ -34,7 +34,8 @@ internal sealed record ScriptRunResult(
   bool Committed,
   long ElapsedMs,
   IReadOnlyList<string> Warnings,
-  bool UndoGrouped);
+  bool UndoGrouped,
+  WriteSafetyReport? Safety = null);
 
 /// <summary>
 /// Compiles and runs C# scripts with Roslyn inside Civil 3D.
@@ -172,7 +173,8 @@ internal static class ScriptEngine
   /// while queued), CIVIL3D.HOST_BUSY, and the run errors of <see cref="RunInDocumentAsync"/>.
   /// </summary>
   public static Task<ScriptRunResult> RunFromRequestAsync(
-    CompiledScript compiled, JsonObject? args, bool write, string description, TimeSpan? timeLimit = null)
+    CompiledScript compiled, JsonObject? args, bool write, string description, TimeSpan? timeLimit = null,
+    WriteSafetyOptions? safety = null)
   {
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
     Func<Func<Task<ScriptRunResult>>, Task<ScriptRunResult>> host = write
@@ -181,12 +183,15 @@ internal static class ScriptEngine
     return host(async () =>
     {
       var (document, civilDocument) = CivilExecution.GetVerifiedActiveDocuments();
+      // requireSaved / backup / description echo (WriteSafety): before the undo group, so a refusal changes nothing.
+      PluginRuntime.SetOperationStage("checking the drawing before the write");
+      var safetyReport = write && safety != null ? WriteSafety.Apply(document, safety) : null;
       var undoGrouped = write && UndoGroupingEnabled && await TryRunUndoAsync(document, "_BEGIN");
       try
       {
         var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write, timeLimit);
         PluginLog.Info("Script", $"{(write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
-        return result with { UndoGrouped = undoGrouped };
+        return result with { UndoGrouped = undoGrouped, Safety = safetyReport };
       }
       finally
       {

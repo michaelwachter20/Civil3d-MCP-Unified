@@ -16,8 +16,16 @@
   - `civil3d_health` (and `C3DMCPSTATUS`, and the long-call log lines) show `currentStage` of the running call:
     waiting for Civil 3D to be idle, waiting for the command to start, running script, committing, plotting sheet
     N of M.
-  - Compile errors list hints: the closest members of the type for a misspelt member, and the namespace that declares
-    a type the script didn't import.
+  - Compile errors list hints: the closest members of the type for a misspelt member, the namespace that declares a
+    type the script didn't import, and the closest Autodesk type names for a misspelt type.
+- **Safety switches for writes**: `civil3d_execute` and `civil3d_script action=run` take `requireSaved` (refuse with
+  `CIVIL3D.DRAWING_NOT_SAVED`, nothing run, while the drawing has unsaved changes; zooming doesn't count) and `backup`
+  (copy the saved DWG to `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first, never next to the drawing; an unchanged file
+  isn't copied again; newest 5 copies per drawing kept, `CIVIL3D_BACKUP_KEEP`). The answer's `safety` block names the
+  backup. A write's `description` is shown on the Civil 3D command line (`[AI] ...`) before it runs.
+- **API lookup**: `civil3d_script action=api` lists the Autodesk types and members a script can call, from the script
+  engine's own compiler symbols (`query="Alignment StationOffset"`, `type`, `inherited`, `limit`), so the AI can check a
+  member without trial compiles; scripts can't use reflection to find this out.
 
 - **Job lessons.** Lessons for one job only (how its deliverable is built, the user's method and corrections) now
   live as Markdown documents in the job's `Job Lessons` folder, `<shared folder>\projects\<job>\Job Lessons\`,

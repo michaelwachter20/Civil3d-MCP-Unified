@@ -32,6 +32,7 @@ public static class CommandDispatcher
       "queryCode" => ScriptCommands.QueryCodeAsync(parameters),
       "compileCode" => ScriptCommands.CompileCodeAsync(parameters),
       "getScriptingStatus" => ScriptCommands.GetScriptingStatusAsync(),
+      "apiLookup" => ScriptCommands.ApiLookupAsync(parameters),
       "runAcadCommand" => ScriptCommands.RunAcadCommandAsync(parameters),
       "scriptSave" => ScriptCommands.ScriptSaveAsync(parameters),
       "scriptList" => ScriptCommands.ScriptListAsync(parameters),

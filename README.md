@@ -337,6 +337,12 @@ command line:
   a command you have open.
 - **Compile errors come with hints**: the closest member names when one is misspelt, and the namespace to add when a
   type isn't found.
+- **Before a long or risky write**, the AI can pass `requireSaved: true` (nothing runs while the drawing has unsaved
+  changes, so a freeze can't cost unsaved work) and `backup: true` (the saved DWG is copied to
+  `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first; the newest 5 copies per drawing are kept). The AI's one-line
+  description of a write appears on the command line as `[AI] ...` before it runs.
+- **`civil3d_script action=api`** looks up the real Autodesk types and members (`query="Alignment StationOffset"`), so
+  the AI doesn't have to guess an API name.
 
 ---
 

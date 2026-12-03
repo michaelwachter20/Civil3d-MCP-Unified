@@ -60,12 +60,27 @@ const TimeoutSecondsSchema = z.number().int().min(1).max(1_800).optional().descr
   "script from stopping sooner. Raise it for a known long operation (plotting many sheets, rebuilding big corridors) " +
   "instead of repeating the call.");
 
+/**
+ * The optional safety switches of a write run (WriteSafety.cs in the plugin), checked inside Civil 3D before anything
+ * runs: a refusal (CIVIL3D.DRAWING_NOT_SAVED) leaves the drawing as it was.
+ */
+const RequireSavedSchema = z.boolean().optional().describe(
+  "When true, run only if the drawing has no unsaved changes (zooming doesn't count); otherwise nothing runs and the " +
+  "answer is CIVIL3D.DRAWING_NOT_SAVED: ask the user to save, then call again. Use it before a long or risky change, so " +
+  "a freeze or crash can't cost unsaved work. Defaults to the value of backup.");
+const BackupSchema = z.boolean().optional().describe(
+  "When true, first copy the saved drawing file to the plugin's backup folder on this computer " +
+  "(%LOCALAPPDATA%\\Civil3DMcpPlugin\\backups, newest 5 copies per drawing kept); the answer's safety.backupPath names " +
+  "it. An unchanged file isn't copied again. Brings requireSaved along unless requireSaved is set to false.");
+
 const ExecuteArgs = z.object({
   action: z.literal("execute"),
   code: z.string().min(1).max(200_000),
   args: ScriptArgsSchema.optional(),
   description: z.string().max(500).optional(),
   timeoutSeconds: TimeoutSecondsSchema,
+  requireSaved: RequireSavedSchema,
+  backup: BackupSchema,
 });
 const QueryArgs = z.object({
   action: z.literal("query"),
@@ -76,6 +91,13 @@ const QueryArgs = z.object({
 });
 const CompileArgs = z.object({ action: z.literal("compile"), code: z.string().min(1).max(200_000), mode: ModeSchema.optional() });
 const StatusArgs = z.object({ action: z.literal("status") });
+const ApiLookupArgs = z.object({
+  action: z.literal("api"),
+  query: z.string().max(200).optional(),
+  type: z.string().min(1).max(200).optional(),
+  inherited: z.boolean().optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+}).refine((args) => Boolean(args.query?.trim() || args.type), { message: "Give query or type." });
 const CommandArgs = z.object({ action: z.literal("command"), command: CommandSchema });
 const SkillsListArgs = z.object({ action: z.literal("skills_list"), category: z.string().optional() });
 const SkillsSearchArgs = z.object({ action: z.literal("skills_search"), query: z.string().min(1) });
@@ -165,6 +187,7 @@ const ScriptListArgs = z.object({ action: z.literal("script_list"), query: z.str
 const ScriptGetArgs = z.object({ action: z.literal("script_get"), name: ScriptNameSchema });
 const ScriptRunArgs = z.object({
   action: z.literal("script_run"), name: ScriptNameSchema, args: ScriptArgsSchema.optional(), timeoutSeconds: TimeoutSecondsSchema,
+  requireSaved: RequireSavedSchema, backup: BackupSchema,
 });
 const ScriptDeleteArgs = z.object({ action: z.literal("script_delete"), name: ScriptNameSchema });
 
@@ -189,6 +212,12 @@ async function withLessons(code: string, result: unknown) {
 /** `{ timeoutSeconds }` when the call set its own limit, else nothing (the plugin's default applies). */
 const timeLimit = (args: Record<string, unknown>) =>
   typeof args.timeoutSeconds === "number" ? { timeoutSeconds: args.timeoutSeconds } : {};
+
+/** `requireSaved` / `backup` when the call set them, else nothing (the plugin then checks nothing). */
+const writeSafety = (args: Record<string, unknown>) => ({
+  ...(typeof args.requireSaved === "boolean" ? { requireSaved: args.requireSaved } : {}),
+  ...(typeof args.backup === "boolean" ? { backup: args.backup } : {}),
+});
 
 /** One plugin call on its own connection (the shorthand every plugin-backed action here uses). */
 const sendCommand = (method: string, params: Record<string, unknown>) =>
@@ -217,6 +246,7 @@ const SCRIPT_GLOBALS_HELP =
   "Names that exist in both AutoCAD and Civil (Entity, Surface, Section, DBObject) are ambiguous — fully qualify them or use TinSurface etc. " +
   "`dynamic` is not supported. Setting CogoPoint.LabelLocation on an already-dragged label is applied relative to the old drag: call ResetLabelLocation() first. " +
   "Never move, explode or edit COGO points unless the user explicitly asks; label positions are separate. " +
+  "Unsure what a type offers? civil3d_script action=api query=\"Alignment StationOffset\" lists the real members (no reflection needed). " +
   "Any exception rolls back the whole transaction. A run past its time limit (timeoutSeconds) is rolled back too. `await` is refused: " +
   "scripts run on Civil 3D's main thread, where awaiting can freeze it. Prefer a dedicated civil3d_* tool when one exists; check civil3d_skills for working templates.";
 
@@ -237,7 +267,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       action: "execute", inputSchema: ExecuteArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["executeCode"],
       execute: async (args) => withLessons(args.code as string, await sendCommand("executeCode", {
-        code: args.code, args: args.args ?? {}, description: args.description ?? null, ...timeLimit(args),
+        code: args.code, args: args.args ?? {}, description: args.description ?? null, ...timeLimit(args), ...writeSafety(args),
       })),
     },
     query: {
@@ -256,6 +286,15 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       action: "status", inputSchema: StatusArgs, responseSchema: GenericResponseSchema,
       capabilities: ["inspect"], requiresActiveDrawing: false, safeForRetry: true, pluginMethods: ["getScriptingStatus"],
       execute: async () => await sendCommand("getScriptingStatus", {}),
+    },
+    // api (apiLookup): which Autodesk types and members a script can call, from the script engine's own symbols
+    // (ScriptApiLookup.cs). Reads no drawing; scripts can't use reflection to find this out themselves.
+    api: {
+      action: "api", inputSchema: ApiLookupArgs, responseSchema: GenericResponseSchema,
+      capabilities: ["inspect"], requiresActiveDrawing: false, safeForRetry: true, pluginMethods: ["apiLookup"],
+      execute: async (args) => await sendCommand("apiLookup", {
+        query: args.query ?? "", type: args.type, inherited: args.inherited, limit: args.limit,
+      }),
     },
     command: {
       action: "command", inputSchema: CommandArgs, responseSchema: GenericResponseSchema,
@@ -520,7 +559,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     script_run: {
       action: "script_run", inputSchema: ScriptRunArgs, responseSchema: GenericResponseSchema,
       capabilities: ["create", "edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["scriptRun"],
-      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {}, ...timeLimit(args) }),
+      execute: async (args) => await sendCommand("scriptRun", { name: args.name, args: args.args ?? {}, ...timeLimit(args), ...writeSafety(args) }),
     },
     script_delete: {
       action: "script_delete", inputSchema: ScriptDeleteArgs, responseSchema: GenericResponseSchema,
@@ -541,8 +580,10 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         code: z.string().min(1).describe("C# script body. End with `return new { ... };` to send results back."),
         args: ScriptArgsSchema.optional().describe("Named inputs readable in code via Args, e.g. {\"layer\":\"C-ROAD\",\"offset\":5}."),
-        description: z.string().max(500).optional().describe("One-line summary for the audit log."),
+        description: z.string().max(500).optional().describe("One-line summary of the change, written for the person at the computer: it is shown on the Civil 3D command line before the run and kept in the log."),
         timeoutSeconds: TimeoutSecondsSchema,
+        requireSaved: RequireSavedSchema,
+        backup: BackupSchema,
       },
       supportedActions: ["execute"],
       resolveAction: (rawArgs) => ({ action: "execute", args: { ...rawArgs, action: "execute" } }),
@@ -758,12 +799,13 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "Manages reusable C# scripts for repetitive tasks, stored as editable .csx files on the user's machine. " +
         "action=save (name, description, code, mode write|read, typed parameters [{name,type,required,default,description}] read via Args), " +
         "list (optional query), get (name, returns code), run (name, args), delete (name), compile (code, mode — check code without running), " +
-        "status (scripts folder, sandbox, timeout). Save a script once a civil3d_execute/civil3d_query snippet works and the task is likely to recur; " +
+        "status (scripts folder, sandbox, timeout), api (query words: look up the Autodesk types and members a script can call; a word " +
+        "that is a type's name lists its members, e.g. query=\"Alignment StationOffset\"; type, inherited, limit). Save a script once a civil3d_execute/civil3d_query snippet works and the task is likely to recur; " +
         "search with action=list before writing new code. Users can also run saved scripts in Civil 3D by typing MCPRUN. " +
         "Nothing is lost: save with overwrite=true archives the previous version (scripts/_archive) and bumps its version, and delete " +
         "retires the script to the archive. save, run and delete are protected actions (approval flow).",
       inputShape: {
-        action: z.enum(["save", "list", "get", "run", "delete", "compile", "status"]),
+        action: z.enum(["save", "list", "get", "run", "delete", "compile", "status", "api"]),
         name: z.string().optional(),
         description: z.string().optional(),
         code: z.string().optional(),
@@ -772,12 +814,17 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         overwrite: z.boolean().optional(),
         args: ScriptArgsSchema.optional(),
         query: z.string().optional(),
+        type: z.string().optional().describe("action=api: a type (simple or full name) whose members to list."),
+        inherited: z.boolean().optional().describe("action=api: include members of base types."),
+        limit: z.number().int().min(1).max(50).optional().describe("action=api: most results (default 20)."),
         timeoutSeconds: TimeoutSecondsSchema,
+        requireSaved: RequireSavedSchema,
+        backup: BackupSchema,
       },
-      supportedActions: ["script_save", "script_list", "script_get", "script_run", "script_delete", "compile", "status"],
+      supportedActions: ["script_save", "script_list", "script_get", "script_run", "script_delete", "compile", "status", "api"],
       resolveAction: (rawArgs) => {
         const raw = String(rawArgs.action ?? "");
-        const action = raw === "compile" || raw === "status" ? raw : `script_${raw}`;
+        const action = raw === "compile" || raw === "status" || raw === "api" ? raw : `script_${raw}`;
         return { action, args: { ...rawArgs, action } };
       },
     },

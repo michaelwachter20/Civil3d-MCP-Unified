@@ -106,9 +106,38 @@ internal static class ScriptCompileHints
       if (namespaces.Count >= MaxNamespaces) break;
     }
 
-    if (namespaces.Count == 0) return null;
+    if (namespaces.Count == 0) return ClosestTypeNames(compilation, name);
     return $"'{name}' is a type in {string.Join(", ", namespaces.Take(MaxNamespaces))}: write the full name " +
       $"({namespaces[0]}.{name}) or add `using {namespaces[0]};` at the top.";
+  }
+
+  /// <summary>
+  /// "No type 'TinSurfce'. Closest Autodesk types: TinSurface (Autodesk.Civil.DatabaseServices)" for a misspelt type
+  /// name: lists the Autodesk namespaces' public type names once (only when the exact name is nowhere) and keeps the
+  /// closest.
+  /// </summary>
+  private static string? ClosestTypeNames(Compilation compilation, string name)
+  {
+    var root = compilation.GlobalNamespace.GetNamespaceMembers().FirstOrDefault(ns => ns.Name == "Autodesk");
+    if (root == null || name.Length < 3) return null;
+    var candidates = new List<INamedTypeSymbol>();
+    CollectTypes(root, candidates);
+    var closest = candidates
+      .Select(type => (Type: type, Distance: Distance(type.Name, name)))
+      .Where(candidate => candidate.Distance <= Math.Max(1, name.Length / 3))
+      .OrderBy(candidate => candidate.Distance)
+      .ThenBy(candidate => candidate.Type.Name, StringComparer.Ordinal)
+      .Take(MaxSimilarMembers)
+      .Select(candidate => $"{candidate.Type.Name} ({candidate.Type.ContainingNamespace.ToDisplayString()})")
+      .Distinct()
+      .ToList();
+    return closest.Count == 0 ? null : $"No type '{name}'. Closest Autodesk types: {string.Join(", ", closest)}.";
+
+    static void CollectTypes(INamespaceSymbol ns, List<INamedTypeSymbol> into)
+    {
+      into.AddRange(ns.GetTypeMembers().Where(type => type.DeclaredAccessibility == SymbolAccessibility.Public));
+      foreach (var child in ns.GetNamespaceMembers()) CollectTypes(child, into);
+    }
   }
 
   /// <summary>Walks namespaces only (cheap: types are looked up by name, never listed) and notes those declaring a

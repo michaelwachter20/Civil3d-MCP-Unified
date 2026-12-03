@@ -163,6 +163,7 @@ action is refused unless `CIVIL3D_ENABLE_HELP_REINDEX=true`.
 | `Civil3DCompatibility.cs`, `CivilObjectUtils.cs`, `LookupUtils.cs` | Late-bound (reflection) access to API members that differ between releases, kept in one file; shared lookups by name |
 | `FileBoundary.cs`, `SharedFolder.cs` | Every caller-supplied path: canonicalized, inside `CIVIL3D_FILE_ROOTS` / `IMPORT_ROOTS` / `EXPORT_ROOTS`, extension allowlist, atomic writes, no overwrite without `overwrite: true`; never importing from the suite's shared folder |
 | `ScriptCommands.cs`, `ScriptEngine.cs`, `ScriptSandbox.cs`, `ScriptContext.cs`, `ScriptLibrary.cs`, `ScriptResultSerializer.cs`, `ReferenceDrawing.cs` | Roslyn code execution: source checks, the script globals and helpers, the read-only rollback for `civil3d_query`, `UNDO BEGIN/END` around write runs, saved `.csx` scripts, other drawings opened read-only |
+| `ScriptLoopGuard.cs`, `ScriptCompileHints.cs`, `ScriptApiLookup.cs`, `WriteSafety.cs` | Loop checks and the `await` refusal; hints under compile errors; the API lookup (`civil3d_script action=api`), both from Roslyn's symbols; `requireSaved` / `backup` / the command-line echo before a write |
 | `JobCommands.cs`, `JobRegistry.cs` | Background jobs for a few long operations (PDF publish, DEM import, bulk QC) with status and cancel |
 | `ViewFollower.cs`, `CommandLineMonitor.cs`, `PluginLog.cs` | View follows writes; command-line text and history (and the guard that stops UNDO reverting the user's work); rotating log in `%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log` |
 

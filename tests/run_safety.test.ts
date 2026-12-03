@@ -43,7 +43,7 @@ describe("a write never commits past its deadline", () => {
     expect(engine).toContain("var limit = timeLimit ?? Timeout;");
     const commands = plugin("ScriptCommands.cs");
     expect(commands.match(/ScriptEngine\.ReadTimeLimit\(parameters\)/g)?.length).toBe(2);
-    expect(commands).toContain("RunFromRequestAsync(compiled, args, write, description, timeLimit)");
+    expect(commands).toContain("RunFromRequestAsync(compiled, args, write, description, timeLimit,");
   });
 });
 
@@ -175,6 +175,49 @@ describe("health says what a running call is doing", () => {
     expect(plugin("PdfPublisher.cs")).toContain('SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}")');
     const health = plugin("DrawingCommands.cs");
     expect(health).toContain('["currentStage"] = status.CurrentStage');
+  });
+});
+
+describe("a write can ask for a saved drawing and a backup first", () => {
+  it("checks before the undo group, so a refusal changes nothing", () => {
+    const code = plugin("ScriptEngine.cs");
+    const apply = code.indexOf("WriteSafety.Apply(document, safety)");
+    expect(apply).toBeGreaterThan(0);
+    expect(apply).toBeLessThan(code.indexOf('TryRunUndoAsync(document, "_BEGIN")'));
+  });
+
+  it("ignores zooming, copies only into the plugin's own local folder through FileBoundary", () => {
+    const safety = plugin("WriteSafety.cs");
+    expect(safety).toContain("internal const int ContentFlags = 1 | 4 | 32;");
+    expect(safety).toContain("Environment.SpecialFolder.LocalApplicationData");
+    expect(safety).toContain("FileBoundary.CopyFileIntoDirectoryAtomic(");
+    expect(safety).toContain("FileBoundary.DeleteFileWithinDirectory(BackupDirectory");
+    expect(safety).toContain("CIVIL3D.DRAWING_NOT_SAVED");
+  });
+
+  it("offers requireSaved and backup on execute and saved-script runs, and treats the refusal as not started", () => {
+    const actions = SCRIPTING_DOMAIN_DEFINITION.actions;
+    expect((actions.execute.inputSchema as z.ZodTypeAny).parse({ action: "execute", code: "return 1;", requireSaved: true, backup: true }))
+      .toMatchObject({ requireSaved: true, backup: true });
+    expect((actions.script_run.inputSchema as z.ZodTypeAny).parse({ action: "script_run", name: "x", backup: true }))
+      .toMatchObject({ backup: true });
+    expect(outcomeOfExecuteError(new Civil3DRpcError("unsaved", "CIVIL3D.DRAWING_NOT_SAVED", -32000))).toBe("not_started");
+  });
+});
+
+describe("the API lookup", () => {
+  it("is a read-only civil3d_script action backed by apiLookup", () => {
+    const api = SCRIPTING_DOMAIN_DEFINITION.actions.api;
+    expect(api.capabilities).toEqual(["inspect"]);
+    expect(api.pluginMethods).toEqual(["apiLookup"]);
+    expect(() => (api.inputSchema as z.ZodTypeAny).parse({ action: "api" })).toThrow();
+    expect((api.inputSchema as z.ZodTypeAny).parse({ action: "api", query: "Alignment StationOffset" })).toMatchObject({ query: "Alignment StationOffset" });
+    const script = SCRIPTING_DOMAIN_DEFINITION.exposures.find((exposure) => exposure.toolName === "civil3d_script")!;
+    expect(script.resolveAction({ action: "api", query: "x" }).action).toBe("api");
+  });
+
+  it("uses Roslyn symbols, not reflection", () => {
+    expect(plugin("ScriptApiLookup.cs")).not.toMatch(/System\.Reflection|GetAssemblies/);
   });
 });
 

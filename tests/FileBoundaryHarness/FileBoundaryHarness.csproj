@@ -25,6 +25,8 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\HostGuard.cs" Link="HostGuard.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\PointCreationRules.cs" Link="PointCreationRules.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptLoopGuard.cs" Link="ScriptLoopGuard.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptCompileHints.cs" Link="ScriptCompileHints.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptApiLookup.cs" Link="ScriptApiLookup.cs" />
   </ItemGroup>
 
   <ItemGroup>

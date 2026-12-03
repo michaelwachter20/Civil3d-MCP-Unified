@@ -1,0 +1,141 @@
+// Harness checks for the script tools that need no Civil 3D: the `await` refusal (ScriptLoopGuard.ThrowIfAwait), the
+// compile-error hints (ScriptCompileHints), the API lookup (ScriptApiLookup, run on a small made-up Autodesk namespace
+// compiled here) and the backup copy helper (FileBoundary.CopyFileIntoDirectoryAtomic). Called once from Program.cs;
+// throws InvalidOperationException on the first failure so the run exits non-zero.
+
+using System.Text.Json.Nodes;
+using Civil3DMcpPlugin;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Scripting;
+using Microsoft.CodeAnalysis.Scripting;
+
+/// <summary>The checks, in one method so Program.cs needs a single line to run them.</summary>
+internal static class ScriptToolChecks
+{
+  /// <summary>Runs every check; <paramref name="testRoot"/> is the harness's temporary folder.</summary>
+  public static void Run(string testRoot)
+  {
+    AwaitIsRefused();
+    MissingMemberGetsClosestNames();
+    MissingTypeGetsItsNamespace();
+    ApiLookupNamesTypesAndMembers();
+    BackupCopyKeepsTimeAndNeverReplaces(testRoot);
+  }
+
+  private static void AwaitIsRefused()
+  {
+    ExpectCode("CIVIL3D.COMPILATION_ERROR", () => ScriptLoopGuard.ThrowIfAwait("var x = 1;\nawait System.Threading.Tasks.Task.Delay(1);"),
+      "An awaited task was accepted.");
+    try
+    {
+      ScriptLoopGuard.ThrowIfAwait("var x = 1;\nawait System.Threading.Tasks.Task.Delay(1);");
+    }
+    catch (JsonRpcDispatchException exception)
+    {
+      Assert(exception.Message.Contains("Line 2, col 1"), $"The await refusal didn't name its line: {exception.Message}");
+    }
+
+    ScriptLoopGuard.ThrowIfAwait("// await is only mentioned here\nreturn \"await\";");
+  }
+
+  private static void MissingMemberGetsClosestNames()
+  {
+    var errors = Compile("var text = \"abc\";\nreturn text.Lenght;", out var compilation);
+    var hints = ScriptCompileHints.For(compilation, errors);
+    Assert(hints.Any(hint => hint.Contains("'Lenght'") && hint.Contains("Length")), $"No closest-member hint: {string.Join(" | ", hints)}");
+  }
+
+  private static void MissingTypeGetsItsNamespace()
+  {
+    var errors = Compile("return new StringBuilder().ToString();", out var compilation);
+    var hints = ScriptCompileHints.For(compilation, errors);
+    Assert(hints.Any(hint => hint.Contains("System.Text")), $"No namespace hint for StringBuilder: {string.Join(" | ", hints)}");
+    Assert(ScriptCompileHints.Distance("StationOfset", "StationOffset") == 1, "One missing letter isn't one edit.");
+    Assert(ScriptCompileHints.Distance("Elevaiton", "Elevation") == 1, "Two swapped letters aren't one edit.");
+  }
+
+  private static void ApiLookupNamesTypesAndMembers()
+  {
+    const string api = """
+      namespace Autodesk.Civil.DatabaseServices
+      {
+        public class Feature { public string Description { get; set; } = ""; public void Erase() { } }
+        public class Alignment : Feature
+        {
+          public double StartingStation { get; }
+          public void StationOffset(double x, double y, ref double station, ref double offset) { }
+          public static Alignment Create() => new();
+          internal void Hidden() { }
+        }
+        public class AlignmentLabelGroup { }
+      }
+      namespace Autodesk.AutoCAD.DatabaseServices { public class Alignment { } }
+      """;
+    var compilation = CSharpCompilation.Create("api", new[] { CSharpSyntaxTree.ParseText(api) },
+      new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
+
+    var members = Dict(ScriptApiLookup.Lookup(compilation, new JsonObject { ["query"] = "Alignment StationOffset" }));
+    var type = (Dictionary<string, object?>)members["type"]!;
+    Assert((string?)type["name"] == "Autodesk.Civil.DatabaseServices.Alignment", $"The Civil type wasn't preferred: {type["name"]}");
+    var signatures = ((IEnumerable<Dictionary<string, object?>>)members["members"]!).Select(m => (string)m["signature"]!).ToList();
+    Assert(signatures.Count == 1 && signatures[0].Contains("StationOffset(double x, double y, ref double station"), $"Members: {string.Join(" | ", signatures)}");
+    Assert(members["otherTypesWithThisName"] is List<string> others && others.Contains("Autodesk.AutoCAD.DatabaseServices.Alignment"),
+      "The AutoCAD type of the same name wasn't mentioned.");
+
+    var all = Dict(ScriptApiLookup.Lookup(compilation, new JsonObject { ["type"] = "Alignment", ["inherited"] = true }));
+    var allNames = ((IEnumerable<Dictionary<string, object?>>)all["members"]!).Select(m => (string)m["signature"]!).ToList();
+    Assert(allNames.Any(n => n.Contains("Description")), "An inherited member was missing with inherited: true.");
+    Assert(!allNames.Any(n => n.Contains("Hidden")), "An internal member was listed.");
+
+    var types = Dict(ScriptApiLookup.Lookup(compilation, new JsonObject { ["query"] = "label group" }));
+    var typeNames = ((IEnumerable<Dictionary<string, object?>>)types["types"]!).Select(t => (string)t["name"]!).ToList();
+    Assert(typeNames.SequenceEqual(new[] { "Autodesk.Civil.DatabaseServices.AlignmentLabelGroup" }), $"Type search: {string.Join(" | ", typeNames)}");
+
+    ExpectCode("CIVIL3D.INVALID_INPUT", () => ScriptApiLookup.Lookup(compilation, new JsonObject { ["query"] = "" }), "An empty lookup was accepted.");
+    ExpectCode("CIVIL3D.OBJECT_NOT_FOUND", () => ScriptApiLookup.Lookup(compilation, new JsonObject { ["type"] = "NoSuchType" }), "An unknown type was accepted.");
+  }
+
+  private static void BackupCopyKeepsTimeAndNeverReplaces(string testRoot)
+  {
+    var source = Path.Combine(testRoot, "backup-source.dwg");
+    File.WriteAllBytes(source, new byte[] { 1, 2, 3 });
+    var stamp = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+    File.SetLastWriteTimeUtc(source, stamp);
+    var folder = Path.Combine(testRoot, "backups");
+    var copy = FileBoundary.CopyFileIntoDirectoryAtomic(source, folder, "backup-source.12345678.20260102-030405.dwg");
+    Assert(File.ReadAllBytes(copy).SequenceEqual(new byte[] { 1, 2, 3 }), "The backup's bytes differ.");
+    Assert(File.GetLastWriteTimeUtc(copy) == stamp, "The backup didn't keep the source's last-write time.");
+    ExpectCode("CIVIL3D.CONFLICT", () => FileBoundary.CopyFileIntoDirectoryAtomic(source, folder, Path.GetFileName(copy)),
+      "An existing backup was replaced.");
+    Assert(Directory.GetFiles(folder).Length == 1, "The copy left a temporary file behind.");
+  }
+
+  private static IReadOnlyList<Diagnostic> Compile(string code, out Compilation compilation)
+  {
+    var script = CSharpScript.Create<object>(code, ScriptOptions.Default.WithImports("System"));
+    compilation = script.GetCompilation();
+    return script.Compile().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+  }
+
+  private static Dictionary<string, object?> Dict(object value) => (Dictionary<string, object?>)value;
+
+  private static void ExpectCode(string code, Action action, string failure)
+  {
+    try
+    {
+      action();
+    }
+    catch (JsonRpcDispatchException exception) when (exception.Code == code)
+    {
+      return;
+    }
+
+    throw new InvalidOperationException(failure);
+  }
+
+  private static void Assert(bool condition, string failure)
+  {
+    if (!condition) throw new InvalidOperationException(failure);
+  }
+}
