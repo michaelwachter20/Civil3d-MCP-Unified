@@ -566,7 +566,7 @@ public static class CorridorEditingCommands
         _ => "a profile",
       };
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-        $"Target '{info.DisplayName}' of '{info.SubassemblyName}' is an {info.TargetType} target and takes {takes}, not the {targetType} '{targetName}'.");
+        $"Target '{info.DisplayName}' of '{info.SubassemblyName}' is a target of type {info.TargetType} and takes {takes}, not the {targetType} '{targetName}'.");
     }
   }
 

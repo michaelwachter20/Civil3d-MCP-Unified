@@ -16,6 +16,10 @@ const HealthResponseSchema = z.object({
   sessionNumber: z.number().optional(),
   port: z.number().optional(),
   protocol: z.number().optional(),
+  /** The session has a password set on its ribbon (see civil3d_session). */
+  passwordRequired: z.boolean().optional(),
+  /** What the user lets the AI do, from the ribbon's AI Permissions (AiPermissions.cs): level and whether paused. */
+  aiPermissions: z.object({}).passthrough().optional(),
   civil3dVersion: z.string().optional(),
   pluginVersion: z.string().optional(),
   drawingLoaded: z.boolean(),
@@ -53,7 +57,8 @@ const HealthResponseSchema = z.object({
     civil3dFolder: z.string(),
     notes: z.array(z.string()).optional(),
   }).optional(),
-});
+  // Fields the plugin adds later pass through instead of vanishing, as aiPermissions and passwordRequired did.
+}).passthrough();
 
 export const PLUGIN_DOMAIN_DEFINITION: DomainToolDefinition = {
   domain: "plugin",

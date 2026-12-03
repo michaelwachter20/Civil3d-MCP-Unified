@@ -15,6 +15,7 @@ import { COORDINATE_SYSTEM_DOMAIN_DEFINITION } from "../src/tools/domains/coordi
 import { CORRIDOR_DOMAIN_DEFINITION } from "../src/tools/domains/corridorDomain.js";
 import { GRADING_DOMAIN_DEFINITION } from "../src/tools/domains/gradingDomain.js";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION } from "../src/tools/domains/planProductionDomain.js";
+import { PLUGIN_DOMAIN_DEFINITION } from "../src/tools/domains/pluginDomain.js";
 import { POINT_DOMAIN_DEFINITION } from "../src/tools/domains/pointDomain.js";
 import { PROFILE_DOMAIN_DEFINITION } from "../src/tools/domains/profileDomain.js";
 import { STANDARDS_DOMAIN_DEFINITION } from "../src/tools/domains/standardsDomain.js";
@@ -54,6 +55,18 @@ describe("our own bugs the second pass found", () => {
     const surface = plugin("SurfaceCommands.cs");
     expect(surface).toContain("[\"status\"] = \"outside_surface\"");
     expect(surface).toContain("[\"outsideSurface\"]");
+  });
+
+  it("civil3d_health passes the plugin's aiPermissions and passwordRequired through", () => {
+    const health = PLUGIN_DOMAIN_DEFINITION.actions.health!.responseSchema as z.ZodTypeAny;
+    const parsed = health.parse({
+      connected: true, drawingLoaded: true, operationInProgress: false, currentOperation: null, queueDepth: 0,
+      queueCapacity: 64, currentOperationStartedAtUnixMs: null, currentRequestId: null, currentOperationDurationMs: null,
+      memoryUsageMb: 1, logFilePath: "x", fileLoggingHealthy: true, fileLoggingError: null,
+      jobs: { total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, capacity: 1, terminalRetentionMinutes: 1 },
+      aiPermissions: { level: "edit", paused: false }, passwordRequired: false, somethingNew: 1,
+    });
+    expect(parsed).toMatchObject({ aiPermissions: { level: "edit", paused: false }, passwordRequired: false, somethingNew: 1 });
   });
 
   it("a copy save doesn't rename the drawing or clear its unsaved mark", () => {
