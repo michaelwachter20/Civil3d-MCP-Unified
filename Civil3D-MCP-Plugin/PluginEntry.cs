@@ -90,6 +90,11 @@ public sealed class PluginEntry : IExtensionApplication
   [CommandMethod("C3DMCPSTATUS")]
   public void StatusCommand() => ShowStatus();
 
+  /// <summary>C3DMCPABOUT: the About window (version, who made it, what it is built on, the MIT license), as the
+  /// ribbon's About button opens it.</summary>
+  [CommandMethod("C3DMCPABOUT")]
+  public void AboutCommand() => AboutWindow.Show();
+
   /// <summary>Turns the AI connection on for this session (used by C3DMCPSTART and the ribbon toggle): starts the
   /// listener on port 8080 and refreshes the ribbon. When the port is taken (usually another Civil 3D window with the
   /// connection on) it logs the error and tells the user on the command line, or in an alert when no drawing is

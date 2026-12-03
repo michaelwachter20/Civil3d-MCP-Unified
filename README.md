@@ -370,8 +370,8 @@ it on there.
 
 - **Ribbon:** the **Civil 3D MCP** tab has an **AI Connection: ON / OFF** toggle, and under it a status line
   with a green dot and the session (**Session 1 - port 8080**) or a red dot (**Off**). **Details** shows what it's
-  doing.
-- **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (state).
+  doing. **About** shows the version, who maintains it, what it is built on and the MIT license.
+- **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (state), `C3DMCPABOUT` (about).
 - Set `CIVIL3D_MCP_AUTOSTART=true` in the environment that launches Civil 3D to turn it on automatically
   whenever the plugin loads (the old behavior).
 - On the AI side, Claude Desktop extensions can be switched off in **Settings → Extensions**, and Claude Code
@@ -815,6 +815,7 @@ Loading the plugin does **not** turn the AI connection on; use the ribbon toggle
 | `C3DMCPSTOP` | Turn the AI connection off |
 | `C3DMCPSTATUS` | Show whether it's on, and what it's doing |
 | `C3DMCPFOLLOW` | Toggle whether the view moves to show AI changes (on by default) |
+| `C3DMCPABOUT` | Show the version, the maintainer, what it is built on and the MIT license (the ribbon's **About** button) |
 | `MCPRUN` | Run a saved script by name, prompting for its parameters |
 | `MCPSCRIPTS` | List saved scripts |
 

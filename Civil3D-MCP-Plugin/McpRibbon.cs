@@ -4,7 +4,8 @@
 // PluginEntry calls Refresh after every change so the button and the light match PluginRuntime.GetStatus().
 // A second panel holds the optional connection password (SessionPassword): a text box (type, Enter: it is set and the
 // box empties), "Password: ****" with Show/Hide, and Clear. A third, AI Permissions (AiPermissions), sets what the
-// AI may do: Read only / Edit / Edit + C# (radio-style), and Pause AI.
+// AI may do: Read only / Edit / Edit + C# (radio-style), and Pause AI. Every row is centred in its panel by an empty
+// label in front (the ribbon has no alignment setting); About opens AboutWindow (version, credits, MIT license).
 // The ribbon is optional: if it can't be built the commands still work, and a warning goes to PluginLog.
 // No drawing access; runs on the main (UI) thread only.
 using System.Windows.Input;
@@ -16,11 +17,11 @@ using App = Autodesk.AutoCAD.ApplicationServices.Application;
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// "Civil 3D MCP" ribbon tab. One panel, three rows:
+/// "Civil 3D MCP" ribbon tab, every row centred in its panel (Center). AI Connection panel:
 ///   [AI Connection: ON/OFF]   toggle that turns the connection on/off for this session
-///   (green/red dot) Running / Off   status line, readable at a glance
-///   [Details]                 writes queue/activity details to the command line
-/// The connection is off until the user turns it on.
+///   (green/red dot) Session n - port p / Off   status line, readable at a glance
+///   [Details] [About]         queue/activity details on the command line; the About window (version, credits, MIT)
+/// then the Password and AI Permissions panels. The connection is off until the user turns it on.
 /// </summary>
 internal static class McpRibbon
 {
@@ -42,6 +43,22 @@ internal static class McpRibbon
   private static RibbonLabel? _permissionLabel;
   private static bool _passwordShown;
   private static bool _subscribed;
+
+  /// <summary>Every row of every panel: the empty label in front that centres it, and the row's items. The ribbon has
+  /// no alignment setting and buttons ignore Width (both checked on 2027), so each row is pushed right by a spacer of
+  /// half the panel's spare width, worked out again whenever a row's text changes (Center).</summary>
+  private static readonly List<List<(RibbonLabel Spacer, RibbonItem[] Items)>> Panels = new();
+
+  /// <summary>The ribbon's text: Segoe UI 12 (read from the live 2027 ribbon), for working out how wide a row is.</summary>
+  private static readonly Typeface RibbonFont = new("Segoe UI");
+  private const double RibbonFontSize = 12;
+
+  /// <summary>Width of a status dot plus its 3-pixel gap to the label's text (measured on the 2027 ribbon).</summary>
+  private const double DotWidth = 16 + 3;
+
+  /// <summary>Spare pixels given to a label with a dot: its text wraps onto a second line when the width is even a
+  /// pixel short (seen on the live ribbon with "AI may: Edit + C#").</summary>
+  private const double DotLabelSlack = 4;
 
   /// <summary>Adds the tab now if the ribbon exists, and (once per session) subscribes to ribbon initialization and
   /// workspace changes (WSCURRENT) so the tab is added again whenever the ribbon is rebuilt.</summary>
@@ -105,6 +122,71 @@ internal static class McpRibbon
       _permissionLabel.Text = paused ? "AI: paused" : "AI may: " + AiPermissions.LevelName(level);
       _permissionLabel.Image = paused || level == AiPermissionLevel.ReadOnly ? OffDot.Value : OnDot.Value;
     }
+
+    // The texts above may have changed length, so the rows are centred again.
+    Center();
+  }
+
+  /// <summary>The width of <paramref name="text"/> in the ribbon's font, rounded up as WPF lays it out.</summary>
+  private static double TextWidth(string? text) => string.IsNullOrEmpty(text)
+    ? 0
+    : Math.Ceiling(new FormattedText(text, System.Globalization.CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight,
+        RibbonFont, RibbonFontSize, Brushes.Black, 1.0).WidthIncludingTrailingWhitespace);
+
+  /// <summary>
+  /// How wide an item is drawn, measured on the live 2027 ribbon: a text box its Width; a button its text plus 4; a
+  /// label with a dot the dot, its gap and its text, plus a little slack so the text never wraps (its Width is set to
+  /// that, or the dot sits at the far left of a wider label); a plain label its text.
+  /// </summary>
+  private static double ItemWidth(RibbonItem item)
+  {
+    switch (item)
+    {
+      case RibbonTextBox box:
+        return double.IsNaN(box.Width) ? 0 : box.Width;
+      case RibbonButton button:
+        return TextWidth(button.Text) + 4;
+      case RibbonLabel label when label.ShowImage && label.Image != null:
+        label.Width = DotWidth + TextWidth(label.Text) + DotLabelSlack;
+        return label.Width;
+      default:
+        return TextWidth(item.Text);
+    }
+  }
+
+  /// <summary>Centres every row in its panel: each row's spacer gets half the difference between the panel's widest
+  /// row and this one (a spacer with nothing to do is hidden, as a zero-width label isn't drawn as zero).</summary>
+  private static void Center()
+  {
+    try
+    {
+      foreach (var rows in Panels)
+      {
+        var widths = rows.Select(row => row.Items.Sum(ItemWidth)).ToList();
+        var widest = widths.Count > 0 ? widths.Max() : 0;
+        for (var index = 0; index < rows.Count; index++)
+        {
+          var pad = Math.Floor((widest - widths[index]) / 2);
+          rows[index].Spacer.IsVisible = pad >= 1;
+          if (pad >= 1) rows[index].Spacer.Width = pad;
+        }
+      }
+    }
+    catch (System.Exception ex)
+    {
+      // Centring is cosmetic: the buttons work left-aligned too.
+      PluginLog.Warn("Ribbon", $"Could not centre the ribbon rows: {ex.Message}");
+    }
+  }
+
+  /// <summary>Adds one centred row to a panel: a row break (after the first row), the spacer, then the items.</summary>
+  private static void AddRow(RibbonPanelSource source, List<(RibbonLabel Spacer, RibbonItem[] Items)> rows, params RibbonItem[] items)
+  {
+    if (rows.Count > 0) source.Items.Add(new RibbonRowBreak());
+    var spacer = new RibbonLabel { Text = string.Empty, ShowText = true, ShowImage = false, IsToolTipEnabled = false };
+    source.Items.Add(spacer);
+    foreach (var item in items) source.Items.Add(item);
+    rows.Add((spacer, items));
   }
 
   /// <summary>One of the three level buttons: sets the level (radio-style) and says so on the command line.</summary>
@@ -194,11 +276,21 @@ internal static class McpRibbon
         ToolTip = "Show what the AI connection is doing (queue and current request) on the command line.",
         CommandHandler = new ActionCommand(PluginEntry.ShowStatus),
       };
-      source.Items.Add(_toggle);
-      source.Items.Add(new RibbonRowBreak());
-      source.Items.Add(_status);
-      source.Items.Add(new RibbonRowBreak());
-      source.Items.Add(details);
+      var about = new RibbonButton
+      {
+        Text = "About",
+        ShowText = true,
+        ShowImage = false,
+        Size = RibbonItemSize.Standard,
+        ToolTip = "What Civil 3D MCP is, its version, who made it, and its MIT license.",
+        CommandHandler = new ActionCommand(AboutWindow.Show),
+      };
+      Panels.Clear();
+      var connectionRows = new List<(RibbonLabel Spacer, RibbonItem[] Items)>();
+      AddRow(source, connectionRows, _toggle);
+      AddRow(source, connectionRows, _status);
+      AddRow(source, connectionRows, details, about);
+      Panels.Add(connectionRows);
 
       // Password panel: [ text box ] / Password: **** [Show] / [Clear]
       var passwordSource = new RibbonPanelSource { Title = "Password (optional)" };
@@ -230,12 +322,11 @@ internal static class McpRibbon
         ToolTip = "Remove the password; AIs connect with the session key alone again.",
         CommandHandler = new ActionCommand(ClearPassword),
       };
-      passwordSource.Items.Add(_passwordBox);
-      passwordSource.Items.Add(new RibbonRowBreak());
-      passwordSource.Items.Add(_passwordLabel);
-      passwordSource.Items.Add(_showButton);
-      passwordSource.Items.Add(new RibbonRowBreak());
-      passwordSource.Items.Add(clearButton);
+      var passwordRows = new List<(RibbonLabel Spacer, RibbonItem[] Items)>();
+      AddRow(passwordSource, passwordRows, _passwordBox);
+      AddRow(passwordSource, passwordRows, _passwordLabel, _showButton);
+      AddRow(passwordSource, passwordRows, clearButton);
+      Panels.Add(passwordRows);
 
       // Permissions panel: AI may: <level> / [Read only] [Edit] [Edit + C#] / [Pause AI]
       var permissionSource = new RibbonPanelSource { Title = "AI Permissions" };
@@ -251,13 +342,11 @@ internal static class McpRibbon
         ToolTip = "Pause the AI: nothing it asks for runs (only its health check answers) until you resume it.",
         CommandHandler = new ActionCommand(TogglePause),
       };
-      permissionSource.Items.Add(_permissionLabel);
-      permissionSource.Items.Add(new RibbonRowBreak());
-      permissionSource.Items.Add(_readOnlyButton);
-      permissionSource.Items.Add(_editButton);
-      permissionSource.Items.Add(_fullButton);
-      permissionSource.Items.Add(new RibbonRowBreak());
-      permissionSource.Items.Add(_pauseButton);
+      var permissionRows = new List<(RibbonLabel Spacer, RibbonItem[] Items)>();
+      AddRow(permissionSource, permissionRows, _permissionLabel);
+      AddRow(permissionSource, permissionRows, _readOnlyButton, _editButton, _fullButton);
+      AddRow(permissionSource, permissionRows, _pauseButton);
+      Panels.Add(permissionRows);
 
       var tab = new RibbonTab { Title = "Civil 3D MCP", Id = TabId };
       tab.Panels.Add(new RibbonPanel { Source = source });
