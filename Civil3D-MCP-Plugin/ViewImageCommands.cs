@@ -72,8 +72,8 @@ public static class ViewImageCommands
 
       validator.SetPlotConfigurationName(settings, Device, null);
       validator.RefreshLists(settings);
-      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels,
-        Landscape(document, database, area, window));
+      var aspect = AreaAspect(document, database, area, window);
+      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels, aspect);
       validator.SetPlotConfigurationName(settings, Device, media);
       if (window is Extents2d box)
       {
@@ -130,7 +130,7 @@ public static class ViewImageCommands
             $"The picture is {file.Length / 1024} KB, over the {MaxImageBytes / 1024 / 1024} MB that can be sent. Ask again with a smaller maxPixels.");
         }
 
-        var bytes = File.ReadAllBytes(path);
+        var bytes = CropToArea(File.ReadAllBytes(path), aspect);
         var (pixelWidth, pixelHeight) = PngSize(bytes) ?? (width, height);
         return new Dictionary<string, object?>
         {
@@ -174,33 +174,35 @@ public static class ViewImageCommands
     return new Extents2d(new Point2d(minX, minY), new Point2d(maxX, maxY));
   }
 
-  /// <summary>Whether the area to picture is wider than tall: the window, the drawing's extents, or the current view
-  /// (seen live: without this a landscape view came out on a portrait size, half the picture empty).</summary>
-  private static bool Landscape(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? window)
+  /// <summary>The width-to-height ratio of the area to picture: the window, the drawing's extents, or the current view;
+  /// null when it can't be told (then no crop, and a landscape size).</summary>
+  private static double? AreaAspect(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? window)
   {
     try
     {
-      if (window is Extents2d box) return box.MaxPoint.X - box.MinPoint.X >= box.MaxPoint.Y - box.MinPoint.Y;
+      double? Ratio(double width, double height) => width > 0 && height > 0 ? width / height : null;
+      if (window is Extents2d box) return Ratio(box.MaxPoint.X - box.MinPoint.X, box.MaxPoint.Y - box.MinPoint.Y);
       if (area == "extents" && database.Extmax.X > database.Extmin.X)
       {
-        return database.Extmax.X - database.Extmin.X >= database.Extmax.Y - database.Extmin.Y;
+        return Ratio(database.Extmax.X - database.Extmin.X, database.Extmax.Y - database.Extmin.Y);
       }
 
       using var view = document.Editor.GetCurrentView();
-      return view.Width >= view.Height;
+      return Ratio(view.Width, view.Height);
     }
     catch (Exception)
     {
-      return true;
+      return null;
     }
   }
 
   /// <summary>
-  /// The device's largest pixel size whose longer side is at most <paramref name="maxPixels"/>, in the orientation of
-  /// the area (landscape or portrait) when the device has one; the smallest size when none is that small.
-  /// CIVIL3D.API_ERROR when the device lists no pixel sizes.
+  /// The device's pixel size (longer side at most <paramref name="maxPixels"/>) that gives the area the most pixels:
+  /// the area is scaled to fit and centred, so a size whose shape is far from the area's (a 3:1 window on a 1.3:1 page,
+  /// seen live) wastes most of the picture. Ties go to the smaller page (less margin). With no aspect known, the
+  /// largest landscape size. The smallest size when none is that small. CIVIL3D.API_ERROR when the device lists none.
   /// </summary>
-  internal static (string Media, int Width, int Height) ChooseMedia(IEnumerable<string> mediaNames, int maxPixels, bool landscape = true)
+  internal static (string Media, int Width, int Height) ChooseMedia(IEnumerable<string> mediaNames, int maxPixels, double? aspect)
   {
     var sizes = mediaNames
       .Select(name => (Name: name, Match: PixelMedia.Match(name)))
@@ -217,11 +219,65 @@ public static class ViewImageCommands
     }
 
     var fitting = sizes.Where(size => Math.Max(size.Width, size.Height) <= maxPixels).ToList();
+    var ratio = aspect is > 0 and < double.PositiveInfinity ? aspect.Value : 4.0 / 3.0;
     var chosen = fitting.Count > 0
-      ? fitting.OrderByDescending(size => size.Width >= size.Height == landscape)
-          .ThenByDescending(size => size.Width * (long)size.Height).First()
+      ? fitting.OrderByDescending(size => Math.Round(UsedPixels(size.Width, size.Height, ratio)))
+          .ThenBy(size => size.Width * (long)size.Height).First()
       : sizes.OrderBy(size => size.Width * (long)size.Height).First();
     return (chosen.Name, chosen.Width, chosen.Height);
+  }
+
+  /// <summary>How many pixels of a <paramref name="width"/> x <paramref name="height"/> page an area of shape
+  /// <paramref name="aspect"/> (width / height) covers when scaled to fit.</summary>
+  internal static double UsedPixels(int width, int height, double aspect)
+  {
+    var usedWidth = Math.Min(width, height * aspect);
+    return usedWidth * (usedWidth / aspect);
+  }
+
+  /// <summary>
+  /// The rectangle an area of shape <paramref name="aspect"/> covers on a <paramref name="width"/> x
+  /// <paramref name="height"/> picture when scaled to fit and centred (how the picture is plotted), widened by
+  /// <paramref name="pad"/> pixels each way and kept inside the picture; null when it is (nearly) the whole picture.
+  /// </summary>
+  internal static (int X, int Y, int Width, int Height)? AreaRectangle(int width, int height, double aspect, int pad = 2)
+  {
+    var usedWidth = Math.Min(width, height * aspect);
+    var usedHeight = usedWidth / aspect;
+    var cropWidth = Math.Min(width, (int)Math.Ceiling(usedWidth) + 2 * pad);
+    var cropHeight = Math.Min(height, (int)Math.Ceiling(usedHeight) + 2 * pad);
+    if (cropWidth >= width * 0.98 && cropHeight >= height * 0.98) return null;
+    return ((width - cropWidth) / 2, (height - cropHeight) / 2, cropWidth, cropHeight);
+  }
+
+  /// <summary>
+  /// The picture cut down to the area it shows (the plot is centred and scaled to fit, so the rest is blank page): a
+  /// wide window no longer comes back as a mostly empty page. The PNG unchanged when the aspect is unknown, the
+  /// picture already fits, or it can't be decoded.
+  /// </summary>
+  private static byte[] CropToArea(byte[] png, double? aspect)
+  {
+    try
+    {
+      if (aspect is not (> 0 and < double.PositiveInfinity) || PngSize(png) is not { } size) return png;
+      if (AreaRectangle(size.Width, size.Height, aspect.Value) is not { } rect) return png;
+
+      using var input = new MemoryStream(png);
+      var decoder = new System.Windows.Media.Imaging.PngBitmapDecoder(input,
+        System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+      var cropped = new System.Windows.Media.Imaging.CroppedBitmap(decoder.Frames[0],
+        new System.Windows.Int32Rect(rect.X, rect.Y, rect.Width, rect.Height));
+      var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+      encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(cropped));
+      using var output = new MemoryStream();
+      encoder.Save(output);
+      return output.ToArray();
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Warn("ViewImage", $"Could not crop the picture to its area: {exception.Message}");
+      return png;
+    }
   }
 
   /// <summary>Width and height from a PNG's header, or null when the bytes aren't a PNG.</summary>

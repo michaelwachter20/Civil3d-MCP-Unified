@@ -11,8 +11,8 @@
  * methods take `corridorName` again.
  *
  * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, compute_volumes, summary and
- * target_mapping_get are reads. rebuild, target_mapping_set, region_add and region_delete change the drawing and
- * need an approvalToken.
+ * target_mapping_get are reads. create, rebuild, target_mapping_set, region_add and region_delete change the drawing
+ * and need an approvalToken. `create` commits the corridor, then starts the same rebuild job as `rebuild`.
  */
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
@@ -139,6 +139,27 @@ const CorridorGetArgsSchema = z.object({
   name: z.string(),
 });
 
+/**
+ * `create`: a corridor along an alignment and its profile with one region of an assembly (default over the whole
+ * alignment, sampled every 25 units). `targetSurface` aims every surface (daylight) target at that surface;
+ * `corridorSurface` adds a corridor surface from the `surfaceLinkCode` links (default Top). The plugin commits the
+ * corridor, then starts a rebuild job (two undo steps); the answer's `rebuild.jobId` is for civil3d_job.
+ */
+const CorridorCreateArgsSchema = z.object({
+  action: z.literal("create"),
+  name: z.string().min(1),
+  alignmentName: z.string().min(1),
+  profileName: z.string().min(1),
+  assemblyName: z.string().min(1),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
+  frequency: z.number().positive().optional(),
+  targetSurface: z.string().optional(),
+  corridorSurface: z.string().optional(),
+  surfaceLinkCode: z.string().optional(),
+  layer: z.string().optional(),
+});
+
 const CorridorRebuildArgsSchema = z.object({
   action: z.literal("rebuild"),
   name: z.string(),
@@ -231,6 +252,7 @@ const canonicalCorridorInputShape = {
   action: z.enum([
     "list",
     "get",
+    "create",
     "rebuild",
     "get_surfaces",
     "get_feature_lines",
@@ -258,6 +280,11 @@ const canonicalCorridorInputShape = {
   frequencyAtCurves: z.number().positive().optional(),
   frequencyAlongProfileCurves: z.number().positive().optional(),
   frequencyAlongSpirals: z.number().positive().optional(),
+  alignmentName: z.string().optional(),
+  profileName: z.string().optional(),
+  targetSurface: z.string().optional(),
+  surfaceLinkCode: z.string().optional(),
+  layer: z.string().optional(),
 };
 
 // ─── Domain definition ────────────────────────────────────────────────────────
@@ -296,6 +323,30 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("getCorridor", {
           name: args.name,
+        }),
+      ),
+    },
+    create: {
+      action: "create",
+      inputSchema: CorridorCreateArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["create"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["createCorridor"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("createCorridor", {
+          name: args.name,
+          alignmentName: args.alignmentName,
+          profileName: args.profileName,
+          assemblyName: args.assemblyName,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          frequency: args.frequency,
+          targetSurface: args.targetSurface,
+          corridorSurface: args.corridorSurface,
+          surfaceLinkCode: args.surfaceLinkCode,
+          layer: args.layer,
         }),
       ),
     },
@@ -506,11 +557,12 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Reads Civil 3D corridor data, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
         "get",
+        "create",
         "rebuild",
         "get_surfaces",
         "get_feature_lines",

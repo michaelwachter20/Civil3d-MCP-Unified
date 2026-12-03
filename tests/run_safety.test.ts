@@ -313,10 +313,11 @@ describe("the AI can look at the drawing", () => {
     expect(code).toContain("CivilExecution.ReadAsync");
   });
 
-  it("picks a picture size in the area's orientation (a landscape view got a portrait picture live)", () => {
+  it("picks the picture size that gives the area the most pixels and crops the blank page (a landscape view got a portrait picture, and a 3:1 window a mostly empty page, live)", () => {
     const code = plugin("ViewImageCommands.cs");
-    expect(code).toContain("Landscape(document, database, area, window)");
-    expect(code).toContain("OrderByDescending(size => size.Width >= size.Height == landscape)");
+    expect(code).toContain("AreaAspect(document, database, area, window)");
+    expect(code).toContain("OrderByDescending(size => Math.Round(UsedPixels(size.Width, size.Height, ratio)))");
+    expect(code).toContain("var bytes = CropToArea(File.ReadAllBytes(path), aspect);");
   });
 });
 

@@ -444,28 +444,57 @@ public static class PipeNetworkCommands
     });
   }
 
-  /// <summary>Every parts list (or just optional <c>partsList</c>) with its part size names, the names partName takes.
-  /// Read only; an unknown <c>partsList</c> gives an empty list, not an error.</summary>
+  /// <summary>Every gravity parts list (or just optional <c>partsList</c>) with its part size names, the names partName
+  /// takes, and every pressure parts list (<c>pressurePartsLists</c>: name, and the part descriptions add_pressure_pipe,
+  /// add_pressure_fitting and add_pressure_appurtenance take, by kind). Read only; an unknown <c>partsList</c> gives
+  /// empty lists, not an error.</summary>
   public static Task<object?> ListPipePartsCatalogAsync(JsonObject? parameters)
   {
     var partsListName = PluginRuntime.GetOptionalString(parameters, "partsList");
+    bool Wanted(string? name) => string.IsNullOrWhiteSpace(partsListName) || string.Equals(name, partsListName, StringComparison.OrdinalIgnoreCase);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var partsLists = EnumeratePartsLists(civilDoc, transaction)
         .OfType<PartsList>()
-        .Where(partsList => string.IsNullOrWhiteSpace(partsListName) || string.Equals(CivilObjectUtils.GetName(partsList), partsListName, StringComparison.OrdinalIgnoreCase))
+        .Where(partsList => Wanted(CivilObjectUtils.GetName(partsList)))
         .Select(partsList => new Dictionary<string, object?>
         {
           ["name"] = CivilObjectUtils.GetName(partsList),
-        ["handle"] = partsList is AcDbObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
+          ["handle"] = partsList is AcDbObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
           ["parts"] = EnumeratePartNames(partsList, transaction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList(),
         })
         .ToList();
 
+      // Pressure parts lists aren't in the gravity collection; a drawing made from a template has "Water" and the
+      // like, which create_pressure_network needs by name.
+      var pressureLists = new List<Dictionary<string, object?>>();
+      foreach (ObjectId listId in PressurePartList.GetAvailablePartLists(database))
+      {
+        var list = CivilObjectUtils.GetRequiredObject<PressurePartList>(transaction, listId, OpenMode.ForRead);
+        if (!Wanted(list.Name)) continue;
+        List<string> Descriptions(params PressurePartType[] types) => types
+          .SelectMany(type => list.GetParts(type))
+          .Where(part => part.IsValid)
+          .Select(part => part.Description)
+          .Distinct(StringComparer.OrdinalIgnoreCase)
+          .OrderBy(name => name)
+          .ToList();
+        pressureLists.Add(new Dictionary<string, object?>
+        {
+          ["name"] = list.Name,
+          ["handle"] = CivilObjectUtils.GetHandle(list),
+          ["pipes"] = Descriptions(PressurePartType.PressurePipe),
+          ["fittings"] = Descriptions(PressurePartType.Elbow, PressurePartType.Tee, PressurePartType.Wye, PressurePartType.Cross,
+            PressurePartType.Cap, PressurePartType.Coupling, PressurePartType.Plug, PressurePartType.Reducer),
+          ["appurtenances"] = Descriptions(PressurePartType.Valve, PressurePartType.Pump, PressurePartType.Hydrant),
+        });
+      }
+
       return new Dictionary<string, object?>
       {
         ["partsLists"] = partsLists,
+        ["pressurePartsLists"] = pressureLists,
       };
     });
   }

@@ -347,7 +347,8 @@ command line:
 - **Every write says what it changed** (`changes`: added, modified, erased, read back from the drawing), and
   `preview: true` runs a write and rolls it back to show what it *would* change, with no approval needed.
 - **The AI can see the drawing**: `civil3d_drawing action=view_image` sends it a picture of the current tab (the view,
-  the extents or a window), for checking label overlaps and where things landed. Nothing in the drawing changes.
+  the extents or a window), for checking label overlaps and where things landed, cropped to the area asked for.
+  Nothing in the drawing changes.
 - **`civil3d_script action=api`** looks up the real Autodesk types and members (`query="Alignment StationOffset"`), so
   the AI doesn't have to guess an API name.
 
@@ -986,7 +987,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Reads corridor data, rebuild, volume operations |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads corridor data, rebuild, volume operations |
 | `civil3d_corridor_summary` | Builds corridor summary with surfaces and volume analysis |
 | `civil3d_corridor_target_mapping_get` | Retrieve subassembly target mappings for a corridor |
 | `civil3d_corridor_target_mapping_set` | Set/update subassembly target mappings (surfaces, alignments, profiles) |
@@ -1305,7 +1306,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `civil3d_assembly` | Lists and inspects assemblies and subassemblies |
 | `civil3d_label` | Manages labels on Civil 3D objects |
 | `civil3d_style` | Lists and inspects Civil 3D styles |
-| `civil3d_parcel` | Reads parcel and site data |
+| `civil3d_parcel` | Reads parcel and site data, creates sites and parcels |
 | `civil3d_data_shortcut` | Manages data shortcuts: listing, syncing, creating references |
 | `civil3d_orchestrate` | Routes natural-language Civil 3D requests to the best tool |
 

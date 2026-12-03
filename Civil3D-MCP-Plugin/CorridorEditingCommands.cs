@@ -1,6 +1,8 @@
-// Corridor region and target editing on one baseline at a time.
-// JSON-RPC methods (CommandDispatcher): getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion,
-// deleteCorridorRegion. Called by src/tools/domains/corridorDomain.ts (civil3d_corridor).
+// Corridor creation, and region and target editing on one baseline at a time.
+// JSON-RPC methods (CommandDispatcher): createCorridor, getCorridorTargetMappings, setCorridorTargetMappings,
+// addCorridorRegion, deleteCorridorRegion. Called by src/tools/domains/corridorDomain.ts (civil3d_corridor).
+// createCorridor is a WriteAsync that makes the corridor, then starts CorridorCommands' rebuild job after the commit
+// (two undo steps): a rebuild inside the creating transaction leaves a new corridor out of date.
 // getCorridorTargetMappings is a CivilExecution.ReadAsync. The three edits are CivilExecution.WriteAsync (one undo
 // step) and rebuild the corridor synchronously inside that write, unlike rebuildCorridor's background job, so a large
 // corridor holds the host queue until the rebuild ends. That is on purpose: the edit and its rebuild stay one undo step
@@ -30,6 +32,135 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class CorridorEditingCommands
 {
+  // -------------------------------------------------------------------------
+  // createCorridor
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// createCorridor: corridor <c>name</c> along alignment <c>alignmentName</c> and its profile <c>profileName</c>, with
+  /// one region of assembly <c>assemblyName</c> (all required) from <c>startStation</c> to <c>endStation</c> (default
+  /// the alignment's ends) sampled every <c>frequency</c> (default 25) along tangents, curves and profile curves. With
+  /// <c>targetSurface</c> every surface target (daylight) points at that surface; with <c>corridorSurface</c> a corridor
+  /// surface of that name is added from the <c>surfaceLinkCode</c> links (default Top). Optional <c>layer</c>, else the
+  /// drawing's corridor object layer when it exists. Two undo steps: the write that makes it, then the rebuild, which
+  /// runs as a job after the commit (a rebuild inside the creating transaction leaves the corridor out of date and
+  /// its surface empty); the answer has the job's <c>jobId</c> for civil3d_job. Throws CIVIL3D.CONFLICT for a name in
+  /// use, CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, profile, assembly, surface or layer, CIVIL3D.INVALID_INPUT
+  /// for stations off the alignment or a frequency that isn't positive.
+  /// </summary>
+  public static async Task<object?> CreateCorridorAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
+    var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
+    var assemblyName = PluginRuntime.GetRequiredString(parameters, "assemblyName");
+    var startStation = PluginRuntime.GetOptionalDouble(parameters, "startStation");
+    var endStation = PluginRuntime.GetOptionalDouble(parameters, "endStation");
+    var frequency = PluginRuntime.GetOptionalDouble(parameters, "frequency") ?? 25.0;
+    var targetSurface = PluginRuntime.GetOptionalString(parameters, "targetSurface");
+    var corridorSurface = PluginRuntime.GetOptionalString(parameters, "corridorSurface");
+    var linkCode = PluginRuntime.GetOptionalString(parameters, "surfaceLinkCode") ?? "Top";
+    var layer = PluginRuntime.GetOptionalString(parameters, "layer");
+    if (!(frequency > 0) || double.IsInfinity(frequency))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"frequency must be a positive distance in drawing units, not {frequency}.");
+    }
+
+    var created = await CivilExecution.WriteAsync<Dictionary<string, object?>>((doc, civilDoc, database, transaction) =>
+    {
+      foreach (ObjectId existingId in civilDoc.CorridorCollection)
+      {
+        var existing = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, existingId, OpenMode.ForRead);
+        if (string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A corridor named '{existing.Name}' is already in this drawing.");
+        }
+      }
+
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForRead);
+      var assemblyId = FindAssemblyId(civilDoc, transaction, assemblyName);
+      var surfaceId = string.IsNullOrWhiteSpace(targetSurface)
+        ? (ObjectId?)null
+        : ResolveTargetObjectId(civilDoc, transaction, "surface", targetSurface)
+          ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Surface '{targetSurface}' was not found.");
+      var from = startStation ?? alignment.StartingStation;
+      var to = endStation ?? alignment.EndingStation;
+      AlignmentCommands.RequireStation(alignment, from);
+      AlignmentCommands.RequireStation(alignment, to);
+      if (!(to > from))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"endStation ({to}) must be after startStation ({from}).");
+      }
+
+      var layerId = LookupUtils.GetObjectLayerId(civilDoc, database, transaction, layer, Autodesk.Civil.Settings.SettingsObjectLayerType.Corridor);
+      var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, civilDoc.CorridorCollection.Add(name), OpenMode.ForWrite);
+      corridor.LayerId = layerId;
+      var baseline = corridor.Baselines.Add(alignment.Name, alignment.ObjectId, profile.ObjectId);
+      var region = baseline.BaselineRegions.Add("Region 1", assemblyId, from, to);
+      region.AppliedAssemblySetting.FrequencyAlongTangents = frequency;
+      region.AppliedAssemblySetting.FrequencyAlongCurves = frequency;
+      region.AppliedAssemblySetting.FrequencyAlongProfileCurves = frequency;
+
+      var surfaceTargets = 0;
+      var targets = region.GetTargets();
+      if (surfaceId is { } surfaceTargetId)
+      {
+        foreach (var info in targets)
+        {
+          if (info.TargetType != SubassemblyLogicalNameType.Surface) continue;
+          info.TargetIds = new ObjectIdCollection { surfaceTargetId };
+          surfaceTargets++;
+        }
+
+        region.SetTargets(targets);
+      }
+
+      string? corridorSurfaceName = null;
+      if (!string.IsNullOrWhiteSpace(corridorSurface))
+      {
+        var surface = corridor.CorridorSurfaces.Add(corridorSurface);
+        surface.AddLinkCode(linkCode, true);
+        corridorSurfaceName = surface.Name;
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["name"] = corridor.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(corridor),
+        ["baseline"] = baseline.Name,
+        ["assemblyName"] = assemblyName,
+        ["startStation"] = from,
+        ["endStation"] = to,
+        ["frequency"] = frequency,
+        ["surfaceTargetsSet"] = surfaceTargets,
+        ["surfaceTargetsNotSet"] = targets.Count(info => info.TargetType == SubassemblyLogicalNameType.Surface) - surfaceTargets,
+        ["corridorSurface"] = corridorSurfaceName,
+      };
+    });
+
+    // After the commit: a rebuild in the creating transaction doesn't stick.
+    var rebuild = await CorridorCommands.RebuildCorridorAsync(new JsonObject { ["name"] = name });
+    created["rebuild"] = rebuild;
+    created["note"] = "The corridor is rebuilding in the background (civil3d_job status with rebuild.jobId); it reads out of date until that ends.";
+    return created;
+  }
+
+  /// <summary>The assembly named <paramref name="assemblyName"/> (ignoring case), or CIVIL3D.OBJECT_NOT_FOUND.</summary>
+  private static ObjectId FindAssemblyId(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string assemblyName)
+  {
+    foreach (ObjectId aid in civilDoc.AssemblyCollection)
+    {
+      var asm = CivilObjectUtils.GetRequiredObject<CivilAssembly>(transaction, aid, OpenMode.ForRead);
+      if (string.Equals(asm.Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+      {
+        return aid;
+      }
+    }
+
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Assembly '{assemblyName}' was not found.");
+  }
+
   // -------------------------------------------------------------------------
   // getCorridorTargetMappings
   // -------------------------------------------------------------------------

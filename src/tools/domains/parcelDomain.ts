@@ -7,7 +7,7 @@
  * Every action forwards to one plugin method. The report's `units` converts areas from the drawing's square unit
  * (square feet or square meters); left out, the plugin picks a unit to match the drawing. lot_line_adjust always refuses.
  *
- * Approval (approvalPolicy.ts): list_sites, list, get and report are reads. create, edit (drawing writes) and
+ * Approval (approvalPolicy.ts): list_sites, list, get and report are reads. create_site, create, edit (drawing writes) and
  * export_report (writes a CSV) need an approvalToken; lot_line_adjust is declared `unsupported` (refused before
  * approval, never sent to the plugin). The `civil3d_parcel_report` alias switches to
  * export_report whenever `outputPath` is given, so its approval follows.
@@ -63,6 +63,7 @@ const ParcelDetailResponseSchema = z.object({
 const canonicalParcelInputShape = {
   action: z.enum([
     "list_sites",
+    "create_site",
     "list",
     "get",
     "create",
@@ -92,6 +93,12 @@ const canonicalParcelInputShape = {
 
 const ParcelListSitesArgsSchema = z.object({
   action: z.literal("list_sites"),
+});
+
+/** `create_site`: a new, empty site; parcels need one, and a drawing made from a template often has none. */
+const ParcelCreateSiteArgsSchema = z.object({
+  action: z.literal("create_site"),
+  siteName: z.string().min(1),
 });
 
 const ParcelListArgsSchema = z.object({
@@ -187,6 +194,18 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
       pluginMethods: ["listParcelSites"],
       execute: async () => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("listParcelSites", {}),
+      ),
+    },
+    create_site: {
+      action: "create_site",
+      inputSchema: ParcelCreateSiteArgsSchema,
+      responseSchema: GenericParcelResponseSchema,
+      capabilities: ["create"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["createSite"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("createSite", { siteName: args.siteName }),
       ),
     },
     list: {
@@ -326,9 +345,9 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel",
       displayName: "Civil 3D Parcel",
-      description: "Reads, creates, edits, adjusts, and reports Civil 3D parcel and site data through a single domain tool.",
+      description: "Reads, creates, edits, adjusts, and reports Civil 3D parcel and site data through a single domain tool. Parcels need a site: create_site makes one when list_sites shows none.",
       inputShape: canonicalParcelInputShape,
-      supportedActions: ["list_sites", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
+      supportedActions: ["list_sites", "create_site", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),
         args: rawArgs,

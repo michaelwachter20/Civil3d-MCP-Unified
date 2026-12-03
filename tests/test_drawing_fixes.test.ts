@@ -1,8 +1,9 @@
 // Guards the fixes found by building the "test everything" drawing live (2026-12-03): arguments an action doesn't take
 // are named in the answer instead of silently dropped, add_structure/add_pipe take the names their get_* actions use,
 // create tools fall back to the drawing's own Civil 3D defaults (styles, object layers) instead of the first style,
-// add_pvi handles the start of a profile, and create_subassembly hooks onto the previous subassembly. Plugin parts are
-// checked as source text (no Civil 3D); the TypeScript parts run.
+// add_pvi handles the start of a profile, and create_subassembly hooks onto the previous subassembly; and the gaps it
+// found are filled (corridor create, site create, pressure parts lists in catalog_list). Plugin parts are checked as
+// source text (no Civil 3D); the TypeScript parts run.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,8 @@ import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
 import { PIPE_DOMAIN_DEFINITION } from "../src/tools/domains/pipeDomain.js";
 import { ASSEMBLY_DOMAIN_DEFINITION } from "../src/tools/domains/assemblyDomain.js";
 import { PROFILE_DOMAIN_DEFINITION } from "../src/tools/domains/profileDomain.js";
+import { CORRIDOR_DOMAIN_DEFINITION } from "../src/tools/domains/corridorDomain.js";
+import { PARCEL_DOMAIN_DEFINITION } from "../src/tools/domains/parcelDomain.js";
 
 const PLUGIN_FOLDER = join(import.meta.dirname, "..", "Civil3D-MCP-Plugin");
 const plugin = (file: string) => readFileSync(join(PLUGIN_FOLDER, file), "utf8");
@@ -100,6 +103,35 @@ describe("add_pvi handles the ends of a profile", () => {
     expect(code).toContain("profile.Entities.AddFixedTangent(");
     expect(code).toContain("PviPoints(profile)");
     expect(code).toContain("catch (ArgumentException exception)");
+  });
+});
+
+describe("gaps the test drawing found are filled", () => {
+  it("civil3d_corridor creates a corridor and rebuilds it after the commit", () => {
+    const create = CORRIDOR_DOMAIN_DEFINITION.actions.create;
+    expect(create.pluginMethods).toEqual(["createCorridor"]);
+    expect(create.capabilities).toEqual(["create"]);
+    expect(CORRIDOR_DOMAIN_DEFINITION.exposures[0].supportedActions).toContain("create");
+    const schema = create.inputSchema as z.ZodTypeAny;
+    expect(() => schema.parse({ action: "create", name: "C", alignmentName: "A", profileName: "P" })).toThrow();
+    expect(schema.parse({ action: "create", name: "C", alignmentName: "A", profileName: "P", assemblyName: "S", targetSurface: "EG" }))
+      .toMatchObject({ targetSurface: "EG" });
+    const code = plugin("CorridorEditingCommands.cs");
+    const body = code.slice(code.indexOf("public static async Task<object?> CreateCorridorAsync("), code.indexOf("private static ObjectId FindAssemblyId("));
+    // The rebuild starts after the write's await, never inside it.
+    expect(body.indexOf("await CorridorCommands.RebuildCorridorAsync(")).toBeGreaterThan(body.indexOf("await CivilExecution.WriteAsync"));
+    expect(body).not.toContain("corridor.Rebuild()");
+  });
+
+  it("civil3d_parcel creates a site", () => {
+    const createSite = PARCEL_DOMAIN_DEFINITION.actions.create_site;
+    expect(createSite.pluginMethods).toEqual(["createSite"]);
+    expect(PARCEL_DOMAIN_DEFINITION.exposures[0].supportedActions).toContain("create_site");
+    expect(plugin("ParcelEditingCommands.cs")).toContain("Site.Create(civilDoc, siteName)");
+  });
+
+  it("catalog_list also lists the pressure parts lists", () => {
+    expect(plugin("PipeNetworkCommands.cs")).toContain('["pressurePartsLists"] = pressureLists');
   });
 });
 

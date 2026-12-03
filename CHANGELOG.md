@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Gaps the test drawing found, filled:**
+  - `civil3d_corridor action=create`: a corridor along an alignment and its profile with one region of an assembly
+    (default the whole alignment, every 25 units); `targetSurface` aims every daylight target at a surface,
+    `corridorSurface` adds a corridor surface from the Top links (`surfaceLinkCode`). It commits the corridor, then
+    starts the rebuild job (a rebuild inside the creating transaction left a new corridor out of date with an empty
+    surface); the answer has the job id.
+  - `civil3d_parcel action=create_site`: parcels need a site, and a drawing from a template often has none; the
+    "site not found" message now says so.
+  - `civil3d_pipe action=catalog_list` also lists the pressure parts lists (`pressurePartsLists`, with the pipe,
+    fitting and appurtenance names the pressure actions take); before, "Water" could only be found with C#.
+  - `civil3d_drawing view_image` picks the picture size that gives the area the most pixels and crops the blank page
+    around it: a 3:1 window came back as a mostly white 1.3:1 picture.
+
 - **Fixes from building a "test everything" drawing live** (every object kind, through the dedicated tools first):
   - Create tools use the drawing's own Civil 3D defaults when no style or layer is named: the style its feature
     settings name (alignment "Proposed", its label set, profile, profile view and band set, surface, section view)

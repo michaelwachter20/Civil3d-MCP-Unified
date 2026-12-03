@@ -147,6 +147,7 @@ public static class CommandDispatcher
       "listCorridors" => CorridorCommands.ListCorridorsAsync(),
       "getCorridor" => CorridorCommands.GetCorridorAsync(parameters),
       "rebuildCorridor" => CorridorCommands.RebuildCorridorAsync(parameters),
+      "createCorridor" => CorridorEditingCommands.CreateCorridorAsync(parameters),
       "getCorridorSurfaces" => CorridorCommands.GetCorridorSurfacesAsync(parameters),
       "getCorridorFeatureLines" => CorridorCommands.GetCorridorFeatureLinesAsync(parameters),
       "computeCorridorVolumes" => CorridorCommands.ComputeCorridorVolumesAsync(parameters),
@@ -160,6 +161,7 @@ public static class CommandDispatcher
       "listParcels" => ParcelEditingCommands.ListParcelsAsync(parameters),
       "getParcel" => ParcelEditingCommands.GetParcelAsync(parameters),
       "listParcelSites" => ParcelEditingCommands.ListParcelSitesAsync(),
+      "createSite" => ParcelEditingCommands.CreateSiteAsync(parameters),
       // Pipe networks (gravity)
       "listPipeNetworks" => PipeNetworkCommands.ListPipeNetworksAsync(),
       "getPipeNetwork" => PipeNetworkCommands.GetPipeNetworkAsync(parameters),

@@ -1,7 +1,7 @@
 // Site and parcel handlers for civil3d_parcel (src/tools/domains/parcelDomain.ts).
-// JSON-RPC methods: listParcelSites, listParcels, getParcel, reportParcels (reads, CivilExecution.ReadAsync: main
-// thread, no undo step); editParcel (CivilExecution.WriteAsync: command context, document lock, one transaction, one
-// undo step); createParcel (CivilExecution.WithDocumentLockAsync plus a COM undo mark: the .NET API can't create a
+// JSON-RPC methods: listParcelSites, createSite, listParcels, getParcel, reportParcels (reads, CivilExecution.ReadAsync: main
+// thread, no undo step); editParcel and createSite (CivilExecution.WriteAsync: command context, document lock, one
+// transaction, one undo step); createParcel (CivilExecution.WithDocumentLockAsync plus a COM undo mark: the .NET API can't create a
 // parcel, so parcel lines are added to the site through COM (LandCom) and the result is one undo step);
 // adjustParcelLotLine (always refused: there is no API for it).
 // reportParcels' optional CSV goes through FileBoundary.WriteAllTextAtomic. Late-bound reads go through
@@ -47,6 +47,39 @@ public static class ParcelEditingCommands
       return new Dictionary<string, object?>
       {
         ["sites"] = rows,
+      };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // createSite
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// createSite (changes the drawing, one undo step): a new site <c>siteName</c> (required), for parcels, feature lines
+  /// and gradings. A drawing made from a template often has none, and createParcel needs one. Returns the name and
+  /// handle. Throws CIVIL3D.CONFLICT when a site of that name (ignoring case) is already there.
+  /// </summary>
+  public static Task<object?> CreateSiteAsync(JsonObject? parameters)
+  {
+    var siteName = PluginRuntime.GetRequiredString(parameters, "siteName");
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      foreach (ObjectId sid in EnumerateSiteIds(civilDoc))
+      {
+        var existing = CivilObjectUtils.GetRequiredObject<Site>(transaction, sid, OpenMode.ForRead);
+        if (string.Equals(existing.Name, siteName, StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A site named '{existing.Name}' is already in this drawing.");
+        }
+      }
+
+      var site = CivilObjectUtils.GetRequiredObject<Site>(transaction, Site.Create(civilDoc, siteName), OpenMode.ForRead);
+      return new Dictionary<string, object?>
+      {
+        ["siteName"] = site.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(site),
+        ["created"] = true,
       };
     });
   }
@@ -429,7 +462,8 @@ public static class ParcelEditingCommands
       var site = CivilObjectUtils.GetRequiredObject<Site>(transaction, sid, OpenMode.ForRead);
       if (string.Equals(site.Name, siteName, StringComparison.OrdinalIgnoreCase)) return site;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Site '{siteName}' was not found.");
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+      $"Site '{siteName}' was not found. list_sites shows the sites; create_site makes a new one.");
   }
 
   /// <summary>The parcel named <paramref name="parcelName"/> (ignoring case) in the site, opened in
