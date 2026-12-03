@@ -119,6 +119,9 @@ public static class CorridorEditingCommands
       string? corridorSurfaceName = null;
       if (!string.IsNullOrWhiteSpace(corridorSurface))
       {
+        // Link codes exist only once the corridor has been built ("Code is not a link code" live); this in-transaction
+        // build gives them, while the state that sticks comes from the rebuild job after the commit.
+        corridor.Rebuild();
         var surface = corridor.CorridorSurfaces.Add(corridorSurface);
         surface.AddLinkCode(linkCode, true);
         corridorSurfaceName = surface.Name;

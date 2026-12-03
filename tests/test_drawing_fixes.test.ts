@@ -118,9 +118,9 @@ describe("gaps the test drawing found are filled", () => {
       .toMatchObject({ targetSurface: "EG" });
     const code = plugin("CorridorEditingCommands.cs");
     const body = code.slice(code.indexOf("public static async Task<object?> CreateCorridorAsync("), code.indexOf("private static ObjectId FindAssemblyId("));
-    // The rebuild starts after the write's await, never inside it.
+    // The rebuild that sticks starts after the write's await; inside it, a build only to get link codes for the surface.
     expect(body.indexOf("await CorridorCommands.RebuildCorridorAsync(")).toBeGreaterThan(body.indexOf("await CivilExecution.WriteAsync"));
-    expect(body).not.toContain("corridor.Rebuild()");
+    expect(body.indexOf("corridor.Rebuild();")).toBeLessThan(body.indexOf("corridor.CorridorSurfaces.Add("));
   });
 
   it("civil3d_parcel creates a site", () => {
