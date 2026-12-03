@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **"Busy" within about 1.5 s while a dialog is open** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT): any modal
+  window (Win32, WinForms or WPF) disables Civil 3D's main window, which the plugin now checks
+  (`WaitingDialog.ModalBlocker`). A request waiting for Civil 3D is refused with `CIVIL3D.HOST_BUSY` naming the window
+  after 1.5 s instead of after the 30 s idle wait, and work that never started is taken back so it can't run later.
+  Health's `waitingDialog` sees these windows too.
+
 - **`acad_command` closes three holes** (idea from ctrlxbruce/Autocad-Civil3D-MCP, MIT): it checks every word it
   sends, not only the command name (once a command ends, later answers run as new commands); it refuses the external
   commands of the `acad.pgp` Civil 3D uses (DEL deletes files; DIR, EDIT, TYPE, NOTEPAD, EXPLORER, ... run Windows

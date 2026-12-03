@@ -339,6 +339,22 @@ describe("a request that keeps nothing leaves the drawing unmarked", () => {
   });
 });
 
+describe("an open dialog is reported at once", () => {
+  it("checks for a modal window in every wait loop after a short grace, and takes the work back", () => {
+    const execution = plugin("CivilExecution.cs");
+    expect(execution).toContain("private static readonly TimeSpan ModalGrace = TimeSpan.FromSeconds(1.5);");
+    expect(execution.match(/ThrowIfModalBlocked\(waited\);/g)?.length).toBe(2);
+    expect(execution).toContain("WaitingDialog.ModalBlocker() is { } blocker");
+    expect(execution).toContain("Interlocked.CompareExchange(ref state, Abandoned, Pending) == Pending)");
+  });
+
+  it("recognises any modal window by the disabled main window", () => {
+    const dialog = plugin("WaitingDialog.cs");
+    expect(dialog).toContain("IsWindowEnabled(main)");
+    expect(dialog).toContain("GetWindow(main, EnabledPopup)");
+  });
+});
+
 describe("compile errors come with hints", () => {
   it("adds hints for missing members and namespaces without reflection", () => {
     const hints = plugin("ScriptCompileHints.cs");

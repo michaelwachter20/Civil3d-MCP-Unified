@@ -80,7 +80,8 @@ public static class DrawingCommands
       ["currentOperationStartedAtUnixMs"] = status.CurrentOperationStartedAtUnixMs,
       ["currentRequestId"] = status.CurrentRequestId,
       ["activeCommands"] = CommandLineMonitor.ActiveCommandNames(),
-      ["waitingDialog"] = WaitingDialog.Title(),
+      // Any modal window (main window disabled), else a Win32 dialog on the main thread.
+      ["waitingDialog"] = WaitingDialog.ModalBlocker() ?? WaitingDialog.Title(),
       ["currentOperationDurationMs"] = status.CurrentOperationStartedAtUnixMs is long startedAt
         ? Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startedAt)
         : null,

@@ -33,6 +33,26 @@ public static class CivilExecution
   /// <summary>The Windows id of AutoCAD's main thread, where its dialogs live (WaitingDialog).</summary>
   internal static uint MainWindowsThreadId { get; private set; }
 
+  /// <summary>Civil 3D's main window, captured at startup, for WaitingDialog.ModalBlocker (zero when unknown).</summary>
+  internal static IntPtr MainWindowHandle { get; private set; }
+
+  /// <summary>How long a request waits before an open modal window is reported: long enough for a dialog that is
+  /// just closing, short enough that the AI hears "busy" at once instead of after the idle wait.</summary>
+  private static readonly TimeSpan ModalGrace = TimeSpan.FromSeconds(1.5);
+
+  /// <summary>Throws CIVIL3D.HOST_BUSY, nothing run, when a modal window has blocked Civil 3D for longer than
+  /// <see cref="ModalGrace"/> of <paramref name="waited"/>.</summary>
+  private static void ThrowIfModalBlocked(System.Diagnostics.Stopwatch waited)
+  {
+    if (waited.Elapsed < ModalGrace) return;
+    if (WaitingDialog.ModalBlocker() is { } blocker)
+    {
+      throw new JsonRpcDispatchException(
+        "CIVIL3D.HOST_BUSY",
+        $"Civil 3D is waiting for someone to answer {blocker}. Nothing was run. Ask the user to answer or close it, then try again.");
+    }
+  }
+
   /// <summary>
   /// Reads use command context only when CIVIL3D_READ_CONTEXT=command (the
   /// pre-2027-fork behavior, which adds an empty undo step per read).
@@ -47,6 +67,14 @@ public static class CivilExecution
     // thread pool, so marshal through the main thread's WPF dispatcher instead.
     _mainThreadId = Environment.CurrentManagedThreadId;
     MainWindowsThreadId = WaitingDialog.CurrentThreadId();
+    try
+    {
+      MainWindowHandle = App.MainWindow.Handle;
+    }
+    catch (Exception)
+    {
+      MainWindowHandle = IntPtr.Zero;
+    }
     _mainThreadContext = new System.Windows.Threading.DispatcherSynchronizationContext(
       System.Windows.Threading.Dispatcher.CurrentDispatcher);
     PluginLog.Info("CivilExecution", _mainThreadContext == null
@@ -156,9 +184,11 @@ public static class CivilExecution
 
       var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
       var deadline = DateTime.UtcNow + IdleWait;
+      var waited = System.Diagnostics.Stopwatch.StartNew();
       PluginRuntime.SetOperationStage("waiting for Civil 3D to be idle");
       while (true)
       {
+        ThrowIfModalBlocked(waited);
         var (ran, value) = await PostToMainThreadAsync(context, async () =>
         {
           if (Environment.CurrentManagedThreadId != _mainThreadId || IsCommandActive())
@@ -196,9 +226,11 @@ public static class CivilExecution
 
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
     var deadline = DateTime.UtcNow + IdleWait;
+    var waited = System.Diagnostics.Stopwatch.StartNew();
     PluginRuntime.SetOperationStage("waiting for Civil 3D to be idle");
     while (await PostToMainThreadAsync(context, () => Task.FromResult(IsCommandActive())))
     {
+      ThrowIfModalBlocked(waited);
       if (DateTime.UtcNow > deadline)
       {
         throw BusyError();
@@ -275,8 +307,23 @@ public static class CivilExecution
 
     PluginLog.Debug("CivilExecution", "Queued command-context work.");
     PluginRuntime.SetOperationStage("waiting for Civil 3D to start the command");
-    if (await Task.WhenAny(started.Task, Task.Delay(IdleWait)) != started.Task &&
-        Interlocked.CompareExchange(ref state, Abandoned, Pending) == Pending)
+    // Checked every quarter second: a modal window that blocks the start is reported after ModalGrace, not IdleWait.
+    var queued = System.Diagnostics.Stopwatch.StartNew();
+    while (!started.Task.IsCompleted && queued.Elapsed < IdleWait)
+    {
+      await Task.WhenAny(started.Task, Task.Delay(250));
+      if (!started.Task.IsCompleted && queued.Elapsed >= ModalGrace && WaitingDialog.ModalBlocker() is { } blocker
+          && Interlocked.CompareExchange(ref state, Abandoned, Pending) == Pending)
+      {
+        // Abandoned, so it must throw now whatever the window does next: the work will never start.
+        PluginLog.Warn("CivilExecution", "Command-context work was blocked by a modal window; abandoned (it will not run).");
+        throw new JsonRpcDispatchException(
+          "CIVIL3D.HOST_BUSY",
+          $"Civil 3D is waiting for someone to answer {blocker}. Nothing was run. Ask the user to answer or close it, then try again.");
+      }
+    }
+
+    if (!started.Task.IsCompleted && Interlocked.CompareExchange(ref state, Abandoned, Pending) == Pending)
     {
       PluginLog.Warn("CivilExecution", $"Command-context work did not start within {IdleWait.TotalSeconds:0}s; abandoned (it will not run).");
       throw BusyError();

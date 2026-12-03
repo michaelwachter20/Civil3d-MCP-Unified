@@ -32,6 +32,39 @@ internal static class WaitingDialog
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
 
+  [DllImport("user32.dll")]
+  private static extern bool IsWindowEnabled(IntPtr window);
+
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+  private const uint EnabledPopup = 6; // GW_ENABLEDPOPUP
+
+  /// <summary>
+  /// What a modal window is blocking Civil 3D with ("the 'Duplicate Point Number' window"), or null when none is: any
+  /// modal dialog (Win32, WinForms or WPF) disables the main window while it is open, which a #32770 search alone
+  /// misses. Lets a request be refused at once instead of after the idle wait. Safe from any thread. The check comes
+  /// from ctrlxbruce/Autocad-Civil3D-MCP (MIT, MainThread.cs).
+  /// </summary>
+  public static string? ModalBlocker()
+  {
+    var main = CivilExecution.MainWindowHandle;
+    if (main == IntPtr.Zero || IsWindowEnabled(main))
+    {
+      return null;
+    }
+
+    var popup = GetWindow(main, EnabledPopup);
+    var text = new StringBuilder(256);
+    if (popup != IntPtr.Zero && popup != main)
+    {
+      GetWindowText(popup, text, text.Capacity);
+    }
+
+    var title = text.Length > 0 ? text.ToString() : Title();
+    return title != null ? $"the '{title}' window" : "a dialog box";
+  }
+
   /// <summary>The calling thread's Win32 id (CivilExecution records the main thread's at startup).</summary>
   public static uint CurrentThreadId() => GetCurrentThreadId();
 
