@@ -1,7 +1,8 @@
 // Grading criteria and feature lines; grading groups and gradings only as far as the API allows (a count).
 // JSON-RPC methods (CommandDispatcher): listGradingGroups, getGradingGroup, createGradingGroup, deleteGradingGroup,
 // getGradingGroupVolume, createSurfaceFromGradingGroup, listGradings, getGrading, createGrading, deleteGrading,
-// listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine. Called by
+// listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine,
+// setFeatureLineElevationsFromSurface. Called by
 // src/tools/domains/gradingDomain.ts (civil3d_grading); WorkflowCommands' feature-line-to-grading workflow uses it too.
 // Reads use CivilExecution.ReadAsync; createFeatureLine and exportFeatureLineAsPolyline use WriteAsync (one undo step).
 // The nine grading-group/grading methods always throw CIVIL3D.API_ERROR without touching the drawing, because the
@@ -321,6 +322,81 @@ public static class GradingCommands
   }
 
   // -------------------------------------------------------------------------
+  // setFeatureLineElevationsFromSurface
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// setFeatureLineElevationsFromSurface: drapes feature line <c>name</c> (required) on surface <c>surfaceName</c>
+  /// (required) with Civil 3D's own AssignElevationsFromSurface. <c>includeIntermediate</c> (default true) adds an
+  /// elevation point wherever the line crosses a triangle edge, so it follows the ground between its PIs; false only
+  /// sets the existing points. Changes the drawing. Points off the surface keep the elevation they had: the answer
+  /// counts them (<c>pointsOffSurface</c>) from the surface before the change, so the caller knows the line is only
+  /// partly draped. CIVIL3D.OBJECT_NOT_FOUND for an unknown feature line or surface, CIVIL3D.READ_ONLY_OBJECT when
+  /// the line is on a locked layer, CIVIL3D.INVALID_INPUT when no point is on the surface.
+  /// </summary>
+  public static Task<object?> SetFeatureLineElevationsFromSurfaceAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var surfaceName = PluginRuntime.GetRequiredString(parameters, "surfaceName");
+    var includeIntermediate = PluginRuntime.GetOptionalBool(parameters, "includeIntermediate") ?? true;
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var found = FindFeatureLineByName(civilDoc, transaction, name, database)
+        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Feature line '{name}' was not found in model space (feature_line_list lists them).");
+      var featureLine = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.FeatureLine>(transaction, found.ObjectId, OpenMode.ForWrite);
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
+
+      var before = GetFeatureLineVertices(featureLine);
+      var offSurface = before.Count(point => !SurfaceElevationAt(surface, point.X, point.Y).HasValue);
+      if (before.Count > 0 && offSurface == before.Count)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"No point of feature line '{name}' is on surface '{surface.Name}', so nothing would change. Check that they overlap in plan.");
+      }
+
+      featureLine.AssignElevationsFromSurface(surface.ObjectId, includeIntermediate);
+      var after = GetFeatureLineVertices(featureLine);
+
+      PostCommitVerification.ExpectFact<Autodesk.Civil.DatabaseServices.FeatureLine>(
+        featureLine.ObjectId, "points on the surface take its elevation",
+        line => GetFeatureLineVertices(line).Where(point => SurfaceElevationAt(surface, point.X, point.Y).HasValue)
+          .All(point => Math.Abs(point.Z - SurfaceElevationAt(surface, point.X, point.Y)!.Value) < 1e-3),
+        "a point on the surface doesn't have the surface's elevation");
+
+      return new Dictionary<string, object?>
+      {
+        ["name"] = CivilObjectUtils.GetName(featureLine) ?? name,
+        ["handle"] = CivilObjectUtils.GetHandle(featureLine),
+        ["surfaceName"] = surface.Name,
+        ["includeIntermediate"] = includeIntermediate,
+        ["pointCountBefore"] = before.Count,
+        ["pointCount"] = after.Count,
+        ["pointsOffSurface"] = offSurface,
+        ["minElevation"] = after.Count > 0 ? after.Min(point => point.Z) : null,
+        ["maxElevation"] = after.Count > 0 ? after.Max(point => point.Z) : null,
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["warning"] = offSurface > 0
+          ? $"{offSurface} of {before.Count} point(s) are off surface '{surface.Name}' and kept their elevations."
+          : null,
+      };
+    });
+  }
+
+  /// <summary>The surface's elevation at (x, y), or null when the point is off the surface.</summary>
+  private static double? SurfaceElevationAt(Autodesk.Civil.DatabaseServices.Surface surface, double x, double y)
+  {
+    try
+    {
+      return surface.FindElevationAtXY(x, y);
+    }
+    catch (Exception exception) when (exception.GetType().Name == "PointNotOnEntityException" || exception is Autodesk.AutoCAD.Runtime.Exception)
+    {
+      return null;
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Private helpers
   // -------------------------------------------------------------------------
 
@@ -346,8 +422,9 @@ public static class GradingCommands
     }
   }
 
-  /// <summary>The model-space feature line named <paramref name="name"/> (case-insensitive), or null.</summary>
-  private static DBObject? FindFeatureLineByName(
+  /// <summary>The model-space feature line named <paramref name="name"/> (case-insensitive), or null. Corridor
+  /// targets use it too (CorridorEditingCommands).</summary>
+  internal static DBObject? FindFeatureLineByName(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
     Transaction transaction,
     string name,

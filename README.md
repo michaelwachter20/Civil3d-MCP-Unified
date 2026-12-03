@@ -968,7 +968,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Reads surface data, create/delete |
+| `civil3d_surface` | Reads surface data, create/delete; breaklines and boundaries from drawing objects, paste, elevation/slope analysis bands, as-built deviation check |
 | `civil3d_surface_edit` | Modifies surface data: points, breaklines, boundaries, contours |
 | `civil3d_surface_statistics_get` | Comprehensive statistics: elevation range, area, point/triangle count |
 | `civil3d_surface_contour_interval_set` | Set minor and major contour display intervals |
@@ -994,7 +994,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads corridor data, rebuild, volume operations |
 | `civil3d_corridor_summary` | Builds corridor summary with surfaces and volume analysis |
 | `civil3d_corridor_target_mapping_get` | Retrieve subassembly target mappings for a corridor |
-| `civil3d_corridor_target_mapping_set` | Set/update subassembly target mappings (surfaces, alignments, profiles) |
+| `civil3d_corridor_target_mapping_set` | Set/update subassembly target mappings (surfaces, alignments, profiles, feature lines, polylines; by name, subassembly or index) |
 | `civil3d_corridor_region_add` | Add a new region to a corridor baseline |
 | `civil3d_corridor_region_delete` | Delete a region from a corridor baseline |
 
@@ -1029,7 +1029,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_grading` | Canonical grading domain tool for groups, gradings, criteria, and feature-line actions |
+| `civil3d_grading` | Canonical grading domain tool for groups, gradings, criteria, and feature-line actions (including draping a feature line on a surface) |
 | `civil3d_feature_line` | Reads feature lines and exports them as 3D polylines |
 | `civil3d_feature_line_create` | Create a new feature line from 3D points |
 | `civil3d_grading_group_list` | List all grading groups in the drawing |
@@ -1069,7 +1069,7 @@ one or more operations; alias rows show an em dash in the **Operations** column.
 | `civil3d_cogo_direction_distance` | Project a point from start coordinate given bearing and distance |
 | `civil3d_cogo_curve_solve` | Solve a horizontal curve given any two curve elements |
 | `civil3d_cogo_traverse` | Solve a traverse from start point through bearing/distance courses |
-| `civil3d_coordinate_system` | Coordinate system info and coordinate transformations |
+| `civil3d_coordinate_system` | Coordinate system info, coordinate transformations, and a georeference report (convergence, grid, elevation and combined factors) |
 | `civil3d_survey_database_list` | List all survey databases |
 | `civil3d_survey_figure_list` | List all survey figures |
 | `civil3d_survey_figure_get` | Get 3D vertex data for a specific survey figure |

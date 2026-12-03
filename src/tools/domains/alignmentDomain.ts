@@ -153,6 +153,9 @@ const canonicalAlignmentInputShape = {
   passThroughX: z.number().optional(),
   passThroughY: z.number().optional(),
   radius: z.number().positive().optional(),
+  radii: z.array(z.number().positive().nullable()).optional().describe(
+    "create: the curve radius at each interior point, in order (null for no curve there); checked to fit the tangents before anything is drawn. radius alone puts that radius at every interior point.",
+  ),
   spiralType: z.enum(["clothoid", "cubic", "biquadratic"]).optional(),
   fromEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity before the new one, by the index alignment get shows"),
   toEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity after the new one"),
@@ -203,6 +206,11 @@ const AlignmentCreateArgsSchema = z.object({
   style: z.string().optional(),
   layer: z.string().optional(),
   labelSet: z.string().optional(),
+  radius: z.number().positive().optional(),
+  radii: z.array(z.number().positive().nullable()).optional(),
+}).refine((args) => args.radii === undefined || args.radii.length === Math.max(0, args.points.length - 2), {
+  message: "radii needs one entry per interior point (points.length - 2), null where there is no curve.",
+  path: ["radii"],
 });
 
 const AlignmentDeleteArgsSchema = z.object({
@@ -417,6 +425,8 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
           style: args.style,
           layer: args.layer,
           labelSet: args.labelSet,
+          radius: args.radius,
+          radii: args.radii,
         }),
       ),
     },

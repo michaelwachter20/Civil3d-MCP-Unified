@@ -205,15 +205,26 @@ const CorridorTargetMappingGetArgsSchema = z.object({
  * subassembly target parameter and the surface, alignment, profile or polyline to aim it at. The plugin rebuilds the
  * corridor afterwards.
  */
+/**
+ * One target to set: the subassembly target by name (parameterName, narrowed with subassemblyName when the left
+ * and right subassemblies share it) or by 	argetIndex (target_mapping_get's order), and the object to aim it at. A
+ * feature line is given by name, a polyline (2D or 3D) by its handle.
+ */
+const CorridorTargetSchema = z.object({
+  parameterName: z.string().optional().describe("The target's name as target_mapping_get lists it. Matches every subassembly with that target unless subassemblyName narrows it."),
+  targetIndex: z.number().int().nonnegative().optional().describe("Instead of parameterName: the target's index from target_mapping_get."),
+  subassemblyName: z.string().optional().describe("Only this subassembly's target of that name (for example the left or the right lane)."),
+  targetType: z.enum(["surface", "alignment", "profile", "feature_line", "polyline"]),
+  targetName: z.string().describe("The object's name; a polyline's handle."),
+});
+
 const CorridorTargetMappingSetArgsSchema = z.object({
   action: z.literal("target_mapping_set"),
   name: z.string(),
   regionIndex: z.number().int().nonnegative().optional(),
   baselineIndex: z.number().int().nonnegative().optional(),
-  targets: z.array(z.object({
-    parameterName: z.string(),
-    targetType: z.enum(["surface", "alignment", "profile", "polyline"]),
-    targetName: z.string(),
+  targets: z.array(CorridorTargetSchema.refine((target) => target.parameterName !== undefined || target.targetIndex !== undefined, {
+    message: "Each target needs parameterName or targetIndex.",
   })),
 });
 
@@ -268,11 +279,7 @@ const canonicalCorridorInputShape = {
   referenceSurface: z.string().optional(),
   regionIndex: z.number().int().nonnegative().optional(),
   baselineIndex: z.number().int().nonnegative().optional(),
-  targets: z.array(z.object({
-    parameterName: z.string(),
-    targetType: z.enum(["surface", "alignment", "profile", "polyline"]),
-    targetName: z.string(),
-  })).optional(),
+  targets: z.array(CorridorTargetSchema).optional(),
   assemblyName: z.string().optional(),
   startStation: z.number().optional(),
   endStation: z.number().optional(),
@@ -626,11 +633,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         corridorName: z.string(),
         regionIndex: z.number().int().nonnegative().optional(),
         baselineIndex: z.number().int().nonnegative().optional(),
-        targets: z.array(z.object({
-          parameterName: z.string(),
-          targetType: z.enum(["surface", "alignment", "profile", "polyline"]),
-          targetName: z.string(),
-        })),
+        targets: z.array(CorridorTargetSchema),
       },
       supportedActions: ["target_mapping_set"],
       resolveAction: (rawArgs) => ({

@@ -134,11 +134,12 @@ const FlowPathPointSchema = z.object({
   elevation: z.number(),
 });
 
+/** A sample off the surface keeps its row: elevation null and `status` "outside_surface", never dropped or 0. */
 const SurfaceElevationAlongResponseSchema = z.object({
   surfaceName: z.string(),
-  samples: z.array(FlowPathPointSchema),
+  samples: z.array(z.object({ x: z.number(), y: z.number(), elevation: z.number().nullable(), status: z.string().optional() })),
   units: z.string(),
-});
+}).passthrough();
 
 const HydrologyFlowPathResponseSchema = z.object({
   surfaceName: z.string(),
@@ -245,8 +246,24 @@ const canonicalSurfaceInputShape = {
     "comparison_workflow",
     "drainage_workflow",
     "deviation_check",
+    "add_breaklines_from_objects",
+    "add_boundary_from_object",
+    "paste",
+    "set_analysis",
   ]),
   name: z.string().optional(),
+  handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs"),
+  handle: z.string().optional().describe("add_boundary_from_object: handle of a closed polyline, 3D polyline or feature line"),
+  kind: z.string().optional().describe("add_breaklines_from_objects: standard | proximity | non_destructive; set_analysis: elevations | slopes"),
+  midOrdinate: z.number().positive().optional(),
+  maxDistance: z.number().nonnegative().optional(),
+  weedingDistance: z.number().nonnegative().optional(),
+  weedingAngle: z.number().nonnegative().optional(),
+  nonDestructive: z.boolean().optional(),
+  pasteSurface: z.string().optional().describe("paste: the surface pasted into `name`"),
+  count: z.number().int().min(1).max(64).optional().describe("set_analysis: equal bands over the range"),
+  slopeUnit: z.enum(["percent", "ratio"]).optional(),
+  maxSlope: z.number().positive().optional(),
   designSurface: z.string().optional(),
   builtSurface: z.string().optional(),
   pointGroup: z.string().optional(),
@@ -268,7 +285,7 @@ const canonicalSurfaceInputShape = {
   method: z.enum(["tin_volume", "average_end_area", "prismoidal", "grid", "points", "transect"]).optional(),
   format: z.enum(["summary", "detailed"]).optional(),
   boundary: z.array(Point2DSchema).optional(),
-  ranges: z.array(z.object({ min: z.number(), max: z.number() })).optional(),
+  ranges: z.array(z.object({ min: z.number(), max: z.number(), color: z.number().int().min(1).max(255).optional() })).optional(),
   numRanges: z.number().int().optional(),
   depthThreshold: z.number().positive().optional(),
   mergeAdjacentWatersheds: z.boolean().optional(),
@@ -290,6 +307,49 @@ const canonicalSurfaceInputShape = {
 const SurfaceListArgsSchema = z.object({
   action: z.literal("list"),
 });
+
+/** `add_breaklines_from_objects`: drawing objects (by handle) as breaklines; warns when a boundary already exists. */
+const SurfaceBreaklinesFromObjectsArgsSchema = z.object({
+  action: z.literal("add_breaklines_from_objects"),
+  name: z.string().min(1),
+  handles: z.array(z.string().regex(/^[0-9A-Fa-f]{1,16}$/)).min(1).max(1000),
+  kind: z.enum(["standard", "proximity", "non_destructive"]).optional(),
+  midOrdinate: z.number().positive().optional(),
+  maxDistance: z.number().nonnegative().optional(),
+  weedingDistance: z.number().nonnegative().optional(),
+  weedingAngle: z.number().nonnegative().optional(),
+});
+
+/** `add_boundary_from_object`: a closed drawing object (by handle) as a boundary; a copy of its shape, not linked. */
+const SurfaceBoundaryFromObjectArgsSchema = z.object({
+  action: z.literal("add_boundary_from_object"),
+  name: z.string().min(1),
+  handle: z.string().regex(/^[0-9A-Fa-f]{1,16}$/),
+  boundaryType: z.enum(["outer", "hide", "show", "data_clip"]).optional(),
+  nonDestructive: z.boolean().optional(),
+  midOrdinate: z.number().positive().optional(),
+});
+
+/** `paste`: pastes `pasteSurface` into TIN surface `name`; refuses itself, volume surfaces and loops. */
+const SurfacePasteArgsSchema = z.object({
+  action: z.literal("paste"),
+  name: z.string().min(1),
+  pasteSurface: z.string().min(1),
+});
+
+/**
+ * `set_analysis`: writes elevation or slope bands (shown by styles with Elevations / Slopes on): `ranges` or `count`
+ * equal bands. Slopes in percent unless `slopeUnit` is ratio. Warns when the style hides them.
+ */
+const SurfaceSetAnalysisArgsSchema = z.object({
+  action: z.literal("set_analysis"),
+  name: z.string().min(1),
+  kind: z.enum(["elevations", "slopes"]),
+  ranges: z.array(z.object({ min: z.number(), max: z.number(), color: z.number().int().min(1).max(255).optional() })).min(1).max(64).optional(),
+  count: z.number().int().min(1).max(64).optional(),
+  slopeUnit: z.enum(["percent", "ratio"]).optional(),
+  maxSlope: z.number().positive().optional(),
+}).refine((value) => (value.ranges === undefined) !== (value.count === undefined), { message: "Give ranges or count, not both." });
 
 /**
  * `deviation_check`: as-built versus design. Deviation = built minus design (positive above design) at each sample,
@@ -837,6 +897,54 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    add_breaklines_from_objects: {
+      action: "add_breaklines_from_objects",
+      inputSchema: SurfaceBreaklinesFromObjectsArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceAddBreaklinesFromObjects"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceAddBreaklinesFromObjects", { ...args }),
+      ),
+    },
+    add_boundary_from_object: {
+      action: "add_boundary_from_object",
+      inputSchema: SurfaceBoundaryFromObjectArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceAddBoundaryFromObject"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceAddBoundaryFromObject", { ...args }),
+      ),
+    },
+    paste: {
+      action: "paste",
+      inputSchema: SurfacePasteArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfacePaste"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfacePaste", { name: args.name, pasteSurface: args.pasteSurface }),
+      ),
+    },
+    set_analysis: {
+      action: "set_analysis",
+      inputSchema: SurfaceSetAnalysisArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceSetAnalysis"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceSetAnalysis", { ...args }),
+      ),
+    },
     deviation_check: {
       action: "deviation_check",
       inputSchema: SurfaceDeviationCheckArgsSchema,
@@ -1000,7 +1108,10 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
           }),
         );
 
-        const elevations = sampledElevations.samples.map((sample) => sample.elevation);
+        // Samples off the surface come back with elevation null (never 0); only those on it count.
+        const elevations = sampledElevations.samples
+          .map((sample) => sample.elevation)
+          .filter((elevation): elevation is number => elevation !== null);
         // Math.min/max of nothing is +-Infinity, which would come back as an elevation; refuse instead.
         if (elevations.length === 0) {
           throw Object.assign(new Error(
@@ -1039,6 +1150,10 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "deviation_check",
+        "add_breaklines_from_objects",
+        "add_boundary_from_object",
+        "paste",
+        "set_analysis",
         "list",
         "get",
         "get_elevation",

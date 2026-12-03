@@ -84,6 +84,8 @@ const canonicalPlanProductionInputShape = {
   width: z.number().optional(),
   height: z.number().optional(),
   scale: z.number().optional(),
+  station: z.number().optional().describe("sheet_view_create with alignmentName: the station to centre the viewport on (default the middle)."),
+  rotateToAlignment: z.boolean().optional().describe("sheet_view_create with alignmentName: twist the view so the alignment runs left to right (default true)."),
   viewportHandle: z.string().optional(),
   layoutNames: z.array(z.string()).optional(),
   outputPath: z.string().optional(),
@@ -155,7 +157,9 @@ const PlanProfileSheetUpdateAlignmentArgsSchema = z.object({
 /**
  * A new paper-space viewport on a layout. Center, width and height are in paper units (the plugin defaults to a
  * viewport 8 by 6 centered at 0,0); `scale` is the drawing units per paper unit (40 for 1" = 40'), stored as a custom
- * scale of 1/scale. `viewName` applies a named model view to the viewport when one exists.
+ * scale of 1/scale. `viewName` applies a named model view to the viewport when one exists. With `alignmentName` the
+ * view is centred on `station` of that alignment (default the middle) and twisted so the alignment runs left to right,
+ * unless `rotateToAlignment` is false.
  */
 const SheetViewCreateArgsSchema = z.object({
   action: z.literal("sheet_view_create"),
@@ -166,6 +170,9 @@ const SheetViewCreateArgsSchema = z.object({
   width: z.number().optional(),
   height: z.number().optional(),
   scale: z.number().optional(),
+  alignmentName: z.string().optional(),
+  station: z.number().optional(),
+  rotateToAlignment: z.boolean().optional(),
 });
 
 /**
@@ -352,7 +359,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_view_create: {
       action: "sheet_view_create",
       inputSchema: SheetViewCreateArgsSchema,
-      responseSchema: z.object({ handle: z.string(), layoutName: z.string(), scale: z.number().nullable(), created: z.boolean() }),
+      responseSchema: z.object({ handle: z.string(), layoutName: z.string(), scale: z.number().nullable(), created: z.boolean() }).passthrough(),
       capabilities: ["create"],
       requiresActiveDrawing: true,
       safeForRetry: false,
@@ -366,6 +373,9 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
           width: args.width,
           height: args.height,
           scale: args.scale,
+          alignmentName: args.alignmentName,
+          station: args.station,
+          rotateToAlignment: args.rotateToAlignment,
         }),
       ),
     },

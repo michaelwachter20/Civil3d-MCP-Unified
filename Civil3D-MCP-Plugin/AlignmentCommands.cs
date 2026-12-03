@@ -211,7 +211,9 @@ public static class AlignmentCommands
 
   /// <summary>
   /// Creates alignment <c>name</c> through <c>points</c> (at least two): a temporary polyline is drawn and converted
-  /// with curves added between tangents, and the polyline is erased. Optional <c>style</c>, <c>layer</c>,
+  /// with curves added between tangents, and the polyline is erased. With <c>radii</c> (one per interior point, null
+  /// for none) or one <c>radius</c> for all, those curves are added instead (free curves, so the tangents stay
+  /// attached), after StationMath.CurveFitProblems has checked that each fits its tangents. Optional <c>style</c>, <c>layer</c>,
   /// <c>labelSet</c> and <c>site</c> fall back to the drawing's defaults (LookupUtils). A write (one undo step).
   /// Returns name, handle, <c>created</c> and a note when curves were added. Throws CIVIL3D.INVALID_INPUT for fewer
   /// than two points, a point that isn't an object or lacks a numeric x/y (naming the point; StationMath.ReadVertices)
@@ -229,6 +231,27 @@ public static class AlignmentCommands
     // Read and checked before the host queue: every point becomes a vertex, so its index is the vertex index.
     var vertices = StationMath.ReadVertices(PluginRuntime.GetParameter(parameters, "points") as JsonArray, "createAlignment");
 
+    // Radii: one per interior point (null = no curve there), or one radius for all; checked to fit before drawing.
+    var interiorCount = Math.Max(0, vertices.Count - 2);
+    List<double?>? radii = null;
+    if (PluginRuntime.GetParameter(parameters, "radii") is JsonArray radiiNode)
+    {
+      radii = radiiNode.Select(node => node is JsonValue value && value.TryGetValue<double>(out var number) ? number : (double?)null).ToList();
+    }
+    else if (PluginRuntime.GetOptionalDouble(parameters, "radius") is { } oneRadius)
+    {
+      radii = Enumerable.Repeat<double?>(oneRadius, interiorCount).ToList();
+    }
+
+    if (radii != null)
+    {
+      var problems = StationMath.CurveFitProblems(vertices, radii);
+      if (problems.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "The curves don't fit: " + string.Join(" ", problems) + " Nothing was drawn.");
+      }
+    }
+
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var blockTable = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
@@ -245,7 +268,7 @@ public static class AlignmentCommands
 
       var polylineOptions = new PolylineOptions
       {
-        AddCurvesBetweenTangents = true,
+        AddCurvesBetweenTangents = radii == null,
         EraseExistingEntities = true,
         PlineId = polylineId,
       };
@@ -257,6 +280,32 @@ public static class AlignmentCommands
 
       var alignmentId = Alignment.Create(civilDoc, polylineOptions, name, siteId, layerId, styleId, labelSetId);
       var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignmentId, OpenMode.ForRead);
+      var curvesAdded = new List<Dictionary<string, object?>>();
+      if (radii != null)
+      {
+        // Tangents only so far, one per segment in order. Free curves keep the tangents attached, as Civil 3D's
+        // own layout tools do; ids are taken first because each curve added shifts the order.
+        alignment.UpgradeOpen();
+        var tangentIds = Enumerable.Range(0, alignment.Entities.Count).Select(i => alignment.Entities.GetEntityByOrder(i).EntityId).ToList();
+        for (var k = 0; k < radii.Count && k + 1 < tangentIds.Count; k++)
+        {
+          if (radii[k] is not { } radius) continue;
+          try
+          {
+            var arc = alignment.Entities.AddFreeCurve(tangentIds[k], tangentIds[k + 1], radius, CurveParamType.Radius, false, CurveType.Compound);
+            curvesAdded.Add(new Dictionary<string, object?> { ["atPoint"] = k + 1, ["radius"] = arc.Radius, ["length"] = arc.Length });
+          }
+          catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or ArgumentException)
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+              $"Civil 3D could not fit the radius {radius} curve at point {k + 1} ({exception.Message}). Nothing was drawn.");
+          }
+        }
+
+        var curveCount = radii.Count(radius => radius != null);
+        PostCommitVerification.ExpectFact<Alignment>(alignmentId, $"{curveCount} curve(s) at the radii asked for",
+          a => a.Entities.Cast<AlignmentEntity>().OfType<AlignmentArc>().Count() == curveCount);
+      }
       PostCommitVerification.ExpectText<Alignment>(alignmentId, "alignment name", name, a => a.Name, exactCase: true);
       PostCommitVerification.ExpectFact<Alignment>(alignmentId, "alignment has geometry", a => a.Entities.Count > 0 && a.Length > 0);
       PostCommitVerification.ExpectFact<Alignment>(alignmentId, "on the layer chosen", a => a.LayerId == layerId);
@@ -267,8 +316,10 @@ public static class AlignmentCommands
         ["name"] = alignment.Name,
         ["handle"] = CivilObjectUtils.GetHandle(alignment),
         ["created"] = true,
-        ["note"] = vertices.Count > 2
-          ? "Curves were added between the tangents, at the radius in the drawing's alignment settings, so the alignment passes near the interior points, not through them."
+        ["length"] = alignment.Length,
+        ["curves"] = radii != null ? curvesAdded : null,
+        ["note"] = radii == null && vertices.Count > 2
+          ? "Curves were added between the tangents, at the radius in the drawing's alignment settings, so the alignment passes near the interior points, not through them. Send radii (one per interior point) to choose them."
           : null,
       };
     });

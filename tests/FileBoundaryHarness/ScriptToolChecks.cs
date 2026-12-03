@@ -24,6 +24,41 @@ internal static class ScriptToolChecks
     AcadCommandsAreGuarded();
     DeviationStatisticsAreExact();
     VerificationVerdictsAreHonest();
+    CurveFitIsChecked();
+    GeoreferenceFactorsAreRight();
+  }
+
+  /// <summary>
+  /// StationMath.CurveFitProblems: a 90° PI takes T = R from each tangent, so R 40 fits a 100-long leg and R 60 at two
+  /// PIs sharing a 100-long tangent doesn't; a straight-on point refuses a radius; the count must match.
+  /// </summary>
+  private static void CurveFitIsChecked()
+  {
+    var square = new List<(double X, double Y, double Z)> { (0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0) };
+    Assert(StationMath.CurveFitProblems(square, new double?[] { 40, 40 }).Count == 0, "R 40 at two 90° PIs fits 100-long tangents.");
+    Assert(StationMath.CurveFitProblems(square, new double?[] { 60, 60 }).Count == 1, "R 60 + R 60 overruns the shared 100-long tangent.");
+    Assert(StationMath.CurveFitProblems(square, new double?[] { 60, null }).Count == 0, "One R 60 curve fits on its own.");
+    Assert(StationMath.CurveFitProblems(square, new double?[] { 120, null }).Count == 2, "R 120 overruns both of its tangents.");
+    var straight = new List<(double X, double Y, double Z)> { (0, 0, 0), (50, 0, 0), (100, 0, 0) };
+    Assert(StationMath.CurveFitProblems(straight, new double?[] { 10 }).Count == 1, "No curve at a point the line runs straight through.");
+    Assert(StationMath.CurveFitProblems(straight, new double?[] { null }).Count == 0, "Null means no curve.");
+    Assert(StationMath.CurveFitProblems(square, new double?[] { 40 }).Count == 1, "One radius per interior point.");
+  }
+
+  /// <summary>GeoMath: GRS80 radii at the equator, convergence sign, and factors from exact steps.</summary>
+  private static void GeoreferenceFactorsAreRight()
+  {
+    var (m, n) = GeoMath.Radii(0);
+    Assert(Math.Abs(n - 6378137.0) < 1e-6 && Math.Abs(m - 6335439.327) < 0.01, $"GRS80 radii at the equator: M {m}, N {n}.");
+    Assert(Math.Abs(GeoMath.ConvergenceDegrees(0, 1)) < 1e-12, "True north along grid north is no convergence.");
+    Assert(GeoMath.ConvergenceDegrees(-0.01, 1) > 0, "True north west of grid north is positive convergence.");
+    var step = 1e-5;
+    var (m45, n45) = GeoMath.Radii(45);
+    var exact = GeoMath.GridScaleFactor(m45 * step * Math.PI / 180 * 0.9996, n45 * Math.Cos(Math.PI / 4) * step * Math.PI / 180 * 0.9996, 45, step);
+    Assert(Math.Abs(exact - 0.9996) < 1e-12, $"Steps scaled by 0.9996 give 0.9996, not {exact}.");
+    Assert(Math.Abs(GeoMath.ElevationFactor(0, 45) - 1) < 1e-15, "Elevation factor at the ellipsoid is 1.");
+    var high = GeoMath.ElevationFactor(1000, 45);
+    Assert(high < 1 && high > 0.99984, $"1000 m up is about 0.99984, not {high}.");
   }
 
   /// <summary>Post-commit verification (VerificationChecks): no checks is "unverified", never a pass; NaN never agrees;

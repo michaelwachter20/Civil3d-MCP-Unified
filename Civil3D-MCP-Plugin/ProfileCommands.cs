@@ -190,15 +190,20 @@ public static class ProfileCommands
   /// <summary>
   /// Creates a surface (existing ground) profile <c>profileName</c> of <c>surfaceName</c> along
   /// <c>alignmentName</c>, with the optional <c>layer</c>, <c>style</c> and <c>labelSet</c> names (defaults from
-  /// LookupUtils otherwise). Writes to the drawing.
-  /// Returns alignmentName, profileName and created. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, surface,
-  /// layer, style or label set.
+  /// LookupUtils otherwise). Writes to the drawing. With <c>offset</c> (right positive, drawing units) and/or
+  /// <c>sampleStart</c> / <c>sampleEnd</c> it samples a line parallel to the alignment over that station range (a
+  /// ditch or edge-of-road EG profile). Returns alignmentName, profileName, offset, the profile's stations and
+  /// created. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, surface, layer, style or label set;
+  /// CIVIL3D.INVALID_INPUT for a station off the alignment or an empty range.
   /// </summary>
   public static Task<object?> CreateProfileFromSurfaceAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
     var profileName = PluginRuntime.GetRequiredString(parameters, "profileName");
     var surfaceName = PluginRuntime.GetRequiredString(parameters, "surfaceName");
+    var offset = PluginRuntime.GetOptionalDouble(parameters, "offset");
+    var sampleStart = PluginRuntime.GetOptionalDouble(parameters, "sampleStart");
+    var sampleEnd = PluginRuntime.GetOptionalDouble(parameters, "sampleEnd");
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -207,13 +212,33 @@ public static class ProfileCommands
       var layerId = LookupUtils.GetObjectLayerId(civilDoc, database, transaction, PluginRuntime.GetOptionalString(parameters, "layer"), SettingsObjectLayerType.Profile);
       var styleId = LookupUtils.GetProfileStyleId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "style"));
       var labelSetId = LookupUtils.GetProfileLabelSetId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "labelSet"));
-      var profileId = Profile.CreateFromSurface(profileName, alignment.ObjectId, surface.ObjectId, layerId, styleId, labelSetId);
+      ObjectId profileId;
+      if (offset is null && sampleStart is null && sampleEnd is null)
+      {
+        profileId = Profile.CreateFromSurface(profileName, alignment.ObjectId, surface.ObjectId, layerId, styleId, labelSetId);
+      }
+      else
+      {
+        // The offset overload samples a line parallel to the alignment (right positive) over the station range.
+        var from = sampleStart ?? alignment.StartingStation;
+        var to = sampleEnd ?? alignment.EndingStation;
+        AlignmentCommands.RequireStation(alignment, from);
+        AlignmentCommands.RequireStation(alignment, to);
+        if (!(to > from))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"sampleEnd ({to}) must be after sampleStart ({from}).");
+        }
+        profileId = Profile.CreateFromSurface(profileName, alignment.ObjectId, surface.ObjectId, layerId, styleId, labelSetId, offset ?? 0, from, to);
+      }
       var profile = CivilObjectUtils.GetRequiredObject<Profile>(transaction, profileId, OpenMode.ForRead);
 
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
         ["profileName"] = profile.Name,
+        ["offset"] = offset ?? 0,
+        ["startStation"] = profile.StartingStation,
+        ["endStation"] = profile.EndingStation,
         ["created"] = true,
       };
     });

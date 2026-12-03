@@ -28,7 +28,7 @@ Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 | `civil3d_assembly_create` | assembly | — | createAssembly | no |
 | `civil3d_assembly_edit` | assembly | — | editAssembly | no |
 | `civil3d_subassembly_create` | assembly | — | createSubassembly | no |
-| `civil3d_coordinate_system` | coordinate_system | info, transform | getCoordinateSystemInfo, transformCoordinates | yes |
+| `civil3d_coordinate_system` | coordinate_system | info, transform, georeference_report | getCoordinateSystemInfo, transformCoordinates, georeferenceReport | yes |
 | `civil3d_corridor` | corridor | list, get, create, rebuild, get_surfaces, get_feature_lines, compute_volumes, summary, target_mapping_get, target_mapping_set, region_add, region_delete | listCorridors, getCorridor, createCorridor, rebuildCorridor, getCorridorSurfaces, getCorridorFeatureLines, computeCorridorVolumes, getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion | no |
 | `civil3d_corridor_region_add` | corridor | — | addCorridorRegion | no |
 | `civil3d_corridor_region_delete` | corridor | — | deleteCorridorRegion | no |
@@ -60,7 +60,7 @@ Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 | `create_line_segment` | geometry | — | createLineSegment | no |
 | `civil3d_feature_line` | grading | list, get, export_as_polyline | listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline | no |
 | `civil3d_feature_line_create` | grading | — | createFeatureLine | no |
-| `civil3d_grading` | grading | group_list, criteria_list, feature_line_list, feature_line_get, feature_line_export_as_polyline, feature_line_create | listGradingGroups, listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine | no |
+| `civil3d_grading` | grading | group_list, criteria_list, feature_line_list, feature_line_get, feature_line_export_as_polyline, feature_line_create, feature_line_elevations_from_surface | listGradingGroups, listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine, setFeatureLineElevationsFromSurface | no |
 | `civil3d_grading_criteria_list` | grading | — | listGradingCriteria | yes |
 | `civil3d_grading_group_list` | grading | — | listGradingGroups | yes |
 | `civil3d_help` | help | search, search_videos, get_topic, status, reindex | — | yes |
@@ -180,10 +180,10 @@ Generated from the runtime manifest for civil3d-mcp 2.5.0. Do not edit by hand.
 | `civil3d_qc_check_drawing_standards` | standards | — | qcCheckDrawingStandards | yes |
 | `civil3d_qc_check_labels` | standards | — | qcCheckLabels | yes |
 | `civil3d_qc_fix_drawing_standards` | standards | — | qcFixDrawingStandards | no |
-| `civil3d_standards` | standards | label_list, label_add, label_list_styles, style_list, style_get, lookup, check_labels, check_drawing_standards, fix_drawing_standards | listLabels, addLabel, listLabelStyles, listStyles, getStyle, qcCheckLabels, qcCheckDrawingStandards, qcFixDrawingStandards | no |
+| `civil3d_standards` | standards | label_list, label_add, label_set_text, label_list_styles, style_list, style_get, lookup, check_labels, check_drawing_standards, fix_drawing_standards | listLabels, addLabel, setLabelText, listLabelStyles, listStyles, getStyle, qcCheckLabels, qcCheckDrawingStandards, qcFixDrawingStandards | no |
 | `civil3d_standards_lookup` | standards | — | — | yes |
 | `civil3d_style` | standards | list, get | listStyles, getStyle | yes |
-| `civil3d_surface` | surface | deviation_check, list, get, get_elevation, get_elevation_along, get_statistics, create, delete, add_points, add_breakline, add_boundary, extract_contours, compute_volume, volume_calculate, volume_report, volume_by_region, analyze_slope, analyze_elevation, analyze_directions, watershed_add, contour_interval_set, statistics_get, sample_elevations, create_from_dem, comparison_workflow, drainage_workflow | surfaceDeviationCheck, listSurfaces, getSurface, getSurfaceElevation, getSurfaceElevationsAlong, getSurfaceStatistics, createSurface, deleteSurface, addSurfacePoints, addSurfaceBreakline, addSurfaceBoundary, extractSurfaceContours, computeSurfaceVolume, calculateSurfaceVolume, getSurfaceVolumeReport, calculateSurfaceVolumeByRegion, analyzeSurfaceSlope, analyzeSurfaceElevation, analyzeSurfaceDirections, addSurfaceWatershed, setSurfaceContourInterval, getSurfaceStatisticsDetailed, sampleSurfaceElevations, createSurfaceFromDem, traceHydrologyFlowPath, estimateHydrologyRunoff | no |
+| `civil3d_surface` | surface | deviation_check, add_breaklines_from_objects, add_boundary_from_object, paste, set_analysis, list, get, get_elevation, get_elevation_along, get_statistics, create, delete, add_points, add_breakline, add_boundary, extract_contours, compute_volume, volume_calculate, volume_report, volume_by_region, analyze_slope, analyze_elevation, analyze_directions, watershed_add, contour_interval_set, statistics_get, sample_elevations, create_from_dem, comparison_workflow, drainage_workflow | surfaceDeviationCheck, surfaceAddBreaklinesFromObjects, surfaceAddBoundaryFromObject, surfacePaste, surfaceSetAnalysis, listSurfaces, getSurface, getSurfaceElevation, getSurfaceElevationsAlong, getSurfaceStatistics, createSurface, deleteSurface, addSurfacePoints, addSurfaceBreakline, addSurfaceBoundary, extractSurfaceContours, computeSurfaceVolume, calculateSurfaceVolume, getSurfaceVolumeReport, calculateSurfaceVolumeByRegion, analyzeSurfaceSlope, analyzeSurfaceElevation, analyzeSurfaceDirections, addSurfaceWatershed, setSurfaceContourInterval, getSurfaceStatisticsDetailed, sampleSurfaceElevations, createSurfaceFromDem, traceHydrologyFlowPath, estimateHydrologyRunoff | no |
 | `civil3d_surface_analyze_directions` | surface | — | analyzeSurfaceDirections | yes |
 | `civil3d_surface_analyze_elevation` | surface | — | analyzeSurfaceElevation | yes |
 | `civil3d_surface_analyze_slope` | surface | — | analyzeSurfaceSlope | yes |

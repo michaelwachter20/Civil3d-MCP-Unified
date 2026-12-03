@@ -30,6 +30,7 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\AcadCommandGuard.cs" Link="AcadCommandGuard.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\DeviationMath.cs" Link="DeviationMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\VerificationChecks.cs" Link="VerificationChecks.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\GeoMath.cs" Link="GeoMath.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -48,7 +48,7 @@ approves, test, commit, then delete the clone.
   password), the change log (already adopted from nezolder), the MCPTEST self-test command, their tool set (ours is
   larger, plus C#).
 
-### HorizunGroup/horizun-civil3d-mcp - built 2026-12-03 (more findings waiting for the user)
+### HorizunGroup/horizun-civil3d-mcp - built 2026-12-03 (both passes)
 
 - <https://github.com/HorizunGroup/horizun-civil3d-mcp>, Apache-2.0, reviewed at commit c002a86 (2026-11-03, Civil 3D
   2025 first). C# MCP server + plugin over a named pipe; 28 tools / 163 actions; typed writes that dry-run, confirm
@@ -57,14 +57,18 @@ approves, test, commit, then delete the clone.
   `VerificationChecks.cs`), AI Permissions on the ribbon with Pause (`AiPermissions.cs`), `civil3d_qc audit_drawing`,
   `civil3d_surface deviation_check` (`DeviationMath.cs`), approval refusals that name the broken binding,
   `npm run test:live-fixture` (known-answer fixture).
-- **Second pass found more** (all 38 command files read; not built yet, the user decides): sections touched before
-  read after create_sample_lines (crash risk), one "can this be edited?" check (references, locked layers/surfaces,
-  xrefs), label text overrides and more label types, breaklines/boundaries from drawing objects, writing
-  elevation/slope analysis bands, alignment-linked plan viewports and layouts, corridor target by index and feature
-  lines as targets, data-shortcut publish/reference checks, paste surface, sampling that keeps off-surface rows, save a
-  copy without moving the drawing, feature-line elevations from a surface, per-PI radii, offset EG profiles,
-  georeference report, point group "add" that keeps members, style usage counts, pipe catalog units, block
-  attributes. Plus about 30 API gotchas for lessons. Details: the session's survey-03 note.
+- **Second pass** (all 38 command files read), built: sections computed inside the write that makes them, one "can
+  this be edited?" check (data-shortcut references, locked layers, xrefs, block definitions), label text overrides
+  through text components (`label_set_text`), breaklines/boundaries from drawing objects, elevation/slope analysis
+  bands, paste surface, sampling that keeps off-surface rows, a copy save that doesn't move the drawing, data-shortcut
+  publish checks, point group `addNumbers`, feature-line elevations from a surface, corridor targets by index or
+  subassembly and on feature lines/polylines, per-PI radii with a tangent-fit check (`StationMath.CurveFitProblems`),
+  offset EG profiles, alignment-aligned sheet viewports (and turning a viewport on from another tab), a georeference
+  report (`GeoMath.cs`). Its API gotchas became general lessons in the user's knowledge base, each marked confirmed
+  on 2027 or reported on 2025.
+- **Second pass, not taken yet:** more label types (station groups, slope, contour, note, segment labels), layouts and
+  page setups, default corridor region from the alignment/profile overlap, style usage counts, pipe catalog units and
+  sump checks, block attributes and dynamic blocks, volume surfaces with factors.
 - **Not taken:** dry run before every write (declined in survey 2), named pipe, their undo_last (they disabled it),
   C# channel (ours richer), LandXML writer (lines/curves only; maybe later, carefully), geometric grading engine
   (later), editable COGO CSV (edits points), Revit terrain, ChatGPT tunnel.

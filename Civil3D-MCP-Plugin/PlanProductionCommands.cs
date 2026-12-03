@@ -292,8 +292,12 @@ public static class PlanProductionCommands
   /// <c>centerX</c>/<c>centerY</c> (paper units, default 0,0), <c>width</c> x <c>height</c> (default 8 x 6), aimed at
   /// the middle of the model extents. <c>scale</c> (optional) is the drawing scale denominator, e.g. 40 for 1"=40'
   /// (CustomScale = 1/scale); without it the whole model fits. <c>viewName</c> (optional) recentres it on a named view
-  /// and is ignored when there is no such view. Returns handle, layoutName, scale and created. Throws
-  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown layout and CIVIL3D.INVALID_INPUT for Model or a scale of 0 or less.
+  /// and is ignored when there is no such view. With <c>alignmentName</c> it is centred instead on <c>station</c>
+  /// (default the middle) of that alignment and, unless <c>rotateToAlignment</c> is false, twisted so the alignment
+  /// runs left to right there; without a scale the alignment's length fits across. The viewport is turned on even
+  /// when its layout isn't the current tab (TurnViewportOn). Returns handle, layoutName, scale, created, on and
+  /// alongAlignment (station, point, twistDegrees). Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown layout or
+  /// alignment and CIVIL3D.INVALID_INPUT for Model, a scale of 0 or less or a station off the alignment.
   /// </summary>
   public static Task<object?> CreateSheetViewAsync(JsonObject? parameters)
   {
@@ -304,6 +308,9 @@ public static class PlanProductionCommands
     var width = PluginRuntime.GetOptionalDouble(parameters, "width") ?? 8.0;
     var height = PluginRuntime.GetOptionalDouble(parameters, "height") ?? 6.0;
     var scale = PluginRuntime.GetOptionalDouble(parameters, "scale");
+    var alignmentName = PluginRuntime.GetOptionalString(parameters, "alignmentName");
+    var station = PluginRuntime.GetOptionalDouble(parameters, "station");
+    var rotateToAlignment = PluginRuntime.GetOptionalBool(parameters, "rotateToAlignment") ?? true;
     if (scale.HasValue)
     {
       RequireScale(scale.Value);
@@ -334,11 +341,45 @@ public static class PlanProductionCommands
 
       layoutBlock.AppendEntity(viewport);
       transaction.AddNewlyCreatedDBObject(viewport, true);
-      viewport.On = true;
+      var turnedOn = TurnViewportOn(viewport, layout.LayoutName);
 
+      Dictionary<string, object?>? along = null;
+      if (!string.IsNullOrWhiteSpace(alignmentName))
+      {
+        // Centred on a station of the alignment and twisted so the alignment runs left to right there. The view is
+        // aimed by its target (WCS) with the centre at the target, because a twisted view's ViewCenter is in DCS.
+        var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName!);
+        var at = station ?? (alignment.StartingStation + alignment.EndingStation) / 2;
+        AlignmentCommands.RequireStation(alignment, at);
+        double px = 0, py = 0, bx = 0, by = 0, ax = 0, ay = 0;
+        alignment.PointLocation(at, 0, ref px, ref py);
+        var back = Math.Max(alignment.StartingStation, at - 0.5);
+        var ahead = Math.Min(alignment.EndingStation, at + 0.5);
+        alignment.PointLocation(back, 0, ref bx, ref by);
+        alignment.PointLocation(ahead, 0, ref ax, ref ay);
+        var direction = Math.Atan2(ay - by, ax - bx);
+        var twist = rotateToAlignment ? (2 * Math.PI - direction) % (2 * Math.PI) : 0.0;
+
+        viewport.ViewTarget = new Point3d(px, py, 0);
+        viewport.ViewCenter = new Point2d(0, 0);
+        viewport.TwistAngle = twist;
+        if (!scale.HasValue)
+        {
+          viewport.ViewHeight = Math.Max(alignment.Length * 1.05 * height / width, 1e-6);
+        }
+
+        along = new Dictionary<string, object?>
+        {
+          ["alignmentName"] = alignment.Name,
+          ["station"] = at,
+          ["x"] = px,
+          ["y"] = py,
+          ["twistDegrees"] = twist * 180 / Math.PI,
+        };
+      }
       // A new viewport looks at the origin, which shows nothing on a job in state plane coordinates: aim it at the
       // drawing. With no scale asked for, the whole of it fits.
-      if (CivilObjectUtils.ModelExtents(database, transaction) is Extents3d model)
+      else if (CivilObjectUtils.ModelExtents(database, transaction) is Extents3d model)
       {
         var modelWidth = model.MaxPoint.X - model.MinPoint.X;
         var modelHeight = model.MaxPoint.Y - model.MinPoint.Y;
@@ -350,7 +391,7 @@ public static class PlanProductionCommands
       }
 
       // If a named view is requested, set it on the viewport
-      if (!string.IsNullOrWhiteSpace(viewName))
+      if (!string.IsNullOrWhiteSpace(viewName) && along == null)
       {
         TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
       }
@@ -361,6 +402,9 @@ public static class PlanProductionCommands
         ["layoutName"] = layoutName,
         ["scale"] = scale,
         ["created"] = true,
+        ["on"] = turnedOn,
+        ["alongAlignment"] = along,
+        ["warning"] = turnedOn ? null : $"The viewport was made but Civil 3D wouldn't turn it on; open layout '{layoutName}' and turn it on (Properties > On).",
       };
     });
   }
@@ -524,6 +568,50 @@ public static class PlanProductionCommands
   /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
   /// layout has none, the handle matches none of them, or there are several and no handle was given.
   /// </summary>
+  /// <summary>
+  /// Turns a new viewport on. Civil 3D refuses (eNotInPaperspace) unless its layout is the current one, so on a
+  /// refusal the layout is made current for the moment and the user's own tab is put back afterwards. False when it
+  /// still can't be turned on; the viewport is kept and the caller says so.
+  /// </summary>
+  private static bool TurnViewportOn(Viewport viewport, string layoutName)
+  {
+    try
+    {
+      viewport.On = true;
+      return true;
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+    }
+
+    var manager = LayoutManager.Current;
+    var previous = manager.CurrentLayout;
+    try
+    {
+      manager.CurrentLayout = layoutName;
+      viewport.On = true;
+      return true;
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+      return false;
+    }
+    finally
+    {
+      if (!string.Equals(manager.CurrentLayout, previous, StringComparison.OrdinalIgnoreCase))
+      {
+        try
+        {
+          manager.CurrentLayout = previous;
+        }
+        catch (Autodesk.AutoCAD.Runtime.Exception)
+        {
+          // The user's tab couldn't be restored; the viewport itself is fine.
+        }
+      }
+    }
+  }
+
   private static Viewport FindViewport(
     Autodesk.AutoCAD.DatabaseServices.Database database,
     Transaction transaction,

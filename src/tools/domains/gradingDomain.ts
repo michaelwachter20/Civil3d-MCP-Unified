@@ -10,8 +10,8 @@
  * delete) are in no exposure and declared `unsupported` (refused with CIVIL3D.API_ERROR, no approval, no plugin call,
  * if the orchestrator ever reaches one). Criteria and feature lines work. Coordinates are in drawing units.
  *
- * Approval (approvalPolicy.ts): group_list, criteria_list and the feature line reads need none. feature_line_create
- * and feature_line_export_as_polyline write the drawing and need an approvalToken.
+ * Approval (approvalPolicy.ts): group_list, criteria_list and the feature line reads need none. feature_line_create,
+ * feature_line_export_as_polyline and feature_line_elevations_from_surface write the drawing and need an approvalToken.
  */
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
@@ -79,11 +79,16 @@ const canonicalGradingInputShape = {
     "feature_line_get",
     "feature_line_export_as_polyline",
     "feature_line_create",
+    "feature_line_elevations_from_surface",
   ]),
   name: z.string().optional(),
   targetLayer: z.string().optional(),
   points: z.array(FeatureLinePointSchema).optional(),
   layer: z.string().optional(),
+  surfaceName: z.string().optional().describe("feature_line_elevations_from_surface: the surface to drape the feature line on."),
+  includeIntermediate: z.boolean().optional().describe(
+    "feature_line_elevations_from_surface: add an elevation point wherever the line crosses a triangle edge (default true), so it follows the ground between its PIs.",
+  ),
 };
 
 const GradingGroupListArgsSchema = z.object({
@@ -173,6 +178,14 @@ const FeatureLineCreateArgsSchema = z.object({
   points: z.array(FeatureLinePointSchema).min(2),
   name: z.string().optional(),
   layer: z.string().optional(),
+});
+
+/** Drapes an existing feature line on a surface (Civil 3D's Elevations From Surface). */
+const FeatureLineElevationsFromSurfaceArgsSchema = z.object({
+  action: z.literal("feature_line_elevations_from_surface"),
+  name: z.string(),
+  surfaceName: z.string(),
+  includeIntermediate: z.boolean().optional(),
 });
 
 /**
@@ -403,6 +416,23 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    // Changes the feature line's elevations; points off the surface keep theirs and are counted in the answer.
+    feature_line_elevations_from_surface: {
+      action: "feature_line_elevations_from_surface",
+      inputSchema: FeatureLineElevationsFromSurfaceArgsSchema,
+      responseSchema: GenericGradingResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setFeatureLineElevationsFromSurface"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("setFeatureLineElevationsFromSurface", {
+          name: args.name,
+          surfaceName: args.surfaceName,
+          includeIntermediate: args.includeIntermediate ?? true,
+        }),
+      ),
+    },
   },
   // The canonical tool first; the rest are aliases, listed to MCP clients only with CIVIL3D_ENABLE_TOOL_ALIASES=true.
   exposures: [
@@ -418,6 +448,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "feature_line_get",
         "feature_line_export_as_polyline",
         "feature_line_create",
+        "feature_line_elevations_from_surface",
       ],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),

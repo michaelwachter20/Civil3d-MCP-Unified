@@ -97,6 +97,72 @@ public static class StationMath
   }
 
   /// <summary>
+  /// Checks that a curve of radius <paramref name="radii"/>[i] fits at each interior point i+1 of
+  /// <paramref name="vertices"/> before an alignment is drawn through them. A curve at a PI with deflection Δ takes
+  /// T = R·tan(Δ/2) of each tangent next to it, so the two curves at either end of a tangent must not take more than
+  /// its length, and the first and last tangents have only one curve each. A null radius means no curve at that PI.
+  /// Returns one plain sentence per problem (empty when everything fits); a radius at a PI where the line runs straight
+  /// on is a problem too, since no curve can go there. <paramref name="radii"/> must have one entry per interior point.
+  /// </summary>
+  public static List<string> CurveFitProblems(IReadOnlyList<(double X, double Y, double Z)> vertices, IReadOnlyList<double?> radii)
+  {
+    var problems = new List<string>();
+    var interior = Math.Max(0, vertices.Count - 2);
+    if (radii.Count != interior)
+    {
+      problems.Add($"radii has {radii.Count} entries but there are {interior} interior point(s); give one radius (or null for no curve) per interior point.");
+      return problems;
+    }
+
+    var segment = new double[vertices.Count - 1];
+    for (var i = 0; i < segment.Length; i++)
+    {
+      segment[i] = Math.Sqrt(Math.Pow(vertices[i + 1].X - vertices[i].X, 2) + Math.Pow(vertices[i + 1].Y - vertices[i].Y, 2));
+    }
+
+    var tangent = new double[vertices.Count];
+    for (var k = 0; k < interior; k++)
+    {
+      if (radii[k] is not { } radius) continue;
+      var pi = k + 1;
+      if (!(radius > 0) || !double.IsFinite(radius))
+      {
+        problems.Add($"The radius at point {pi} must be a positive number, not {radius}.");
+        continue;
+      }
+
+      var inAngle = Math.Atan2(vertices[pi].Y - vertices[pi - 1].Y, vertices[pi].X - vertices[pi - 1].X);
+      var outAngle = Math.Atan2(vertices[pi + 1].Y - vertices[pi].Y, vertices[pi + 1].X - vertices[pi].X);
+      var deflection = Math.Abs(Math.IEEERemainder(outAngle - inAngle, 2 * Math.PI));
+      if (deflection < 1e-9)
+      {
+        problems.Add($"Point {pi} is on a straight line (no deflection), so no curve can go there; give null for it.");
+        continue;
+      }
+
+      if (deflection > Math.PI - 1e-9)
+      {
+        problems.Add($"The line turns back on itself at point {pi}, so no curve can go there.");
+        continue;
+      }
+
+      tangent[pi] = radius * Math.Tan(deflection / 2);
+    }
+
+    for (var i = 0; i < segment.Length; i++)
+    {
+      var used = tangent[i] + tangent[i + 1];
+      if (used > segment[i] + 1e-9)
+      {
+        var who = (i == 0 ? "" : $"the curve at point {i}") + (i > 0 && tangent[i + 1] > 0 && tangent[i] > 0 ? " and " : "") + (tangent[i + 1] > 0 ? $"the curve at point {i + 1}" : "");
+        problems.Add($"The tangent from point {i} to point {i + 1} is {segment[i]:0.###} long but {who.Trim()} need{(tangent[i] > 0 && tangent[i + 1] > 0 ? "" : "s")} {used:0.###} of it; use a smaller radius or move the points apart.");
+      }
+    }
+
+    return problems;
+  }
+
+  /// <summary>
   /// A sample line's name: "SL-" and the station with up to two decimals and a dot whatever the PC's regional
   /// settings ("SL-1250", "SL-1262.5"; not "SL-1262,5" on a comma-decimal PC).
   /// </summary>

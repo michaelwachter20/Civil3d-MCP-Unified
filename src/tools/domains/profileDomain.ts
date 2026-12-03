@@ -148,6 +148,9 @@ const ProfileCreateFromSurfaceArgsSchema = z.object({
   style: z.string().optional(),
   layer: z.string().optional(),
   labelSet: z.string().optional(),
+  offset: z.number().optional(),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
 });
 
 const ProfileCreateLayoutArgsSchema = z.object({
@@ -265,6 +268,9 @@ const canonicalProfileInputShape = {
   interval: z.number().optional(),
   maximumSamples: z.number().int().positive().max(400).optional(),
   surfaceName: z.string().optional(),
+  offset: z.number().optional().describe(
+    "create_from_surface: sample the surface along a line this far from the alignment (right positive, drawing units), for a ditch or edge EG profile; startStation/endStation limit it.",
+  ),
   style: z.string().optional(),
   layer: z.string().optional(),
   labelSet: z.string().optional(),
@@ -383,6 +389,9 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           style: args.style,
           layer: args.layer,
           labelSet: args.labelSet,
+          offset: args.offset,
+          sampleStart: args.startStation,
+          sampleEnd: args.endStation,
         }),
       ),
     },

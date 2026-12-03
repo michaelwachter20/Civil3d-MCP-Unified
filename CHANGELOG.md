@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- **Second pass over HorizunGroup/horizun-civil3d-mcp: our own bugs it showed, fixed.**
+  - Geometry edits of a data-shortcut reference (surface points, breaklines, boundaries; alignment tangents, curves,
+    spirals, station equations; profile PVIs) are refused with `CIVIL3D.READ_ONLY_OBJECT` and a plain reason: the
+    edit would be lost at the next sync. Any object opened for write is first checked for a locked layer or an owner
+    that is an xref or a block definition, instead of failing with Civil 3D's eOnLockedLayer.
+  - Labels: `civil3d_standards label_list` shows each label's text components, and the new `label_set_text` sets or
+    clears a component's text override (it was read late-bound and came back empty). Adding a label opens the
+    labelled object only for read, so labelling a data-shortcut reference works.
+  - `civil3d_point group_update` takes `addNumbers`, which adds to the include list and keeps the members;
+    `includeNumbers` replaces it (and the answer now says what it was before).
+  - Sample lines made by `civil3d_section` get section data: the sources are set to update dynamically and each new
+    section is computed inside the same write; the answer counts sections with points.
+  - Sampling a surface (`get_elevation_along`, sample points, transects, grids) keeps the samples off the surface
+    as rows with `status: "outside_surface"` and counts them, instead of failing or dropping them.
+  - `civil3d_drawing save` with `copy` writes a copy without renaming the drawing or clearing its unsaved mark, and
+    every save is checked on disk.
+  - Data shortcut publish associates the drawing with the working project first and reports published only after
+    checking it is there.
+  - `civil3d_plan_production sheet_view_create` turns the new viewport on even when its layout isn't the current tab
+    (Civil 3D refused with eNotInPaperspace and the viewport stayed off).
+- **Second pass: features worth having, written for this repository.**
+  - `civil3d_surface`: `add_breaklines_from_objects` (drawing objects by handle; standard, proximity or
+    non-destructive), `add_boundary_from_object` (a closed outline; outer, hide, show or data clip), `paste` (refuses
+    itself, volume surfaces and loops) and `set_analysis` (elevation or slope bands by ranges or a count, slopes in
+    percent or ratio; warns when the style hides them).
+  - `civil3d_grading feature_line_elevations_from_surface`: drapes a feature line on a surface, adding points where
+    it crosses triangle edges by default; points off the surface keep their elevations and are counted.
+  - `civil3d_corridor target_mapping_set`: targets can be feature lines (by name) and polylines (by handle; "polyline"
+    was offered before but never found), a target can be picked by `targetIndex` or narrowed by `subassemblyName`
+    (a name shared by the left and right lanes set both), and a target object of the wrong kind is refused.
+  - `civil3d_alignment create` takes `radii` (one per interior point, null for none) or one `radius`; the curves are
+    checked to fit their tangents before anything is drawn, and added as free curves.
+  - `civil3d_profile create_from_surface` takes `offset` and a station range: an EG profile along a ditch or edge.
+  - `civil3d_plan_production sheet_view_create` takes `alignmentName` and `station`: the viewport is centred on that
+    station and twisted so the alignment runs left to right (`rotateToAlignment: false` keeps north up).
+  - `civil3d_coordinate_system georeference_report`: longitude and latitude, convergence, grid scale factor,
+    elevation factor and combined factor at a drawing point (`geoidSeparation` for the exact elevation factor).
+
 - **From the review of HorizunGroup/horizun-civil3d-mcp (Apache-2.0), written for this repository:**
   - **Writes are re-read after the commit.** A write registers what it promised (`PostCommitVerification.cs`), and
     after the commit the plugin re-reads it in a new transaction: the answer gets `verified` (match / partial /

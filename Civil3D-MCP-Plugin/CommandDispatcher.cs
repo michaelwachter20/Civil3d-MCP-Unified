@@ -45,6 +45,7 @@ public static class CommandDispatcher
       "getProjectContext" => DrawingCommands.GetProjectContextAsync(parameters),
       "getDrawingSettings" => DrawingCommands.GetDrawingSettingsAsync(),
       "getCoordinateSystemInfo" => CoordinateSystemCommands.GetCoordinateSystemInfoAsync(),
+      "georeferenceReport" => CoordinateSystemCommands.GeoreferenceReportAsync(parameters),
       "transformCoordinates" => CoordinateSystemCommands.TransformCoordinatesAsync(parameters),
       "corridorQcReportWorkflow" => WorkflowCommands.CorridorQcReportWorkflowAsync(parameters),
       "surfaceComparisonReportWorkflow" => WorkflowCommands.SurfaceComparisonReportWorkflowAsync(parameters),
@@ -204,6 +205,7 @@ public static class CommandDispatcher
       "getFeatureLine" => GradingCommands.GetFeatureLineAsync(parameters),
       "exportFeatureLineAsPolyline" => GradingCommands.ExportFeatureLineAsPolylineAsync(parameters),
       "createFeatureLine" => GradingCommands.CreateFeatureLineAsync(parameters),
+      "setFeatureLineElevationsFromSurface" => GradingCommands.SetFeatureLineElevationsFromSurfaceAsync(parameters),
       // Project / data shortcuts
       "listDataShortcuts" => DataShortcutCommands.ListDataShortcutsAsync(),
       "createDataShortcut" => DataShortcutCommands.CreateDataShortcutAsync(parameters),
@@ -270,6 +272,10 @@ public static class CommandDispatcher
       // QC checks
       "qcAuditDrawing" => QcCommands.QcAuditDrawingAsync(parameters),
       "surfaceDeviationCheck" => SurfaceDeviationCommands.SurfaceDeviationCheckAsync(parameters),
+      "surfaceAddBreaklinesFromObjects" => SurfaceDataCommands.SurfaceAddBreaklinesFromObjectsAsync(parameters),
+      "surfaceAddBoundaryFromObject" => SurfaceDataCommands.SurfaceAddBoundaryFromObjectAsync(parameters),
+      "surfacePaste" => SurfaceDataCommands.SurfacePasteAsync(parameters),
+      "surfaceSetAnalysis" => SurfaceDataCommands.SurfaceSetAnalysisAsync(parameters),
       "qcCheckAlignment" => QcCommands.QcCheckAlignmentAsync(parameters),
       "qcCheckProfile" => QcCommands.QcCheckProfileAsync(parameters),
       "qcCheckCorridor" => QcCommands.QcCheckCorridorAsync(parameters),

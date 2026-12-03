@@ -82,7 +82,7 @@ public static class CorridorEditingCommands
       var assemblyId = FindAssemblyId(civilDoc, transaction, assemblyName);
       var surfaceId = string.IsNullOrWhiteSpace(targetSurface)
         ? (ObjectId?)null
-        : ResolveTargetObjectId(civilDoc, transaction, "surface", targetSurface)
+        : ResolveTargetObjectId(civilDoc, database, transaction, "surface", targetSurface)
           ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Surface '{targetSurface}' was not found.");
       var from = startStation ?? alignment.StartingStation;
       var to = endStation ?? alignment.EndingStation;
@@ -262,6 +262,7 @@ public static class CorridorEditingCommands
       var region = baseline.BaselineRegions[regionIndex];
       var appliedCount = 0;
       var targetInfos = region.GetTargets();
+      var applied = new List<Dictionary<string, object?>>();
 
       foreach (var targetNode in targetsNode)
       {
@@ -269,27 +270,55 @@ public static class CorridorEditingCommands
         var paramName = t["parameterName"]?.GetValue<string>();
         var targetType = t["targetType"]?.GetValue<string>();
         var targetName = t["targetName"]?.GetValue<string>();
-        if (string.IsNullOrWhiteSpace(paramName) || string.IsNullOrWhiteSpace(targetType) || string.IsNullOrWhiteSpace(targetName)) continue;
+        var subassemblyName = t["subassemblyName"]?.GetValue<string>();
+        int? targetIndex = t["targetIndex"] is JsonValue indexValue && indexValue.TryGetValue<int>(out var parsedIndex) ? parsedIndex : null;
+        if ((string.IsNullOrWhiteSpace(paramName) && targetIndex is null) || string.IsNullOrWhiteSpace(targetType) || string.IsNullOrWhiteSpace(targetName)) continue;
 
         // Find the Civil 3D object to use as target
-        var targetId = ResolveTargetObjectId(civilDoc, transaction, targetType!, targetName!);
+        var targetId = ResolveTargetObjectId(civilDoc, database, transaction, targetType!, targetName!);
         if (targetId == null)
           throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-            $"Target object '{targetName}' of type '{targetType}' was not found.");
+            $"Target object '{targetName}' of type '{targetType}' was not found." +
+            (IsDrawnTargetType(targetType!) && !targetType!.StartsWith("feature", StringComparison.OrdinalIgnoreCase) ? " A polyline is given by its handle." : string.Empty));
 
-        var matches = targetInfos.Where(info => string.Equals(info.DisplayName, paramName, StringComparison.OrdinalIgnoreCase)
-          || string.Equals(info.LogicalName, paramName, StringComparison.OrdinalIgnoreCase)).ToList();
+        // By index (get_target_mappings' order) picks exactly one; by name, a target name the left and right
+        // subassemblies share matches both sides, so subassemblyName narrows it to one.
+        List<SubassemblyTargetInfo> matches;
+        if (targetIndex is { } index)
+        {
+          if (index < 0 || index >= targetInfos.Count)
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+              $"targetIndex {index} is out of range: region '{region.Name}' has {targetInfos.Count} target(s) (get_target_mappings lists them with their index).");
+          matches = new List<SubassemblyTargetInfo> { targetInfos[index] };
+        }
+        else
+        {
+          matches = targetInfos.Where(info => string.Equals(info.DisplayName, paramName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(info.LogicalName, paramName, StringComparison.OrdinalIgnoreCase)).ToList();
+          if (!string.IsNullOrWhiteSpace(subassemblyName))
+            matches = matches.Where(info => string.Equals(info.SubassemblyName, subassemblyName, StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+
         if (matches.Count == 0)
         {
-          var known = string.Join(", ", targetInfos.Select(info => info.DisplayName).Distinct());
+          var known = string.Join(", ", targetInfos.Select(info => $"{info.DisplayName} ({info.SubassemblyName})").Distinct());
           throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-            $"Region '{region.Name}' has no target named '{paramName}'. " + (known.Length > 0 ? $"Its targets: {known}." : "Its subassemblies take no targets."));
+            $"Region '{region.Name}' has no target named '{paramName}'" + (string.IsNullOrWhiteSpace(subassemblyName) ? ". " : $" on subassembly '{subassemblyName}'. ") +
+            (known.Length > 0 ? $"Its targets: {known}." : "Its subassemblies take no targets."));
         }
 
         foreach (var info in matches)
         {
+          RequireTargetFits(info, targetType!, targetName!);
           info.TargetIds = new ObjectIdCollection { targetId.Value };
           appliedCount++;
+          applied.Add(new Dictionary<string, object?>
+          {
+            ["parameterName"] = info.DisplayName,
+            ["subassemblyName"] = info.SubassemblyName,
+            ["targetType"] = targetType,
+            ["targetName"] = targetName,
+          });
         }
       }
 
@@ -304,6 +333,7 @@ public static class CorridorEditingCommands
         ["baselineIndex"] = baselineIndex,
         ["regionIndex"] = regionIndex,
         ["targetsApplied"] = appliedCount,
+        ["applied"] = applied,
         ["message"] = $"Applied {appliedCount} target mapping(s) and rebuilt corridor '{corridorName}'.",
       };
     });
@@ -469,14 +499,18 @@ public static class CorridorEditingCommands
     BaselineRegion region, Transaction transaction)
   {
     var mappings = new List<Dictionary<string, object?>>();
+    var index = 0;
     foreach (var info in region.GetTargets())
     {
+      // A polyline has no name: it is named by its handle, which is how set_target_mappings takes it back.
       var targetNames = info.TargetIds.Cast<ObjectId>()
         .Where(id => !id.IsNull)
-        .Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead)))
+        .Select(id => transaction.GetObject(id, OpenMode.ForRead))
+        .Select(target => CivilObjectUtils.GetName(target) ?? CivilObjectUtils.GetHandle(target))
         .ToList();
       mappings.Add(new Dictionary<string, object?>
       {
+        ["index"] = index++,
         ["parameterName"] = info.DisplayName,
         ["logicalName"] = info.LogicalName,
         ["subassemblyName"] = info.SubassemblyName,
@@ -489,16 +523,82 @@ public static class CorridorEditingCommands
     return mappings;
   }
 
+  /// <summary>True for target types that are drawn geometry rather than a Civil 3D design object by name.</summary>
+  private static bool IsDrawnTargetType(string targetType) =>
+    NormalizeTargetType(targetType) is "featureline" or "polyline";
+
+  /// <summary>"Feature line", "feature_line", "FeatureLine" -> "featureline"; "3dpolyline", "polyline3d", "pline" -> "polyline".</summary>
+  private static string NormalizeTargetType(string targetType)
+  {
+    var key = new string(targetType.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+    return key switch
+    {
+      "polyline3d" or "3dpolyline" or "pline" or "lwpolyline" => "polyline",
+      _ => key,
+    };
+  }
+
   /// <summary>
-  /// The surface, alignment or profile (any alignment's) named <paramref name="targetName"/>, by
-  /// <paramref name="targetType"/>; null when not found or the type is something else.
+  /// Refuses a target object the subassembly parameter can't take, before Civil 3D ignores it: a surface target takes
+  /// only a surface, an offset target an alignment, feature line or polyline, an elevation target a profile, feature
+  /// line or polyline. CIVIL3D.INVALID_INPUT naming what fits.
+  /// </summary>
+  private static void RequireTargetFits(SubassemblyTargetInfo info, string targetType, string targetName)
+  {
+    var kind = NormalizeTargetType(targetType);
+    var fits = info.TargetType switch
+    {
+      SubassemblyLogicalNameType.Surface => kind == "surface",
+      SubassemblyLogicalNameType.Offset or SubassemblyLogicalNameType.OffsetPipe => kind is "alignment" or "featureline" or "polyline",
+      SubassemblyLogicalNameType.Elevation or SubassemblyLogicalNameType.ElevationPipe => kind is "profile" or "featureline" or "polyline",
+      SubassemblyLogicalNameType.Alignment => kind == "alignment",
+      SubassemblyLogicalNameType.Profile => kind == "profile",
+      _ => true,
+    };
+    if (!fits)
+    {
+      var takes = info.TargetType switch
+      {
+        SubassemblyLogicalNameType.Surface => "a surface",
+        SubassemblyLogicalNameType.Offset or SubassemblyLogicalNameType.OffsetPipe => "an alignment, feature line or polyline",
+        SubassemblyLogicalNameType.Elevation or SubassemblyLogicalNameType.ElevationPipe => "a profile, feature line or polyline",
+        SubassemblyLogicalNameType.Alignment => "an alignment",
+        _ => "a profile",
+      };
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Target '{info.DisplayName}' of '{info.SubassemblyName}' is an {info.TargetType} target and takes {takes}, not the {targetType} '{targetName}'.");
+    }
+  }
+
+  /// <summary>
+  /// The target object named <paramref name="targetName"/>, by <paramref name="targetType"/>: a surface, alignment or
+  /// profile (any alignment's) by name, a model-space feature line by name, or a polyline (2D, light or 3D) by handle.
+  /// Null when not found or the type is something else.
   /// </summary>
   private static ObjectId? ResolveTargetObjectId(
-    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
+    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database,
     Transaction transaction, string targetType, string targetName)
   {
-    switch (targetType.ToLowerInvariant())
+    switch (NormalizeTargetType(targetType))
     {
+      case "featureline":
+        return GradingCommands.FindFeatureLineByName(civilDoc, transaction, targetName, database)?.ObjectId;
+      case "polyline":
+        try
+        {
+          var handle = new Handle(Convert.ToInt64(targetName.Trim(), 16));
+          if (!database.TryGetObjectId(handle, out var polylineId) || polylineId.IsErased) return null;
+          var drawn = transaction.GetObject(polylineId, OpenMode.ForRead);
+          return drawn is Polyline or Polyline2d or Polyline3d ? polylineId : null;
+        }
+        catch (FormatException)
+        {
+          return null;
+        }
+        catch (OverflowException)
+        {
+          return null;
+        }
       case "surface":
         foreach (ObjectId id in civilDoc.GetSurfaceIds())
         {

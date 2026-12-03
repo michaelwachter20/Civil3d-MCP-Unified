@@ -207,8 +207,8 @@ public static class SurfaceCommands
     });
   }
 
-  /// <summary>Elevations of surface <c>name</c> at each of <c>points</c> ([{x, y}]). Unlike
-  /// SampleSurfaceElevationsAsync, one point off the surface fails the whole call.</summary>
+  /// <summary>Elevations of surface <c>name</c> at each of <c>points</c> ([{x, y}]). A point off the surface keeps its
+  /// row with elevation null and status "outside_surface" (it used to fail the whole call); <c>outside</c> counts them.</summary>
   public static Task<object?> GetSurfaceElevationsAlongAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
@@ -226,18 +226,14 @@ public static class SurfaceCommands
       {
         var x = point["x"]!.GetValue<double>();
         var y = point["y"]!.GetValue<double>();
-        samples.Add(new Dictionary<string, object?>
-        {
-          ["x"] = x,
-          ["y"] = y,
-          ["elevation"] = InvokeSurfaceElevation(surface, x, y),
-        });
+        samples.Add(SampleRow(surface, x, y));
       }
 
       return new Dictionary<string, object?>
       {
         ["surfaceName"] = surface.Name,
         ["samples"] = samples,
+        ["outside"] = samples.Count(sample => sample["elevation"] == null),
         ["units"] = CivilObjectUtils.LinearUnits(database),
       };
     });
@@ -1012,6 +1008,7 @@ public static class SurfaceCommands
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
       var units = CivilObjectUtils.LinearUnits(database);
       var samples = new List<Dictionary<string, object?>>();
+      var gridOutside = 0;
 
       if (method == "grid")
       {
@@ -1068,6 +1065,8 @@ public static class SurfaceCommands
             }
             catch
             {
+              // A grid covers the surface's extents, so points off its edge are expected: counted, not listed.
+              gridOutside++;
               continue;
             }
 
@@ -1089,22 +1088,8 @@ public static class SurfaceCommands
         {
           var x = pointNode["x"]!.GetValue<double>();
           var y = pointNode["y"]!.GetValue<double>();
-          double elevation;
-          try
-          {
-            elevation = InvokeSurfaceElevation(surface, x, y);
-          }
-          catch
-          {
-            continue;
-          }
-
-          samples.Add(new Dictionary<string, object?>
-          {
-            ["x"] = x,
-            ["y"] = y,
-            ["elevation"] = elevation,
-          });
+          // Every asked point keeps its row (a point off the surface used to vanish, which hid a gap in as-built checks).
+          samples.Add(SampleRow(surface, x, y));
         }
       }
       else if (method == "transect")
@@ -1127,23 +1112,9 @@ public static class SurfaceCommands
           var t = (double)i / (numSamples - 1);
           var x = x0 + t * (x1 - x0);
           var y = y0 + t * (y1 - y0);
-          double elevation;
-          try
-          {
-            elevation = InvokeSurfaceElevation(surface, x, y);
-          }
-          catch
-          {
-            continue;
-          }
-
-          samples.Add(new Dictionary<string, object?>
-          {
-            ["x"] = x,
-            ["y"] = y,
-            ["station"] = t * totalLength,
-            ["elevation"] = elevation,
-          });
+          var row = SampleRow(surface, x, y);
+          row["station"] = t * totalLength;
+          samples.Add(row);
         }
       }
       else
@@ -1156,6 +1127,8 @@ public static class SurfaceCommands
         ["surfaceName"] = name,
         ["method"] = method,
         ["sampleCount"] = samples.Count,
+        ["outsideSurface"] = method == "grid" ? gridOutside : samples.Count(sample => sample["elevation"] == null),
+        ["isOutOfDate"] = surface.IsOutOfDate,
         ["samples"] = samples,
         ["units"] = new Dictionary<string, object?>
         {
@@ -1164,6 +1137,20 @@ public static class SurfaceCommands
         },
       };
     });
+  }
+
+  /// <summary>One sample: x, y and the surface's elevation there, or elevation null and status "outside_surface" (off
+  /// the surface or inside a hide boundary, where FindElevationAtXY throws), never a made-up 0.</summary>
+  private static Dictionary<string, object?> SampleRow(CivilSurface surface, double x, double y)
+  {
+    try
+    {
+      return new Dictionary<string, object?> { ["x"] = x, ["y"] = y, ["elevation"] = InvokeSurfaceElevation(surface, x, y) };
+    }
+    catch (Exception)
+    {
+      return new Dictionary<string, object?> { ["x"] = x, ["y"] = y, ["elevation"] = null, ["status"] = "outside_surface" };
+    }
   }
 
   /// <summary>
