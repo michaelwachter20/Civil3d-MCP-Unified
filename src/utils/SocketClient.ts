@@ -105,10 +105,14 @@ export class ApplicationClientConnection {
   /** This session's key (sessionRegistry.ts), sent as the request's `auth` member; undefined for an older plugin. */
   key?: string;
 
-  constructor(host: string, port: number, key?: string) {
+  /** The grant from unlocking a password-protected session, sent as the request's `grant` member. */
+  grant?: string;
+
+  constructor(host: string, port: number, key?: string, grant?: string) {
     this.host = host;
     this.port = port;
     this.key = key;
+    this.grant = grant;
     this.socket = new net.Socket();
     this.setupSocketListeners();
   }
@@ -260,6 +264,8 @@ export class ApplicationClientConnection {
         id: requestId,
         // The session key (SessionAccess.cs): without it the plugin refuses everything but a limited health answer.
         ...(this.key ? { auth: this.key } : {}),
+        // With a password set on the ribbon (SessionPassword.cs): the grant a right password earned.
+        ...(this.grant ? { grant: this.grant } : {}),
       };
 
       const timeoutMs = commandTimeoutMs(command, params);

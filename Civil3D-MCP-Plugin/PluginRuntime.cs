@@ -155,6 +155,8 @@ public static class PluginRuntime
       _server?.Stop();
       _server = null;
       SessionAccess.Close();
+      SessionPassword.RevokeAll();
+      _lastActivityUtc = DateTime.MinValue;
       _longCallLog?.Dispose();
       _longCallLog = null;
       _currentOperation = null;
@@ -247,6 +249,16 @@ public static class PluginRuntime
       return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(refusal.Code), refusal.Code, refusal.Message);
     }
 
+    NoteActivity(method);
+
+    // With a password set on the ribbon (SessionPassword), a key holder must also have unlocked this session; health
+    // (which then says a password is needed) and the unlock itself are the only exceptions.
+    if (method != "getCivil3DHealth" && method != "unlockSession" && !SessionPassword.IsUnlocked(request))
+    {
+      var refusal = SessionPassword.Refusal();
+      return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(refusal.Code), refusal.Code, refusal.Message);
+    }
+
     var previousOperation = CurrentRequestOperation.Value;
     var previousRequestId = CurrentRequestId.Value;
     var previousCancellation = CurrentRequestCancellation.Value;
@@ -298,6 +310,43 @@ public static class PluginRuntime
       CurrentRequestId.Value = previousRequestId;
       CurrentRequestCancellation.Value = previousCancellation;
     }
+  }
+
+  private static DateTime _lastActivityUtc = DateTime.MinValue;
+
+  /// <summary>How long without requests before the next one is announced again on the command line.</summary>
+  private static readonly TimeSpan QuietSpell = TimeSpan.FromMinutes(15);
+
+  /// <summary>
+  /// The first request of a key holder after the connection was turned on, or after a quiet spell, writes
+  /// "[AI] An AI assistant is working in this Civil 3D (session N)." on the command line, so the person at the
+  /// computer sees when an AI starts driving it. Health checks don't count.
+  /// </summary>
+  private static void NoteActivity(string method)
+  {
+    if (method == "getCivil3DHealth") return;
+    bool announce;
+    lock (Sync)
+    {
+      announce = DateTime.UtcNow - _lastActivityUtc > QuietSpell;
+      _lastActivityUtc = DateTime.UtcNow;
+    }
+
+    if (announce)
+    {
+      Notice($"[AI] An AI assistant is working in this Civil 3D (session {SessionAccess.SessionNumber}).");
+    }
+  }
+
+  /// <summary>
+  /// Writes a line on the command line from any thread (it is posted to the main thread, at most 5 s), for what the
+  /// person at the computer should notice: an AI starting work, an unlock, a wrong password. Never throws.
+  /// </summary>
+  internal static void Notice(string message)
+  {
+    PluginLog.Info("Notice", message);
+    _ = CivilExecution.OnMainThreadAsync(() => { PluginEntry.Say(message); return true; }, TimeSpan.FromSeconds(5))
+      .ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
   }
 
   /// <summary>

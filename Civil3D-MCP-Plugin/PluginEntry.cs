@@ -49,6 +49,12 @@ public sealed class PluginEntry : IExtensionApplication
       }
 
       McpRibbon.Initialize();
+      // A password set or cleared on the ribbon: the session file and the ribbon follow (SessionPassword).
+      SessionPassword.Changed += () =>
+      {
+        SessionAccess.Refresh();
+        McpRibbon.Refresh();
+      };
     }
     catch (System.Exception ex)
     {
@@ -158,6 +164,9 @@ public sealed class PluginEntry : IExtensionApplication
   {
     ScriptCommands.ListSavedScriptsInteractive();
   }
+
+  /// <summary>Writes a line to the command line (the ribbon's password panel uses it).</summary>
+  internal static void Say(string message) => WriteMessage(message);
 
   /// <summary>Writes a line to the active drawing's command line; does nothing when no drawing is open.</summary>
   private static void WriteMessage(string message)

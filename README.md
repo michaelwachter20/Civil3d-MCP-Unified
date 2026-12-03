@@ -385,6 +385,15 @@ it on there.
   MCP server reads it by itself. Other programs and other Windows users on the PC that can't read your profile can't
   connect (a program running under your own account still could; nothing local can stop that). Turning the
   connection off deletes the key. The approval step is separate: it stops the AI changing the drawing by accident.
+- **Optional password.** The ribbon's **Password (optional)** panel has a text box: type a password and press
+  Enter (the box empties at once), and the line below shows **Password: ••••** with **Show/Hide**; **Clear** removes
+  it. With a password set, an AI must unlock the session once with it (you give it the password; it calls
+  `civil3d_session action=unlock`) before it can work in that Civil 3D; five wrong tries block unlocking for a minute.
+  The password is kept encrypted for your Windows user (DPAPI) in `%LOCALAPPDATA%\Civil3DMcpPlugin`, so it stays set
+  after Civil 3D restarts. Without a password, everything works as before. Note that a password you type into a chat
+  stays in that chat's history.
+- **You see when an AI starts.** The command line says `[AI] An AI assistant is working in this Civil 3D (session 1).`
+  when one starts after a quiet spell (15 minutes), and notes unlocks and wrong passwords.
 - **One change = one undo.** Each write from the AI (a fixed tool, `civil3d_execute`,
   or a saved script) is recorded as one undo group, so `UNDO 1` reverts exactly that change.
 - **Reads leave no trace.** Read-only requests run on Civil 3D's main thread

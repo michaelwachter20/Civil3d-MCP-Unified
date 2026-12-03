@@ -145,3 +145,73 @@ describe("the plugin checks the key", () => {
     expect(runtime).toContain("SessionAccess.Open(port, port - BasePort + 1);");
   });
 });
+
+describe("the optional password", () => {
+  async function fakePlugin(answer: (request: Record<string, unknown>) => unknown) {
+    const received: Record<string, unknown>[] = [];
+    const server = createServer((socket) => {
+      socket.on("data", (chunk) => {
+        const request = JSON.parse(chunk.toString("utf8"));
+        received.push(request);
+        socket.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...(answer(request) as object) }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv("CIVIL3D_HOST", "127.0.0.1");
+    writeSession(1, (server.address() as AddressInfo).port);
+    return { received, close: () => server.close() };
+  }
+
+  it("unlocks once, keeps the grant out of the answer and sends it with every later request", async () => {
+    const plugin = await fakePlugin((request) => request.method === "unlockSession"
+      ? { result: { unlocked: true, grant: "g".repeat(64) } }
+      : { result: { ok: true } });
+    try {
+      const unlocked = await SESSION_DOMAIN_DEFINITION.actions.session_unlock.execute({ action: "session_unlock", password: "secret-1" });
+      expect(JSON.stringify(unlocked)).not.toContain("g".repeat(64));
+      expect(JSON.stringify(unlocked)).not.toContain("secret-1");
+      await withApplicationConnection((client) => client.sendCommand("getDrawingInfo", {}));
+      expect(plugin.received[0]).toMatchObject({ method: "unlockSession", params: { password: "secret-1" }, auth: key("1") });
+      expect(plugin.received[1]).toMatchObject({ method: "getDrawingInfo", auth: key("1"), grant: "g".repeat(64) });
+    } finally {
+      plugin.close();
+    }
+  });
+
+  it("drops the grant when the session asks for the password again", async () => {
+    let refuse = false;
+    const plugin = await fakePlugin((request) => request.method === "unlockSession"
+      ? { result: { unlocked: true, grant: "h".repeat(64) } }
+      : refuse
+        ? { error: { code: -32000, message: "password", data: { code: "CIVIL3D.PASSWORD_REQUIRED" } } }
+        : { result: { ok: true } });
+    try {
+      await SESSION_DOMAIN_DEFINITION.actions.session_unlock.execute({ action: "session_unlock", password: "pw-1234" });
+      refuse = true;
+      await expect(withApplicationConnection((client) => client.sendCommand("getDrawingInfo", {}))).rejects.toMatchObject({ code: "CIVIL3D.PASSWORD_REQUIRED" });
+      refuse = false;
+      await withApplicationConnection((client) => client.sendCommand("getDrawingInfo", {}));
+      expect(plugin.received.at(-1)).not.toHaveProperty("grant");
+    } finally {
+      plugin.close();
+    }
+  });
+
+  it("checks the password in the plugin: constant time, lockout, DPAPI, before dispatch", () => {
+    const password = plugin("SessionPassword.cs");
+    expect(password).toContain("CryptographicOperations.FixedTimeEquals");
+    expect(password).toContain("DataProtectionScope.CurrentUser");
+    expect(password).toContain("private const int MaxFailures = 5;");
+    expect(password).toContain("FileBoundary.WriteFileWithinDirectoryAtomic(Folder, FileName");
+    const runtime = plugin("PluginRuntime.cs");
+    const gate = runtime.indexOf("!SessionPassword.IsUnlocked(request)");
+    expect(gate).toBeGreaterThan(runtime.indexOf("if (!SessionAccess.IsAuthorized(request))"));
+    expect(gate).toBeLessThan(runtime.indexOf("CommandDispatcher.DispatchAsync(method, parameters"));
+  });
+
+  it("empties the ribbon's password box as soon as Enter sets it, and shows dots until Show", () => {
+    const ribbon = plugin("McpRibbon.cs");
+    expect(ribbon).toContain("if (box != null) box.TextValue = string.Empty;");
+    expect(ribbon).toContain("_passwordShown ? password : new string('\\u2022'");
+  });
+});

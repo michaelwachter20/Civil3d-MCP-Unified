@@ -33,6 +33,7 @@ public static class CommandDispatcher
       "compileCode" => ScriptCommands.CompileCodeAsync(parameters),
       "getScriptingStatus" => ScriptCommands.GetScriptingStatusAsync(),
       "apiLookup" => ScriptCommands.ApiLookupAsync(parameters),
+      "unlockSession" => SessionPassword.UnlockAsync(parameters),
       "getViewImage" => ViewImageCommands.GetViewImageAsync(parameters),
       "runAcadCommand" => ScriptCommands.RunAcadCommandAsync(parameters),
       "scriptSave" => ScriptCommands.ScriptSaveAsync(parameters),

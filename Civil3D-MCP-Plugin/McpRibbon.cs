@@ -2,6 +2,8 @@
 // Built by PluginEntry.Initialize; the toggle calls PluginEntry.ToggleConnection (the same TurnOn/TurnOff as
 // C3DMCPSTART/C3DMCPSTOP, which start or stop PluginRuntime's TCP listener) and Details calls PluginEntry.ShowStatus.
 // PluginEntry calls Refresh after every change so the button and the light match PluginRuntime.GetStatus().
+// A second panel holds the optional connection password (SessionPassword): a text box (type, Enter: it is set and the
+// box empties), "Password: ****" with Show/Hide, and Clear.
 // The ribbon is optional: if it can't be built the commands still work, and a warning goes to PluginLog.
 // No drawing access; runs on the main (UI) thread only.
 using System.Windows.Input;
@@ -29,6 +31,10 @@ internal static class McpRibbon
 
   private static RibbonToggleButton? _toggle;
   private static RibbonLabel? _status;
+  private static RibbonTextBox? _passwordBox;
+  private static RibbonLabel? _passwordLabel;
+  private static RibbonButton? _showButton;
+  private static bool _passwordShown;
   private static bool _subscribed;
 
   /// <summary>Adds the tab now if the ribbon exists, and (once per session) subscribes to ribbon initialization and
@@ -70,6 +76,43 @@ internal static class McpRibbon
     // The session number is how the user tells the AI which Civil 3D window to work in when several are on.
     _status.Text = running ? $"Session {SessionAccess.SessionNumber} - port {PluginRuntime.Port}" : "Off";
     _status.Image = running ? OnDot.Value : OffDot.Value;
+
+    if (_passwordLabel != null && _showButton != null)
+    {
+      var password = SessionPassword.Reveal();
+      _passwordLabel.Text = password == null
+        ? "Password: none"
+        : "Password: " + (_passwordShown ? password : new string('\u2022', Math.Min(password.Length, 12)));
+      _showButton.Text = _passwordShown ? "Hide" : "Show";
+      _showButton.IsEnabled = password != null;
+    }
+  }
+
+  /// <summary>The password box's Enter: sets the typed password (blank clears it), empties the box at once so the
+  /// password doesn't stay on the ribbon, and says on the command line what happened.</summary>
+  private static void SetPasswordFromBox(object? parameter)
+  {
+    var box = parameter as RibbonTextBox ?? _passwordBox;
+    var typed = box?.TextValue;
+    if (box != null) box.TextValue = string.Empty;
+    _passwordShown = false;
+    PluginEntry.Say(SessionPassword.Set(typed));
+    Refresh();
+  }
+
+  /// <summary>Show/Hide: switches the password line between dots and the password itself.</summary>
+  private static void TogglePasswordShown()
+  {
+    _passwordShown = !_passwordShown;
+    Refresh();
+  }
+
+  /// <summary>Clear: removes the password, so the connection needs the session key alone again.</summary>
+  private static void ClearPassword()
+  {
+    _passwordShown = false;
+    PluginEntry.Say(SessionPassword.Clear());
+    Refresh();
   }
 
   /// <summary>Builds the tab (toggle, status label, Details button) if the ribbon exists and doesn't have it yet;
@@ -114,8 +157,46 @@ internal static class McpRibbon
       source.Items.Add(new RibbonRowBreak());
       source.Items.Add(details);
 
+      // Password panel: [ text box ] / Password: **** [Show] / [Clear]
+      var passwordSource = new RibbonPanelSource { Title = "Password (optional)" };
+      _passwordBox = new RibbonTextBox
+      {
+        Width = 150,
+        IsEmptyTextValid = true,
+        AcceptTextOnLostFocus = false,
+        InvokesCommand = true,
+        ToolTip = "Type a password for the AI connection and press Enter. An AI then needs it (you give it to the AI) " +
+          "before it can work in this Civil 3D. Leave it unset to connect as before.",
+        CommandHandler = new ParameterCommand(SetPasswordFromBox),
+      };
+      _passwordLabel = new RibbonLabel { ShowText = true };
+      _showButton = new RibbonButton
+      {
+        ShowText = true,
+        ShowImage = false,
+        Size = RibbonItemSize.Standard,
+        ToolTip = "Show or hide the password.",
+        CommandHandler = new ActionCommand(TogglePasswordShown),
+      };
+      var clearButton = new RibbonButton
+      {
+        Text = "Clear",
+        ShowText = true,
+        ShowImage = false,
+        Size = RibbonItemSize.Standard,
+        ToolTip = "Remove the password; AIs connect with the session key alone again.",
+        CommandHandler = new ActionCommand(ClearPassword),
+      };
+      passwordSource.Items.Add(_passwordBox);
+      passwordSource.Items.Add(new RibbonRowBreak());
+      passwordSource.Items.Add(_passwordLabel);
+      passwordSource.Items.Add(_showButton);
+      passwordSource.Items.Add(new RibbonRowBreak());
+      passwordSource.Items.Add(clearButton);
+
       var tab = new RibbonTab { Title = "Civil 3D MCP", Id = TabId };
       tab.Panels.Add(new RibbonPanel { Source = source });
+      tab.Panels.Add(new RibbonPanel { Source = passwordSource });
       ribbon.Tabs.Add(tab);
       Refresh();
     }
@@ -141,6 +222,20 @@ internal static class McpRibbon
     bitmap.Render(visual);
     bitmap.Freeze();
     return bitmap;
+  }
+
+  /// <summary>Minimal WPF <see cref="ICommand"/> that passes its parameter (the ribbon text box) on; always enabled.</summary>
+  private sealed class ParameterCommand : ICommand
+  {
+    private readonly Action<object?> _action;
+
+    public ParameterCommand(Action<object?> action) => _action = action;
+
+    public event EventHandler? CanExecuteChanged { add { } remove { } }
+
+    public bool CanExecute(object? parameter) => true;
+
+    public void Execute(object? parameter) => _action(parameter);
   }
 
   /// <summary>Minimal WPF <see cref="ICommand"/> that runs an action; always enabled.</summary>

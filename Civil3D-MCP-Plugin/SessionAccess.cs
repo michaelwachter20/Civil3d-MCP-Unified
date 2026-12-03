@@ -54,24 +54,32 @@ internal static class SessionAccess
       RemoveStaleFiles();
       var key = RandomNumberGenerator.GetBytes(32);
       var fileName = $"{Environment.ProcessId}.json";
-      var content = new JsonObject
-      {
-        ["protocol"] = ProtocolVersion,
-        ["sessionNumber"] = sessionNumber,
-        ["host"] = "127.0.0.1",
-        ["port"] = port,
-        ["processId"] = Environment.ProcessId,
-        ["key"] = Convert.ToHexString(key).ToLowerInvariant(),
-        ["startedAtUtc"] = DateTimeOffset.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
-        ["pluginVersion"] = typeof(SessionAccess).Assembly.GetName().Version?.ToString(),
-        ["keyRequired"] = KeyRequired,
-      }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+      var content = SessionFileText(key, port, sessionNumber);
       FileBoundary.WriteFileWithinDirectoryAtomic(SessionsDirectory, fileName, content, overwrite: true);
       _key = key;
       _fileName = fileName;
       _port = port;
       _sessionNumber = sessionNumber;
       PluginLog.Info("SessionAccess", $"Session {sessionNumber} open on port {port}; session file {fileName}.");
+    }
+  }
+
+  /// <summary>Writes the session file again with the same key and port, so `passwordRequired` follows the ribbon
+  /// (SessionPassword.Changed). Does nothing while the connection is off. Never throws.</summary>
+  public static void Refresh()
+  {
+    lock (Sync)
+    {
+      if (_key == null || _fileName == null) return;
+      try
+      {
+        var content = SessionFileText(_key, _port, _sessionNumber);
+        FileBoundary.WriteFileWithinDirectoryAtomic(SessionsDirectory, _fileName, content, overwrite: true);
+      }
+      catch (Exception exception)
+      {
+        PluginLog.Warn("SessionAccess", $"Could not update the session file: {exception.Message}");
+      }
     }
   }
 
@@ -136,6 +144,7 @@ internal static class SessionAccess
         ["sessionNumber"] = _sessionNumber,
         ["port"] = _port,
         ["protocol"] = ProtocolVersion,
+        ["passwordRequired"] = SessionPassword.IsSet,
         ["note"] = $"This Civil 3D session needs its session key. The MCP server reads it from {SessionsDirectory}; " +
           "update and restart the MCP server if it doesn't.",
       };
@@ -148,6 +157,22 @@ internal static class SessionAccess
     "This Civil 3D session only accepts requests that carry its session key. The MCP server reads the key from the " +
     $"session file in {SessionsDirectory}; if this keeps happening, update and restart the MCP server, or turn the AI " +
     "connection off and on in Civil 3D.");
+
+  /// <summary>The session file's JSON: protocol, session number, host, port, process id, key, start time, plugin
+  /// version, and whether a key and a password are required.</summary>
+  private static string SessionFileText(byte[] key, int port, int sessionNumber) => new JsonObject
+  {
+    ["protocol"] = ProtocolVersion,
+    ["sessionNumber"] = sessionNumber,
+    ["host"] = "127.0.0.1",
+    ["port"] = port,
+    ["processId"] = Environment.ProcessId,
+    ["key"] = Convert.ToHexString(key).ToLowerInvariant(),
+    ["startedAtUtc"] = DateTimeOffset.UtcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+    ["pluginVersion"] = typeof(SessionAccess).Assembly.GetName().Version?.ToString(),
+    ["keyRequired"] = KeyRequired,
+    ["passwordRequired"] = SessionPassword.IsSet,
+  }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
 
   /// <summary>Removes session files whose Civil 3D process is gone (a crash or kill leaves them behind). Best effort.</summary>
   private static void RemoveStaleFiles()

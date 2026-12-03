@@ -10,7 +10,7 @@ import { ApplicationClientConnection, Civil3DRpcError } from "./SocketClient.js"
 import { createLogger } from "./logger.js";
 import { currentAbortSignal } from "./requestContext.js";
 import { withOutcome } from "./callOutcome.js";
-import { resolveTarget } from "./sessionRegistry.js";
+import { forgetGrant, resolveTarget } from "./sessionRegistry.js";
 
 const log = createLogger("ConnectionManager");
 
@@ -48,7 +48,7 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
   const target = resolveTarget();
   const CIVIL3D_HOST = target.host;
   const CIVIL3D_PORT = target.port;
-  const appClient = new ApplicationClientConnection(CIVIL3D_HOST, CIVIL3D_PORT, target.key);
+  const appClient = new ApplicationClientConnection(CIVIL3D_HOST, CIVIL3D_PORT, target.key, target.grant);
   const signal = currentAbortSignal();
   const cancellationError = new Civil3DRpcError(
     `Civil 3D command '${command}' was cancelled by the caller.`,
@@ -116,6 +116,8 @@ async function sendSingleCommand(command: string, params: unknown): Promise<any>
     return await appClient.sendCommand(command, params);
   } catch (error) {
     if (signal?.aborted) throw cancellationError;
+    // The session no longer accepts our grant (password changed, connection restarted): drop it so the AI unlocks again.
+    if (error instanceof Civil3DRpcError && error.code === "CIVIL3D.PASSWORD_REQUIRED") forgetGrant(target.key);
     throw error;
   } finally {
     signal?.removeEventListener("abort", cancel);

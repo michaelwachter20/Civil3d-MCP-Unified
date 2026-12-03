@@ -28,15 +28,36 @@ export interface Civil3DSession {
   passwordRequired?: boolean;
 }
 
-/** Where a call goes: host, port, and the key to send (undefined for an older plugin without sessions). */
+/** Where a call goes: host, port, the key to send (undefined for an older plugin without sessions), and the grant
+ * from unlocking a session that has a password (civil3d_session action=unlock). */
 export interface ConnectionTarget {
   host: string;
   port: number;
   key?: string;
+  grant?: string;
   sessionNumber?: number;
 }
 
 let chosenSessionNumber: number | undefined;
+
+/** Grants from unlocking password-protected sessions, by session key; in memory only, gone when the server stops. */
+const grants = new Map<string, string>();
+
+/** Keeps the grant a session gave after a right password, for every later call to that session. */
+export function rememberGrant(sessionKey: string, grant: string): void {
+  grants.set(sessionKey, grant);
+}
+
+/** Drops a session's grant (it answered CIVIL3D.PASSWORD_REQUIRED: the password changed or the connection restarted). */
+export function forgetGrant(sessionKey: string | undefined): void {
+  if (sessionKey) grants.delete(sessionKey);
+}
+
+/** Adds the stored grant of the target's session, if any. */
+function withGrant(target: ConnectionTarget): ConnectionTarget {
+  const grant = target.key ? grants.get(target.key) : undefined;
+  return grant ? { ...target, grant } : target;
+}
 
 /** The folder of the session files (CIVIL3D_SESSIONS_DIR, else %LOCALAPPDATA%\Civil3DMcpPlugin\sessions). */
 export function sessionsDirectory(): string {
@@ -102,6 +123,7 @@ export function describeSession(session: Civil3DSession) {
     startedAtUtc: session.startedAtUtc,
     pluginVersion: session.pluginVersion,
     passwordRequired: session.passwordRequired ?? false,
+    unlocked: grants.has(session.key),
     chosen: session.sessionNumber === chosenSessionNumber,
   };
 }
@@ -125,9 +147,10 @@ export function chosenSession(): number | undefined {
   return chosenSessionNumber;
 }
 
-/** Forgets the chosen session (tests). */
+/** Forgets the chosen session and every grant (tests). */
 export function resetChosenSession(): void {
   chosenSessionNumber = undefined;
+  grants.clear();
 }
 
 /**
@@ -135,6 +158,10 @@ export function resetChosenSession(): void {
  * chosen, and CIVIL3D.UNAVAILABLE when the chosen one has closed.
  */
 export function resolveTarget(): ConnectionTarget {
+  return withGrant(resolveSessionTarget());
+}
+
+function resolveSessionTarget(): ConnectionTarget {
   const forcedPort = process.env.CIVIL3D_PORT ? parseInt(process.env.CIVIL3D_PORT, 10) : undefined;
   const host = process.env.CIVIL3D_HOST ?? "localhost";
   const sessions = listSessions();

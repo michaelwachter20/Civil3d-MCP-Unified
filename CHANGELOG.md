@@ -12,6 +12,13 @@
   8080-8089 and is a numbered session, shown on the ribbon ("Session 2 - port 8081") and in `civil3d_health`. New
   `civil3d_session` (`list`, `use`): one session is used automatically; with several the call is refused, nothing
   sent, until the AI asks the user which. Approval tokens are bound to the session as well as the drawing.
+- **Optional password on the ribbon.** A **Password (optional)** panel: a text box (Enter sets it and empties the
+  box), **Password: ••••** with **Show/Hide**, and **Clear**. With a password set, an AI must unlock the session once
+  (`civil3d_session action=unlock`, plugin method `unlockSession`); the session answers a grant the server sends with
+  every later request. Five wrong tries block unlocking for a minute; changing or clearing the password, or turning the
+  connection off, revokes every grant. Kept encrypted for the Windows user (DPAPI). Without one, nothing changes.
+- **The command line shows AI activity**: `[AI] An AI assistant is working in this Civil 3D (session N).` after a
+  quiet spell, plus unlocks and wrong passwords.
 - **The local HTTP bridge is off by default** (`MCP_HTTP_ENABLED=true` starts it); nothing in the normal setup uses it.
 
 - **Long runs are safer** (ideas from a survey of other Civil 3D MCP servers, chiefly nezolder/civil3d-mcp-roslyn,

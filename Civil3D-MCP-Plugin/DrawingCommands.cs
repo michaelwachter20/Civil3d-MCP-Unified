@@ -67,6 +67,7 @@ public static class DrawingCommands
       ["sessionNumber"] = SessionAccess.SessionNumber,
       ["port"] = PluginRuntime.Port,
       ["protocol"] = SessionAccess.ProtocolVersion,
+      ["passwordRequired"] = SessionPassword.IsSet,
       ["mainThreadResponsive"] = responsive,
       ["note"] = responsive ? null : HealthNote(status),
       ["civil3dVersion"] = _lastVersion,
