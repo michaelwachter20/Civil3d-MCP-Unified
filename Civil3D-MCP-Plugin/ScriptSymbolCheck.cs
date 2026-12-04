@@ -115,12 +115,23 @@ internal static class ScriptSymbolCheck
     new("System.IO.Compression.ZipFileExtensions", null, "writing files"),
   };
 
-  /// <summary>Refuses a script with a name that resolves to something the sandbox blocks: the plugin's own internals and
-  /// blocking waits always, host-protection rules while host protection is on, read-only rules when
-  /// <paramref name="writeMode"/> is false (a query or a preview). Throws CIVIL3D.SANDBOX_VIOLATION naming the script
-  /// line and the name.</summary>
-  public static void Validate(Compilation compilation, bool writeMode)
+  /// <summary>
+  /// Method names that change Civil 3D data. Used with <see cref="RefuseCivilChange"/>: a query refuses them on every
+  /// Civil 3D type, a preview on Civil 3D sub-objects.
+  /// </summary>
+  private static readonly string[] CivilChangingVerbs =
   {
+    "Add", "Remove", "Clear", "Insert", "Set", "Delete", "Erase", "Swap", "Move", "Reverse", "Rebuild", "Create",
+    "Rename", "Import", "Join", "Merge", "Break", "Extend", "Trim", "Raise", "Lower", "Paste", "Update",
+  };
+
+  /// <summary>Refuses a script with a name that resolves to something the sandbox blocks: the plugin's own internals and
+  /// blocking waits always, host-protection rules while host protection is on, read-only rules in a query or a preview,
+  /// and Civil 3D changes that would get past the rollback (<see cref="RefuseCivilChange"/>). Throws
+  /// CIVIL3D.SANDBOX_VIOLATION naming the script line and the name.</summary>
+  public static void Validate(Compilation compilation, ScriptMode mode)
+  {
+    var writeMode = mode == ScriptMode.Write;
     foreach (var tree in compilation.SyntaxTrees)
     {
       var model = compilation.GetSemanticModel(tree);
@@ -144,9 +155,73 @@ internal static class ScriptSymbolCheck
         if (!writeMode)
         {
           Refuse(ReadOnly, typeName, member, name, "is not allowed in a query or a preview, which must keep nothing; use civil3d_execute (approval-gated) instead");
+          RefuseCivilChange(definition, typeName, symbol!, name, mode);
         }
       }
     }
+  }
+
+  /// <summary>
+  /// A Civil 3D change in a run that must keep nothing. Civil 3D applies edits to sub-objects (a profile's grade points
+  /// and segments: ProfilePVI, ProfilePVICollection, ProfileEntityCollection, none of them a DBObject) straight to the
+  /// drawing when their profile was opened for read, outside the transaction, so the rollback doesn't take them back
+  /// (seen live 2026-12-04 on 2027.1.1: a query added a grade point and changed another's elevation, and a preview added
+  /// one that its change list didn't even show; idea from medmonie/civil3d-mcp's live notes). A query refuses every
+  /// Civil 3D changing call and property assignment: it never needs one, and a whole object opened for read throws
+  /// anyway. A preview refuses them on sub-objects only: changes to a whole object opened for write roll back as they
+  /// should, so those still preview.
+  /// </summary>
+  private static void RefuseCivilChange(INamedTypeSymbol type, string typeName, ISymbol symbol, SimpleNameSyntax name, ScriptMode mode)
+  {
+    if (!typeName.StartsWith("Autodesk.Civil.", StringComparison.Ordinal)) return;
+    var changes = symbol switch
+    {
+      IMethodSymbol method => method.MethodKind is MethodKind.Ordinary or MethodKind.ReducedExtension
+        && CivilChangingVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal)),
+      IPropertySymbol or IFieldSymbol => IsAssignedTo(name),
+      _ => false,
+    };
+    if (!changes) return;
+    if (mode == ScriptMode.Preview && IsDatabaseObject(type)) return;
+    var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    var where = mode == ScriptMode.Preview
+      ? "a preview: Civil 3D applies changes to a profile's grade points and segments outside the transaction, so the preview could keep them. Run the change with civil3d_execute (approval-gated), with the profile opened ForWrite, and undo it if needed"
+      : "a query, which must keep nothing (Civil 3D applies some of these outside the transaction, so they would stay). Use civil3d_execute (approval-gated) instead";
+    throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+      $"Script line {line}: '{name.Identifier.Text}' ({typeName}) changes Civil 3D data, which is not allowed in {where}.");
+  }
+
+  /// <summary>Whether <paramref name="type"/> is an AutoCAD DBObject (a whole drawing object, which Civil 3D refuses to
+  /// change unless it is open for write), as opposed to a sub-object such as a grade point.</summary>
+  private static bool IsDatabaseObject(INamedTypeSymbol type)
+  {
+    for (var current = type; current != null; current = current.BaseType)
+    {
+      if (current.ToDisplayString() == "Autodesk.AutoCAD.DatabaseServices.DBObject") return true;
+    }
+
+    return false;
+  }
+
+  /// <summary>Whether <paramref name="name"/> is written to: the target of an assignment (=, +=, ..., also in an object
+  /// initializer) or of ++ / --.</summary>
+  private static bool IsAssignedTo(SimpleNameSyntax name)
+  {
+    SyntaxNode node = name;
+    while (node.Parent is MemberAccessExpressionSyntax access && access.Name == node
+      || node.Parent is MemberBindingExpressionSyntax
+      || node.Parent is ConditionalAccessExpressionSyntax conditional && conditional.WhenNotNull == node)
+    {
+      node = node.Parent!;
+    }
+
+    return node.Parent switch
+    {
+      Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment => assignment.Left == node,
+      PrefixUnaryExpressionSyntax prefix => prefix.OperatorToken.Text is "++" or "--",
+      PostfixUnaryExpressionSyntax postfix => postfix.OperatorToken.Text is "++" or "--",
+      _ => false,
+    };
   }
 
   /// <summary>Refuses any plugin type a script isn't meant to see (see <see cref="ScriptFacingPluginTypes"/>).</summary>

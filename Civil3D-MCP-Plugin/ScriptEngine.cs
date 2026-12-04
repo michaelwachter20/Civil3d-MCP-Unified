@@ -180,7 +180,7 @@ internal static class ScriptEngine
     }
 
     // On every call, cached or not: the same code can be allowed in a write and refused in a read.
-    ScriptSymbolCheck.Validate(compiled.Script.GetCompilation(), writeMode);
+    ScriptSymbolCheck.Validate(compiled.Script.GetCompilation(), mode);
     return compiled;
   }
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **From the review of medmonie/civil3d-mcp (noncommercial license: ideas only), each checked live on Civil 3D
+  2027.1.1:**
+  - **Read-only code could change profiles.** Civil 3D applies edits to a profile's grade points made through a
+    profile opened for read straight to the drawing, past the rollback: a `civil3d_query` added a grade point and
+    changed another's elevation, and a preview added one its change list didn't show. A query now refuses every Civil
+    3D call or property assignment that changes data, and a preview refuses changes to sub-objects such as grade
+    points and segments (changes to whole objects opened for write still preview, and roll back).
+  - **Sheet viewport scale** is read as people say it: 40 is 1" = 40' on an inch sheet of a feet drawing, 500 is 1:500
+    anywhere else (a metres drawing on a millimetre sheet was 1000 times too small). The answer's `scaleMeans` says
+    how it was read; a new viewport's default size follows the sheet's units.
+  - **The point window** isn't opened again for 30 s after "Don't allow"; the AI is told to ask in the chat.
+  - **Plugin and server versions:** `civil3d_health` shows the server's version and warns when the plugin in Civil 3D
+    is a different release; a request an older plugin doesn't know says to install the matching plugin.
+
 ## v3.1.0 — 2026-12-04
 
 Commands that ask you to click an object, or that open a settings dialog, can now run without your clicks. Update

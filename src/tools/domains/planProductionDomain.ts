@@ -44,6 +44,13 @@ const SheetDetailSchema = z.object({
   doNotPlot: z.boolean(),
 });
 
+/**
+ * What `scale` means on a sheet (PlanProductionCommands.ViewportScale): as people say it, read with the sheet's paper
+ * units and the drawing's units. It used to be 1/scale whatever the units, so 1:500 on a metric sheet was 1000 times
+ * too small (from medmonie/civil3d-mcp's notes, 2026-12-04).
+ */
+const SCALE_NOTE = "The scale as people say it: 40 for 1\" = 40' (a feet drawing on an inch sheet), 500 for 1:500 (any other drawing and sheet, e.g. metres on a millimetre sheet). The answer's scaleMeans says how it was read.";
+
 const GenericPlanProductionResponseSchema = z.object({}).passthrough();
 
 /**
@@ -83,7 +90,7 @@ const canonicalPlanProductionInputShape = {
   centerY: z.number().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
-  scale: z.number().optional(),
+  scale: z.number().optional().describe(SCALE_NOTE),
   station: z.number().optional().describe("sheet_view_create with alignmentName: the station to centre the viewport on (default the middle)."),
   rotateToAlignment: z.boolean().optional().describe("sheet_view_create with alignmentName: twist the view so the alignment runs left to right (default true)."),
   viewportHandle: z.string().optional(),
@@ -169,7 +176,7 @@ const SheetViewCreateArgsSchema = z.object({
   centerY: z.number().optional(),
   width: z.number().optional(),
   height: z.number().optional(),
-  scale: z.number().optional(),
+  scale: z.number().optional().describe(SCALE_NOTE),
   alignmentName: z.string().optional(),
   station: z.number().optional(),
   rotateToAlignment: z.boolean().optional(),
@@ -185,7 +192,7 @@ const SheetViewSetScaleArgsSchema = z.object({
   action: z.literal("sheet_view_set_scale"),
   layoutName: z.string(),
   viewportHandle: z.string().optional(),
-  scale: z.number().positive(),
+  scale: z.number().positive().describe(SCALE_NOTE),
 });
 
 const SheetPublishPdfArgsSchema = z.object({
@@ -382,7 +389,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_view_set_scale: {
       action: "sheet_view_set_scale",
       inputSchema: SheetViewSetScaleArgsSchema,
-      responseSchema: z.object({ handle: z.string(), scale: z.number(), updated: z.boolean() }),
+      responseSchema: z.object({ handle: z.string(), scale: z.number(), scaleMeans: z.string().optional(), updated: z.boolean() }),
       capabilities: ["edit"],
       requiresActiveDrawing: true,
       safeForRetry: false,
@@ -580,7 +587,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         centerY: z.number().optional(),
         width: z.number().optional(),
         height: z.number().optional(),
-        scale: z.number().optional(),
+        scale: z.number().optional().describe(SCALE_NOTE),
       },
       supportedActions: ["sheet_view_create"],
       resolveAction: (rawArgs) => ({
@@ -604,7 +611,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         layoutName: z.string(),
         viewportHandle: z.string().optional(),
-        scale: z.number().positive(),
+        scale: z.number().positive().describe(SCALE_NOTE),
       },
       supportedActions: ["sheet_view_set_scale"],
       resolveAction: (rawArgs) => ({

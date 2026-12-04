@@ -156,12 +156,33 @@ approves, test, commit, then delete the clone.
   - swapped roundabout offsets
   - culvert size match
 
+### medmonie/civil3d-mcp - done 2026-12-04 (noncommercial license: ideas only)
+
+- <https://github.com/medmonie/civil3d-mcp>, **PolyForm Noncommercial 1.0.0** (commercial use needs the author's
+  permission), so nothing was copied: ideas only, written fresh. Reviewed at commit 36a345e (2026-12-02, v0.27.0,
+  Civil 3D 2024/2025/2027). Python MCP server over TCP to a C# plugin: one tool, reads and edits sent as one
+  transaction per batch, a Yes/No window per drawing before the first edit, SewerGEMS / WaterGEMS import, plan and
+  profile sheets from an office template. No C# execution.
+- **Fixed in ours, each checked live on Civil 3D 2027.1.1:**
+  - **Grade points past the rollback.** Their notes said PVI edits survive a rolled-back transaction. Ours: a
+    read-only `civil3d_query` added a grade point and changed another's elevation, and a preview through a profile
+    opened for read added one its change list didn't show. The sandbox now refuses Civil 3D changes in a query, and
+    sub-object changes (grade points, segments) in a preview (`ScriptSymbolCheck.RefuseCivilChange`).
+  - **Sheet viewport scale** was 1/scale whatever the units (1:500 on a metric sheet came out 1000 times too small)
+    and never explained; now read as people say it from the sheet's and the drawing's units, and described.
+  - **The point window** opened again at once when the AI retried after "Don't allow"; now a 30 s pause.
+  - **An older plugin than the server** answered "not implemented yet"; health now compares the versions and the
+    error says to install the matching plugin.
+- **Not taken yet:** pipe network topology check, cover sampled along the whole pipe, a progress heartbeat with the
+  plugin's stage, plan and profile sheets from a template layout. Doable case by case with `civil3d_query` until then.
+- **Not better:** the per-drawing grant (our permissions are finer), the batch edit model, 2024/2025 builds.
+- Still to check live: viewport changes on a layout that isn't the current tab (their notes say they can be lost).
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-6. medmonie/civil3d-mcp (no clear license: ideas only) - plan and profile sheets, SewerGEMS import, confirm window
 7. LuiccianDev/autocad-mcp (Apache-2.0) - .NET 10 gateway for AutoCAD 2027 and Civil 3D, plotting
 8. bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad (Apache-2.0) - AutoCAD 2022-2027 gateway, response budgets
 9. ed-fos/autocad-mcp (Apache-2.0) - AutoCAD 2027 in-process add-in, 150+ tools

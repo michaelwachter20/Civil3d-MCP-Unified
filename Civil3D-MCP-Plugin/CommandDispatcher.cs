@@ -352,7 +352,11 @@ public static class CommandDispatcher
       "importStm" => StmCommands.ImportStmAsync(parameters),
       "openStormSanitaryAnalysis" => StmCommands.OpenStormSanitaryAnalysisAsync(parameters),
       "listSsaCapabilities" => StmCommands.ListSsaCapabilitiesAsync(),
-      _ => throw new JsonRpcDispatchException("CIVIL3D.METHOD_NOT_FOUND", $"Plugin method '{method}' is not implemented yet."),
+      // Only an older plugin than the server gets here (manifest_dispatcher_parity.test.ts keeps them in step), so
+      // say so rather than "not implemented yet", which read as a missing feature (2026-12-04).
+      _ => throw new JsonRpcDispatchException("CIVIL3D.METHOD_NOT_FOUND",
+        $"Plugin method '{method}' isn't in this plugin (version {typeof(CommandDispatcher).Assembly.GetName().Version?.ToString(3) ?? "unknown"}). " +
+        "The MCP server is probably newer: install the plugin that came with it (close Civil 3D first), then start Civil 3D again."),
     };
   }
 }

@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import { knowledgeStatus } from "../knowledgeBase.js";
+import { APP_VERSION } from "../../version.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const HealthResponseSchema = z.object({
@@ -22,6 +23,9 @@ const HealthResponseSchema = z.object({
   aiPermissions: z.object({}).passthrough().optional(),
   civil3dVersion: z.string().optional(),
   pluginVersion: z.string().optional(),
+  /** Added by the server: its own version, and a warning when the plugin in Civil 3D is a different one. */
+  serverVersion: z.string().optional(),
+  versionWarning: z.string().optional(),
   drawingLoaded: z.boolean(),
   operationInProgress: z.boolean(),
   currentOperation: z.string().nullable(),
@@ -60,6 +64,23 @@ const HealthResponseSchema = z.object({
   // Fields the plugin adds later pass through instead of vanishing, as aiPermissions and passwordRequired did.
 }).passthrough();
 
+/**
+ * A warning when the plugin in Civil 3D ("3.1.0.0") and this server ("3.1.0") are different releases, else undefined.
+ * An older plugin answered a newer request "not implemented yet", which looked like a missing feature rather than an
+ * update to install (2026-12-04, from medmonie/civil3d-mcp's notes). Only major.minor.patch are compared.
+ */
+export function pluginVersionWarning(pluginVersion: unknown, serverVersion: string = APP_VERSION): string | undefined {
+  if (typeof pluginVersion !== "string" || !pluginVersion.trim()) return undefined;
+  const release = (value: string) => value.trim().split(/[+-]/)[0].split(".").slice(0, 3).map((part) => Number.parseInt(part, 10) || 0);
+  const plugin = release(pluginVersion);
+  const server = release(serverVersion);
+  if (plugin.every((part, index) => part === server[index])) return undefined;
+  const older = (plugin[0] - server[0] || plugin[1] - server[1] || plugin[2] - server[2]) < 0;
+  return `The plugin in Civil 3D is ${plugin.join(".")} and this MCP server is ${server.join(".")}. ` + (older
+    ? "Install the plugin that came with this server (close Civil 3D first, run Install-Civil3DPlugin.cmd), then start Civil 3D again; until then newer requests are refused."
+    : "Update the MCP server to the plugin's release (install the same release's server or .mcpb) and restart the AI app.");
+}
+
 export const PLUGIN_DOMAIN_DEFINITION: DomainToolDefinition = {
   domain: "plugin",
   actions: {
@@ -88,7 +109,9 @@ export const PLUGIN_DOMAIN_DEFINITION: DomainToolDefinition = {
         } catch {
           // The health check never fails on the knowledge folders.
         }
-        return health && typeof health === "object" && knowledge ? { ...health, knowledge } : health;
+        if (!health || typeof health !== "object") return health;
+        const versionWarning = pluginVersionWarning((health as { pluginVersion?: unknown }).pluginVersion);
+        return { ...health, serverVersion: APP_VERSION, ...(versionWarning ? { versionWarning } : {}), ...(knowledge ? { knowledge } : {}) };
       },
     },
   },

@@ -298,9 +298,10 @@ public static class PlanProductionCommands
 
   /// <summary>
   /// createSheetView (changes the drawing, one undo step): adds a viewport to layout <c>layoutName</c> (required) at
-  /// <c>centerX</c>/<c>centerY</c> (paper units, default 0,0), <c>width</c> x <c>height</c> (default 8 x 6), aimed at
-  /// the middle of the model extents. <c>scale</c> (optional) is the drawing scale denominator, e.g. 40 for 1"=40'
-  /// (CustomScale = 1/scale); without it the whole model fits. <c>viewName</c> (optional) recentres it on a named view
+  /// <c>centerX</c>/<c>centerY</c> (paper units, default 0,0), <c>width</c> x <c>height</c> (default 8 x 6 on an inch
+  /// sheet, 200 x 150 on a millimetre one), aimed at the middle of the model extents. <c>scale</c> (optional) is the
+  /// scale as people say it (<see cref="ViewportScale"/>: 40 for 1"=40' on an inch sheet of a feet drawing, 500 for
+  /// 1:500 otherwise); without it the whole model fits. <c>viewName</c> (optional) recentres it on a named view
   /// and is ignored when there is no such view. With <c>alignmentName</c> it is centred instead on <c>station</c>
   /// (default the middle) of that alignment and, unless <c>rotateToAlignment</c> is false, twisted so the alignment
   /// runs left to right there; without a scale the alignment's length fits across. The viewport is turned on even
@@ -314,8 +315,8 @@ public static class PlanProductionCommands
     var viewName = PluginRuntime.GetOptionalString(parameters, "viewName");
     var centerX = PluginRuntime.GetOptionalDouble(parameters, "centerX") ?? 0.0;
     var centerY = PluginRuntime.GetOptionalDouble(parameters, "centerY") ?? 0.0;
-    var width = PluginRuntime.GetOptionalDouble(parameters, "width") ?? 8.0;
-    var height = PluginRuntime.GetOptionalDouble(parameters, "height") ?? 6.0;
+    var widthGiven = PluginRuntime.GetOptionalDouble(parameters, "width");
+    var heightGiven = PluginRuntime.GetOptionalDouble(parameters, "height");
     var scale = PluginRuntime.GetOptionalDouble(parameters, "scale");
     var alignmentName = PluginRuntime.GetOptionalString(parameters, "alignmentName");
     var station = PluginRuntime.GetOptionalDouble(parameters, "station");
@@ -333,17 +334,20 @@ public static class PlanProductionCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "A viewport goes on a layout tab, not on Model.");
       }
 
-      // Create viewport in paper space
+      // The default size is in the sheet's own units: 8 x 6 was 8 x 6 millimetres on a metric sheet.
+      var millimetreSheet = layout.PlotPaperUnits == PlotPaperUnit.Millimeters;
       var viewport = new Viewport
       {
         CenterPoint = new Point3d(centerX, centerY, 0),
-        Width = width,
-        Height = height,
+        Width = widthGiven ?? (millimetreSheet ? 200.0 : 8.0),
+        Height = heightGiven ?? (millimetreSheet ? 150.0 : 6.0),
       };
 
+      (double CustomScale, string Means)? scaleSet = null;
       if (scale.HasValue)
       {
-        viewport.CustomScale = 1.0 / scale.Value;
+        scaleSet = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale.Value);
+        viewport.CustomScale = scaleSet.Value.CustomScale;
       }
 
       var layoutBlock = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId, OpenMode.ForWrite);
@@ -374,7 +378,7 @@ public static class PlanProductionCommands
         viewport.TwistAngle = twist;
         if (!scale.HasValue)
         {
-          viewport.ViewHeight = Math.Max(alignment.Length * 1.05 * height / width, 1e-6);
+          viewport.ViewHeight = Math.Max(alignment.Length * 1.05 * viewport.Height / viewport.Width, 1e-6);
         }
 
         along = new Dictionary<string, object?>
@@ -395,7 +399,7 @@ public static class PlanProductionCommands
         viewport.ViewCenter = new Point2d(model.MinPoint.X + modelWidth / 2, model.MinPoint.Y + modelHeight / 2);
         if (!scale.HasValue)
         {
-          viewport.ViewHeight = Math.Max(modelHeight, modelWidth * height / width) * 1.05;
+          viewport.ViewHeight = Math.Max(modelHeight, modelWidth * viewport.Height / viewport.Width) * 1.05;
         }
       }
 
@@ -410,6 +414,7 @@ public static class PlanProductionCommands
         ["handle"] = viewport.Handle.ToString(),
         ["layoutName"] = layoutName,
         ["scale"] = scale,
+        ["scaleMeans"] = scaleSet?.Means,
         ["created"] = true,
         ["on"] = turnedOn,
         ["alongAlignment"] = along,
@@ -422,8 +427,8 @@ public static class PlanProductionCommands
   // setSheetViewScale
   // -------------------------------------------------------------------------
 
-  /// <summary>setSheetViewScale (changes the drawing, one undo step): sets CustomScale = 1/<c>scale</c> (required,
-  /// above 0: the drawing scale denominator, e.g. 40 for 1"=40') on the model viewport <c>viewportHandle</c> of layout
+  /// <summary>setSheetViewScale (changes the drawing, one undo step): sets the viewport's scale from <c>scale</c>
+  /// (required, above 0; as people say it, see <see cref="ViewportScale"/>) on the model viewport <c>viewportHandle</c> of layout
   /// <c>layoutName</c> (required). Without a handle the layout's only model viewport is used; with several, none, a
   /// handle that matches none of them, or the layout's own paper-space viewport, it refuses (see
   /// <see cref="FindViewport"/>). Returns handle, scale and updated. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown
@@ -442,12 +447,14 @@ public static class PlanProductionCommands
 
       viewport.UpgradeOpen();
       // Setting this makes the scale custom by itself; setting StandardScale to CustomScale as well is refused.
-      viewport.CustomScale = 1.0 / scale;
+      var (customScale, means) = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale);
+      viewport.CustomScale = customScale;
 
       return new Dictionary<string, object?>
       {
         ["handle"] = viewport.Handle.ToString(),
         ["scale"] = scale,
+        ["scaleMeans"] = means,
         ["updated"] = true,
       };
     });
@@ -660,8 +667,8 @@ public static class PlanProductionCommands
       + $" Nothing was changed. {DescribeViewports(layout, modelViewports)}");
   }
 
-  /// <summary>The layout's model viewports for an error message: handle, centre and size in paper units, and scale
-  /// as its denominator (1/CustomScale).</summary>
+  /// <summary>The layout's model viewports for an error message: handle, centre and size in paper units, and the
+  /// viewport's own scale (CustomScale: sheet units per drawing unit, whatever the units).</summary>
   private static string DescribeViewports(Layout layout, IReadOnlyCollection<Viewport> viewports)
   {
     if (viewports.Count == 0)
@@ -671,19 +678,48 @@ public static class PlanProductionCommands
 
     var invariant = System.Globalization.CultureInfo.InvariantCulture;
     return $"Model viewports on '{layout.LayoutName}': " + string.Join("; ", viewports.Select(vp => string.Format(invariant,
-      "handle {0} at ({1:0.##}, {2:0.##}), {3:0.##} x {4:0.##}, scale {5}",
+      "handle {0} at ({1:0.##}, {2:0.##}), {3:0.##} x {4:0.##}, {5} sheet units per drawing unit",
       vp.Handle, vp.CenterPoint.X, vp.CenterPoint.Y, vp.Width, vp.Height,
-      vp.CustomScale > 0 ? (1.0 / vp.CustomScale).ToString("0.###", invariant) : "unknown"))) + ".";
+      vp.CustomScale > 0 ? vp.CustomScale.ToString("0.######", invariant) : "unknown"))) + ".";
   }
 
-  /// <summary>CIVIL3D.INVALID_INPUT unless <paramref name="scale"/> (a drawing scale denominator, CustomScale =
-  /// 1/scale) is a finite number above 0.</summary>
+  /// <summary>
+  /// The viewport's CustomScale (paper units per drawing unit) for a scale as people say it, and what it means.
+  /// A feet drawing on an inch sheet uses engineering scales: 40 is 1" = 40' (1/40). Everything else is a ratio: 500 is
+  /// 1:500, so a metres drawing on a millimetre sheet gets 1000/500 = 2, a millimetre drawing 1/500. 2026-12-04 (from
+  /// medmonie/civil3d-mcp's notes): it was always 1/scale, so 1:500 on a metric sheet came out 0.002, 1000 times too small.
+  /// Units it can't size (pixels, unusual drawing units) keep 1/scale.
+  /// </summary>
+  internal static (double CustomScale, string Means) ViewportScale(string drawingUnits, PlotPaperUnit paperUnits, double scale)
+  {
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    double? drawingUnitMm = drawingUnits switch
+    {
+      "Feet" => 304.8, "USSurveyFeet" => 1200.0 / 3937.0 * 1000.0, "Inches" => 25.4, "Meters" => 1000.0,
+      "Millimeters" => 1.0, "Centimeters" => 10.0, "Decimeters" => 100.0, _ => null,
+    };
+    double? paperUnitMm = paperUnits switch { PlotPaperUnit.Inches => 25.4, PlotPaperUnit.Millimeters => 1.0, _ => null };
+    if (drawingUnits is "Feet" or "USSurveyFeet" && paperUnits == PlotPaperUnit.Inches)
+    {
+      return (1.0 / scale, string.Format(invariant, "1\" = {0:0.###}'", scale));
+    }
+
+    if (drawingUnitMm is { } drawing && paperUnitMm is { } paper)
+    {
+      return (drawing / paper / scale, string.Format(invariant, "1:{0:0.###}", scale));
+    }
+
+    return (1.0 / scale, string.Format(invariant, "1 sheet unit = {0:0.###} drawing units (units not recognised)", scale));
+  }
+
+  /// <summary>CIVIL3D.INVALID_INPUT unless <paramref name="scale"/> (the scale as people say it, see
+  /// <see cref="ViewportScale"/>) is a finite number above 0.</summary>
   private static void RequireScale(double scale)
   {
     if (!(scale > 0) || double.IsInfinity(scale))
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-        $"scale must be the drawing scale's denominator, a number above 0 (e.g. 40 for 1\"=40'), not {scale}. Nothing was changed.");
+        $"scale must be a number above 0: 40 for 1\"=40' on an inch sheet of a feet drawing, 500 for 1:500 otherwise; not {scale}. Nothing was changed.");
     }
   }
 

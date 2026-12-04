@@ -34,6 +34,15 @@ public static class PointCreationGate
   /// <summary>Seconds the window waits before counting as "Don't allow"; below the common 60 s client limit.</summary>
   public const int TimeoutSeconds = 50;
 
+  /// <summary>
+  /// Seconds after a "Don't allow" (or no answer) during which another request is refused without opening the window.
+  /// An AI that simply retried reopened it at once, so the user had to say no again (2026-12-04, from
+  /// medmonie/civil3d-mcp's notes). Long enough to stop a retry loop, short enough that "yes, try again" in the chat works.
+  /// </summary>
+  public const int DeclinedPauseSeconds = 30;
+
+  private static DateTime _lastDeclinedUtc = DateTime.MinValue;
+
   /// <summary>True when <paramref name="code"/> (a script) makes COGO points (PointCreationRules).</summary>
   public static bool ScriptAddsPoints(string code) => PointCreationRules.ScriptAddsPoints(code);
 
@@ -99,9 +108,18 @@ public static class PointCreationGate
         "civil3d_point action import_file (Civil 3D's own importer).");
     }
 
+    var sinceNo = DateTime.UtcNow - _lastDeclinedUtc;
+    if (sinceNo < TimeSpan.FromSeconds(DeclinedPauseSeconds))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.USER_DECLINED",
+        $"The user said no to making points {sinceNo.TotalSeconds:0} s ago, so Civil 3D didn't ask again: {what.TrimEnd('.')}. Nothing " +
+        $"was changed. Ask the user in the chat whether they want the points; if they do, try again after {DeclinedPauseSeconds} s from their no.");
+    }
+
     var allowed = await CivilExecution.OnMainThreadAsync(() => Task.FromResult(Ask(what, details, action)));
     if (!allowed)
     {
+      _lastDeclinedUtc = DateTime.UtcNow;
       throw new JsonRpcDispatchException("CIVIL3D.USER_DECLINED",
         $"The user didn't allow it in Civil 3D (said no, or didn't answer within {TimeoutSeconds} s): {what.TrimEnd('.')}. Nothing " +
         "was changed. For points from a file use civil3d_point action import_file (Civil 3D's own importer).");

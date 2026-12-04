@@ -615,6 +615,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "Protected action: call civil3d_preview_action, then civil3d_request_approval, then retry with approvalToken " +
         "(not needed with preview: true, which runs the code and rolls it all back). The answer's changes block lists what the " +
         "run added, modified and erased, read back from the drawing, so check it instead of trusting the script's own report. " +
+        "Open what you change for write (Get<T>(id, OpenMode.ForWrite)): Civil 3D applies edits to a profile's grade points and segments made through a profile opened for read outside the transaction, so they are missing from the changes block and a preview can't take them back (previews refuse them). " +
         "Inspect first with civil3d_query, and validate tricky code with civil3d_script action=compile. " +
         "If the task will repeat, save it with civil3d_script action=save. " + SCRIPT_GLOBALS_HELP,
       inputShape: {
@@ -634,7 +635,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_query",
       displayName: "Civil 3D Query C#",
       description:
-        "Runs READ-ONLY C# code inside Civil 3D (transaction always rolled back; commands, saves, commits and file writes are blocked). " +
+        "Runs READ-ONLY C# code inside Civil 3D (transaction always rolled back; commands, saves, commits, file writes and Civil 3D calls or property assignments that change data are blocked). " +
         "No approval needed — use it freely to inspect drawings, find objects, and compute values. " + CHECK_EXISTING_FIRST + " " + SCRIPT_GLOBALS_HELP,
       inputShape: {
         code: z.string().min(1).describe("C# script body. End with `return ...;`."),

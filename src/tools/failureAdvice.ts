@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { cachedRelease, lessonsRelevantTo } from "./knowledgeBase.js";
+import { APP_VERSION } from "../version.js";
 
 const REMEMBER_MS = 30 * 60 * 1000;
 const MAX_REMEMBERED = 500;
@@ -81,6 +82,15 @@ export async function adviseOnFailure(
   if (TRANSIENT.has(code) || /failed to connect/i.test(message)) {
     // About Civil 3D's state, not the call: no lessons.
     return { note: "This failure is about Civil 3D's state, not the call: trying again once Civil 3D is free can work." };
+  }
+
+  // The plugin in Civil 3D doesn't know a request this server sends: it is an older release (the manifest parity test
+  // keeps every request this server sends in the dispatcher of its own release).
+  if (code === "CIVIL3D.METHOD_NOT_FOUND" && /^Plugin method '/.test(message)) {
+    return {
+      note: `This MCP server is ${APP_VERSION}; the plugin in Civil 3D is older and doesn't know this request. Install the plugin ` +
+        "that came with this server (close Civil 3D first), then start Civil 3D again. civil3d_health shows both versions.",
+    };
   }
 
   const advice: FailureAdvice = {};
