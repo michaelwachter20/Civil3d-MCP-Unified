@@ -81,6 +81,10 @@ const SurfaceDetailResponseSchema = z.object({
   isReference: z.boolean(),
   dependentAlignments: z.array(z.string()),
   dependentCorridors: z.array(z.string()),
+  // Surfaces that paste this one in (getSurface sends them; they were dropped here). Volume surfaces and sample line
+  // groups aren't checked: reading what they use needs them open for write, which crashed Civil 3D in a read.
+  dependentSurfaces: z.array(z.string()).optional(),
+  dependentSampleLineGroups: z.array(z.string()).optional(),
 });
 
 const SurfaceElevationResponseSchema = z.object({
