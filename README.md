@@ -755,8 +755,10 @@ the assistant asks before saving, changing or removing any of it.
 | | **Job Lessons**: lessons for this job only, one Markdown document per topic | `projects\<job>\Job Lessons\` | `civil3d_project_notes action=lessons / lesson_read / lesson_write` |
 | Every job | **Good practices**: engineering and company practice ("storm pipe minimum slope is 0.5%") | `practices.json` | `civil3d_practices` |
 
-- **Every new chat starts informed**: your preferences, the good practices and the list of your skills go with the
-  server's instructions, and the assistant first reads the built-in `working_safely_in_civil3d` skill.
+- **Every new chat starts informed**: the server's instructions tell the assistant to read the built-in
+  `working_safely_in_civil3d` skill first, and that skill's answer brings your preferences, the good practices and
+  the list of your skills. (They used to be in the instructions themselves, but Claude Code keeps only the first 4,096
+  characters of those.)
 - **Know-how stays general.** Preferences, lessons, skills, scripts and practices are refused when they name a job,
   a drawing file, an absolute or network path, or a folder in your profile; facts about a job go in its project
   notes. The check finds names and paths, not meaning, so read what the assistant wants to save before you say yes.

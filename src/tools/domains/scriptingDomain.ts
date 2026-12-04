@@ -15,6 +15,7 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 import {
   appendVersionSection, listSkills, readSkill, retireSkill, searchSkills, writeSkill, type SkillParameter,
 } from "../skillsLibrary.js";
+import { BRIEFING_SKILL, knowledgeBriefing } from "../knowledgeBriefing.js";
 import {
   addPreference, currentRelease, lessonsRelevantTo, listPreferences, preferencesFile, recordLesson, removeLesson,
   removePreference, searchLessons, updatePreference,
@@ -356,7 +357,10 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         const release = await currentRelease();
         const skill = readSkill(args.skillName as string, release);
         const lessons = lessonsRelevantTo(`${skill.name} ${skill.content}`, release);
-        return lessons.length ? { ...skill, relatedLessons: lessons } : skill;
+        // The safety skill, read first in every chat, brings the user's preferences, practices and own skills: they
+        // were cut off the end of the server instructions (knowledgeBriefing.ts).
+        const briefing = skill.name === BRIEFING_SKILL ? knowledgeBriefing() : "";
+        return { ...skill, ...(briefing ? { forThisUser: briefing } : {}), ...(lessons.length ? { relatedLessons: lessons } : {}) };
       },
     },
     // Learning actions only change the user's knowledge-base files (never the drawing), so they don't use the

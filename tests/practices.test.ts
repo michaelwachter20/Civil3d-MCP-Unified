@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addPractice, describePractices, listPractices, practicesFile, removePractice, searchPractices, updatePractice } from "../src/tools/practices.js";
 import { invalidateJobIndex } from "../src/tools/projectDb.js";
-import { buildServerInstructions, SERVER_INSTRUCTIONS } from "../src/serverInstructions.js";
+import { SERVER_INSTRUCTIONS } from "../src/serverInstructions.js";
+import { knowledgeBriefing } from "../src/tools/knowledgeBriefing.js";
 import { hasApprovalRisk } from "../src/tools/approvalPolicy.js";
 import { SCRIPTING_DOMAIN_DEFINITION } from "../src/tools/domains/scriptingDomain.js";
 
@@ -84,7 +85,7 @@ describe("good practices shared by the suite (practices.json)", () => {
     writeFileSync(practicesFile(), "{ not json");
     await expect(addPractice("Anything.")).rejects.toThrow(/doesn't parse/);
     expect(raw()).toBe("{ not json");
-    expect(buildServerInstructions()).not.toMatch(/Good practices/);
+    expect(knowledgeBriefing()).not.toMatch(/Good practices/);
   });
 
   it("starts the file when there is none", async () => {
@@ -103,10 +104,10 @@ describe("good practices shared by the suite (practices.json)", () => {
     expect((await addPractice("Storm pipe maximum velocity is 10 ft/s.")).action).toBe("added");
   });
 
-  it("shows current practices to the AI next to the preferences", async () => {
+  it("shows current practices to the AI next to the preferences (with the safety skill)", async () => {
     writeFileSync(join(root, "preferences.json"), JSON.stringify({ preferences: [{ id: "pref-1", rule: "Plot at 1\" = 30'.", added: "2026-10-20T12:00:00.000Z" }] }));
     await removePractice("practice-1");
-    const instructions = buildServerInstructions();
+    const instructions = knowledgeBriefing();
     expect(instructions).toMatch(/standing preferences[\s\S]*\[pref-1\][\s\S]*Good practices shared by the suite[^\n]*\n- \[practice-2\] Label structures MH-n/);
     expect(instructions).not.toContain("practice-1");
     expect(SERVER_INSTRUCTIONS).toMatch(/three kinds/);

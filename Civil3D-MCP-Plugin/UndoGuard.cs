@@ -35,6 +35,7 @@ internal static class UndoGuard
     public int OurQueuedUndos;                // UNDO commands we queued that haven't started yet
     public DateTime LastAiEndUtc;             // when the last AI run or queued UNDO ended
     public long UserEdits;                    // the user's own changes to drawing content (UserEditCount)
+    public Database? Watched;                 // the database whose events are hooked, held so it isn't collected
   }
 
   // Commands that are part of the AI's own runs (command context itself, undo grouping) or not drawing work.
@@ -77,6 +78,10 @@ internal static class UndoGuard
       document.CommandCancelled += (_, e) => OnCommandEnd(state, e.GlobalCommandName);
       document.CommandFailed += (_, e) => OnCommandEnd(state, e.GlobalCommandName);
       var database = document.Database;
+      // Held for as long as the drawing is open: the events below are subscribed on this managed object, and if it
+      // were collected they could stop firing, so user edits would no longer be counted and approval tokens would
+      // again survive them (2026-12-04, from the review of bimwright/dwg-mcp).
+      state.Watched = database;
       database.ObjectAppended += (_, e) => OnDatabaseChange(state, e.DBObject);
       database.ObjectModified += (_, e) => OnDatabaseChange(state, e.DBObject);
       database.ObjectErased += (_, e) => OnDatabaseChange(state, e.DBObject);

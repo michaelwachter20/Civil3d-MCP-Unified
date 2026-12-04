@@ -204,12 +204,36 @@ approves, test, commit, then delete the clone.
 - **Not better:** Edit Guard, fire-and-forget command strings, AutoLISP, signed page cursors, screen-copy screenshots,
   drawn title blocks, ISO-only paper, older DWG versions, its Civil 3D tools.
 
+### bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad - done 2026-12-04
+
+- <https://github.com/bimwright/dwg-mcp>, Apache-2.0, reviewed at commit 6409dd4 (2026-12-02, v2.5.2), and
+  <https://github.com/desarrolloteambimcivil/tbc_mcp_autocad>, Apache-2.0, a declared fork of it (NOTICE; forked at
+  dwg-mcp 2.1.1, reviewed at commit 3e011b8, v2.2.0) that adds readable text and lets Civil 3D load the bundle. Code
+  may be reused with the copyright line; nothing was copied this time. .NET MCP server over TCP or a named pipe to a
+  plugin built for AutoCAD 2022-2027; 54-78 tools of plain AutoCAD, no Civil 3D objects.
+- **Fixed in ours:**
+  - **Claude Code cut our server instructions at 4,096 characters** (seen live: they were 5,060 before the user's
+    preferences and 13,000 with them, so the REFERENCE ONLY and keep-it-general rules, the preferences, practices
+    and skill list never reached the AI). The instructions are now the core rules (about 2.6 KB, 3,900 at most, in a
+    test); the user's preferences, practices and own skills come in `forThisUser` with the
+    `working_safely_in_civil3d` skill, which the instructions say to read first.
+  - **A big key-value map in an answer** (a result keyed by layer or handle) couldn't be cut, so the last resort
+    blanked every value, a write's `success` and `verified` included. Maps of 8 keys or more are halved like lists
+    (cutLists `kind: "map"`), the last resort keeps small values, and `civil3d_report` pages a map by entry.
+  - **UndoGuard** now holds the database whose events it counts, so the user-edit count behind approvals can't stop
+    when the managed object is collected.
+- **Not taken:** Roslyn in its own load context (Civil 3D 2027 ships Roslyn 4.10, we load 5.0; scripts have compiled
+  all day on 2027.1.1, so only if that ever fails; their IsolatedScriptRuntime is a good base). For later: a findings
+  window with clickable objects (AcadEntityNavigator), a stale-report note, "did you mean" for argument names, the
+  drawing window of every view picture.
+- **Not better:** target binding, signed cursors, disk spill of big answers, change history in SQLite, atomic batches,
+  ToolBaker, toasts, older AutoCAD years, text translation, plain-AutoCAD tools.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-8. bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad (Apache-2.0) - AutoCAD 2022-2027 gateway, response budgets
 9. ed-fos/autocad-mcp (Apache-2.0) - AutoCAD 2027 in-process add-in, 150+ tools
 10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations
 11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),

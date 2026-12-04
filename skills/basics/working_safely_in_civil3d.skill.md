@@ -9,6 +9,9 @@ parameters: []
 
 > Verified on Civil 3D 2027.
 
+When this skill is read, its answer also carries `forThisUser`: the user's standing preferences, the suite's good
+practices and the user's own skills. Follow them as you follow this skill; they aren't in the server instructions.
+
 ## Before you touch anything
 
 - The user must turn the AI connection on in Civil 3D (ribbon **Civil 3D MCP → AI Connection**, or `C3DMCPSTART`).

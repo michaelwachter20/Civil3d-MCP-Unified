@@ -16,7 +16,7 @@ const ReportListArgs = z.object({ action: z.literal("list") });
 const ReportPageArgs = z.object({
   action: z.literal("page"),
   uri: z.string().min(1).describe("The answer's resourceUri (civil3d://reports/...) or just its id."),
-  path: z.string().optional().describe("JSON pointer to the list to page, as the answer's cutLists name it (e.g. /samples or /networks/0/pipes); the whole answer when left out."),
+  path: z.string().optional().describe("JSON pointer to the list or map to page, as the answer's cutLists name it (e.g. /samples, /networks/0/pipes or /result/byLayer); the whole answer when left out."),
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().positive().max(MAX_PAGE).optional(),
 });
@@ -47,7 +47,7 @@ function describeKeys(value: object): Array<{ key: string; kind: string; length?
     : { key, kind: item === null ? "null" : typeof item });
 }
 
-/** One page of the list at `path` of kept answer `uri`. */
+/** One page of the list (items) or map (entries, 8 keys or more) at `path` of kept answer `uri`. */
 export function pageReport(uri: string, path = "", offset = 0, limit = 100): Record<string, unknown> {
   const id = uri.replace(/^civil3d:\/\/reports\//, "");
   const report = getReportResource(id);
@@ -62,6 +62,24 @@ export function pageReport(uri: string, path = "", offset = 0, limit = 100): Rec
     throw Object.assign(new Error(`Nothing at ${path} in ${report.uri}. Page with no path to see the answer's top-level keys.`), {
       code: "CIVIL3D.INVALID_INPUT",
     });
+  }
+
+  // A key-value map (a result keyed by layer or handle) pages by entry, as a list pages by item: largeAnswer.ts cuts
+  // maps of 8 keys or more and reports them in cutLists with kind "map" (2026-12-04).
+  if (target && typeof target === "object" && !Array.isArray(target) && Object.keys(target).length >= 8) {
+    const entries = Object.entries(target).slice(offset, offset + limit);
+    const total = Object.keys(target).length;
+    const next = offset + entries.length;
+    return {
+      uri: report.uri,
+      path: path || "/",
+      kind: "map",
+      total,
+      offset,
+      returned: entries.length,
+      nextOffset: next < total ? next : null,
+      entries: Object.fromEntries(entries),
+    };
   }
 
   if (!Array.isArray(target)) {
@@ -123,7 +141,7 @@ export const REPORT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_report",
       displayName: "Civil 3D Report",
-      description: "Reads back answers that were too big to send whole (kept an hour as civil3d://reports/...): list them, or page through one list in an answer by JSON pointer (the cutLists of a truncated answer name them), offset and limit.",
+      description: "Reads back answers that were too big to send whole (kept an hour as civil3d://reports/...): list them, or page through one list (items) or key-value map (entries) in an answer by JSON pointer (the cutLists of a truncated answer name them, kind map for a map), offset and limit.",
       inputShape: {
         action: z.enum(["list", "page"]),
         uri: z.string().optional(),

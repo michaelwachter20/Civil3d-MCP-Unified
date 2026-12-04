@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **From the review of bimwright/dwg-mcp and its fork tbc_mcp_autocad (Apache-2.0; ideas taken, nothing copied):**
+  - **Your preferences reach the AI again.** Claude Code keeps only the first 4,096 characters of a server's
+    instructions; ours were 13,000 with your preferences, practices and skill list, so all of that, and the rules
+    that job data is reference only and know-how stays general, was cut off (seen live). The instructions are now the
+    core rules (about 2.6 KB, kept under 3,900 by a test), and your preferences, practices and own skills come with
+    the `working_safely_in_civil3d` skill (`forThisUser`), which the AI reads first in every chat.
+  - **Big key-value answers are cut, not blanked.** A result keyed by layer or handle couldn't be shortened, so the
+    last resort blanked everything, even a write's `success` and `verified`. Such maps are now halved like lists and
+    named in `cutLists` (`kind: "map"`), the facts are kept, and `civil3d_report` pages a map by entry.
+  - **The edit count behind approvals can't quietly stop:** the plugin holds the drawing's database whose events it
+    counts.
+
 - **Four more system variables the AI never changes** (idea from LuiccianDev/autocad-mcp): `APPAUTOLOAD` (which
   plug-ins load at startup), `DEMANDLOAD` (when add-ins load by themselves), `SAVEFILEPATH` (where autosaves go) and
   `LOGFILEPATH` (where the command log is written), in `acad_command` and in C#, beside the code-trust variables.

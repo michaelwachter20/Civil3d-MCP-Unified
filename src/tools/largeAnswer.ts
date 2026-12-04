@@ -21,11 +21,52 @@ export const MAX_INLINE_BYTES = 48 * 1024;
 const LONGEST_STRING = 2000;
 const NESTED_ITEMS_WALKED = 20;
 
-/** One list that was cut: where it is (a JSON pointer such as /samples or /networks/0/pipes), what it kept and had. */
+/** One list that was cut: where it is (a JSON pointer such as /samples or /networks/0/pipes), what it kept and had.
+ * `kind` "map" marks a key-value map (its first keys kept), which civil3d_report pages by entry. */
 export interface CutList {
   path: string;
   kept: number;
   total: number;
+  kind?: "map";
+}
+
+/** An object with at least this many keys counts as a map that can be cut, like a list; fewer keys is a record. */
+const MAP_KEYS = 8;
+/** In the last resort, a value up to this size is kept as it is. */
+const SMALL_VALUE_BYTES = 2048;
+
+/** Every map (a plain object with MAP_KEYS keys or more, not the answer itself) with its JSON pointer, largest first. */
+function mapsBySize(value: unknown): Array<{ path: string; map: Record<string, unknown>; bytes: number }> {
+  const found: Array<{ path: string; map: Record<string, unknown>; bytes: number }> = [];
+  const walk = (node: unknown, pointer: string, depth: number) => {
+    if (Array.isArray(node)) {
+      node.slice(0, NESTED_ITEMS_WALKED).forEach((item, index) => walk(item, `${pointer}/${index}`, depth + 1));
+    } else if (node && typeof node === "object") {
+      const entries = Object.entries(node);
+      if (depth > 0 && entries.length >= MAP_KEYS) {
+        found.push({ path: pointer, map: node as Record<string, unknown>, bytes: Buffer.byteLength(JSON.stringify(node) ?? "", "utf8") });
+      }
+      for (const [key, item] of entries.slice(0, depth > 0 && entries.length >= MAP_KEYS ? NESTED_ITEMS_WALKED : entries.length)) {
+        walk(item, `${pointer}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`, depth + 1);
+      }
+    }
+  };
+  walk(value, "", 0);
+  return found.sort((a, b) => b.bytes - a.bytes);
+}
+
+/**
+ * The last resort for an answer still too big: small values (the facts: success, verified, verificationWarning,
+ * counts, names) kept, big ones looked into a few levels down, and only what is still big left out. It used to blank
+ * every top-level value, so a write's answer lost even whether it worked (2026-12-04, from the review of
+ * bimwright/dwg-mcp).
+ */
+function keepSmallValues(node: unknown, depth = 0): unknown {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return "(left out: too big to send)";
+  return Object.fromEntries(Object.entries(node).map(([key, item]) => {
+    if (Buffer.byteLength(JSON.stringify(item) ?? "", "utf8") <= SMALL_VALUE_BYTES) return [key, item];
+    return [key, depth < 3 ? keepSmallValues(item, depth + 1) : "(left out: too big to send)"];
+  }));
 }
 
 /** Every array in `value` with its JSON pointer, largest serialized first. */
@@ -45,6 +86,16 @@ function arraysBySize(value: unknown, path = ""): Array<{ path: string; array: u
   return found.sort((a, b) => b.bytes - a.bytes);
 }
 
+/** The value at a JSON pointer ("/result/byLayer"), or undefined. */
+function pointerIn(value: unknown, pointer: string): unknown {
+  let node: unknown = value;
+  for (const part of pointer.split("/").slice(1)) {
+    if (node === null || typeof node !== "object") return undefined;
+    node = (node as Record<string, unknown>)[part.replace(/~1/g, "/").replace(/~0/g, "~")];
+  }
+  return node;
+}
+
 /** Long strings cut short, everywhere in the answer. */
 function shortenStrings(value: unknown): unknown {
   if (typeof value === "string") {
@@ -58,32 +109,47 @@ function shortenStrings(value: unknown): unknown {
 }
 
 /**
- * The answer cut to fit `budget` bytes: lists stay lists, the largest is halved until the answer fits (never below
- * one item while another list can still give), and every cut is listed. A deep copy; `value` isn't changed.
+ * The answer cut to fit `budget` bytes: lists and maps keep their shape, the largest is halved until the answer fits
+ * (a list never below one item, a map never below one key while another can still give), and every cut is listed. A
+ * key-value map (a result keyed by layer or handle) used to be uncuttable, so the whole answer was blanked (2026-12-04,
+ * from the review of bimwright/dwg-mcp). A deep copy; `value` isn't changed.
  */
 export function trimToBudget(value: unknown, budget: number): { value: unknown; cut: CutList[] } {
   let copy = shortenStrings(JSON.parse(JSON.stringify(value ?? null)));
   const totals = new Map<string, number>();
+  const mapTotals = new Map<string, number>();
   const size = () => Buffer.byteLength(JSON.stringify(copy) ?? "", "utf8");
   for (let round = 0; round < 200 && size() > budget; round++) {
-    const largest = arraysBySize(copy).find((entry) => entry.array.length > 1);
-    if (!largest) break;
-    if (!totals.has(largest.path)) totals.set(largest.path, largest.array.length);
-    largest.array.splice(Math.max(1, Math.floor(largest.array.length / 2)));
+    const list = arraysBySize(copy).find((entry) => entry.array.length > 1);
+    const map = mapsBySize(copy).find((entry) => Object.keys(entry.map).length > 1);
+    if (!list && !map) break;
+    // The bigger of the largest cuttable list and map gives first.
+    if (list && (!map || list.bytes >= map.bytes)) {
+      if (!totals.has(list.path)) totals.set(list.path, list.array.length);
+      list.array.splice(Math.max(1, Math.floor(list.array.length / 2)));
+    } else if (map) {
+      const keys = Object.keys(map.map);
+      if (!mapTotals.has(map.path)) mapTotals.set(map.path, keys.length);
+      for (const key of keys.slice(Math.max(1, Math.floor(keys.length / 2)))) delete map.map[key];
+    }
   }
 
   // A list inside a list that was cut away is gone, not cut: only lists still in the answer are reported.
   const present = new Map(arraysBySize(copy).map((entry) => [entry.path, entry.array.length]));
-  const cut = [...totals.entries()]
-    .filter(([path]) => present.has(path))
-    .map(([path, total]) => ({ path, kept: present.get(path)!, total }))
+  const presentMaps = new Map(mapsBySize(copy).map((entry) => [entry.path, Object.keys(entry.map).length]));
+  const cut: CutList[] = [
+    ...[...totals.entries()]
+      .filter(([path]) => present.has(path))
+      .map(([path, total]) => ({ path, kept: present.get(path)!, total })),
+    ...[...mapTotals.entries()]
+      .map(([path, total]) => ({ path, kept: presentMaps.get(path) ?? Object.keys((pointerIn(copy, path) as object) ?? {}).length, total, kind: "map" as const }))
+      .filter((entry) => pointerIn(copy, entry.path) !== undefined),
+  ]
     .filter((entry) => entry.kept < entry.total)
     .sort((a, b) => a.path.localeCompare(b.path));
   if (size() > budget) {
-    // Still too big with every list at one item (a huge single object): keep the top-level keys only.
-    copy = copy && typeof copy === "object" && !Array.isArray(copy)
-      ? Object.fromEntries(Object.keys(copy as object).map((key) => [key, "(left out: too big to send)"]))
-      : "(left out: too big to send)";
+    // Still too big with every list and map at one entry (a huge single value): keep the small values, the facts.
+    copy = keepSmallValues(copy);
   }
 
   return { value: copy, cut };

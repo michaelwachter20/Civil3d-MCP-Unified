@@ -54,6 +54,8 @@ describe("the approval fingerprint", () => {
     expect(guard.indexOf("if (IsDrawingContent(changed)) state.UserEdits++;"))
       .toBeGreaterThan(guard.indexOf("if (PluginRuntime.AiActiveWithin(TimeSpan.FromSeconds(2))) return;"));
     expect(guard).toMatch(/Viewport => false,\s*AbstractViewTableRecord => false,/);
+    // The database whose events are counted is held, so the subscriptions can't be lost to garbage collection.
+    expect(guard).toContain("state.Watched = database;");
     expect(plugin("DrawingCommands.cs")).toContain('["userEdits"] = UndoGuard.UserEditCount(doc),');
     const policy = readFileSync(join(import.meta.dirname, "..", "src", "tools", "approvalPolicy.ts"), "utf8");
     expect(policy).toContain('client.sendCommand("getDrawingInfo", {})');

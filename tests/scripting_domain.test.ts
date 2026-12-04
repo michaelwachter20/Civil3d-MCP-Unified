@@ -13,6 +13,7 @@ import { listSkills, parseSkill, readSkill, searchSkills } from "../src/tools/sk
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SERVER_INSTRUCTIONS, buildServerInstructions } from "../src/serverInstructions.js";
+import { knowledgeBriefing } from "../src/tools/knowledgeBriefing.js";
 import { appendVersionSection, invalidateSkillCache, retireSkill, writeSkill } from "../src/tools/skillsLibrary.js";
 import {
   addPreference, allLessons, lessonsRelevantTo, listPreferences, recordLesson, releaseFromAcadver, removeLesson,
@@ -107,10 +108,11 @@ describe("knowledge base: skills, preferences and lessons", () => {
     expect(listPreferences().map((preference) => preference.rule)).toEqual(["Hide group is 'Hidden Points'", "We plot at 1\" = 30'"]);
 
     await writeSkill({ name: "my_workflow", description: "Office label cleanup", content: "x" }, "2027");
-    const instructions = buildServerInstructions();
-    expect(instructions).toContain("Hide group is 'Hidden Points'");
-    expect(instructions).toContain("my_workflow: Office label cleanup");
-    expect(instructions).toContain("working_safely_in_civil3d");
+    // They come with the safety skill (knowledgeBriefing.ts); the instructions only count them and name the skill.
+    const briefing = knowledgeBriefing();
+    expect(briefing).toContain("Hide group is 'Hidden Points'");
+    expect(briefing).toContain("my_workflow: Office label cleanup");
+    expect(buildServerInstructions()).toMatch(/standing preferences \(2\), shared practices \(\d+\) and own skills \(1\) come with 'working_safely_in_civil3d'/);
 
     await removePreference(first.preference.id);
     expect(listPreferences()).toHaveLength(1);
