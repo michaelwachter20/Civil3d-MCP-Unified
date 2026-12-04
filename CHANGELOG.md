@@ -8,8 +8,8 @@
     nothing (a move, a property, a viewport scale: seen live) left an approved change valid. The plugin now counts
     your own edits to the drawing's content (not the AI's, not tab switches or zooms), and that count is part of it.
   - **PDF publishing checks before it plots:** every layout, the plot style (an unknown one lists the ones Civil 3D
-    has) and the output folder, instead of failing halfway or with a raw error. ``paperSize`` given as part of a name
-    (""ANSI_D"") takes the paper with the layout's orientation, landscape by default; it took the first match.
+    has) and the output folder, instead of failing halfway or with a raw error. `paperSize` given as part of a name
+    ("ANSI_D") takes the paper with the layout's orientation, landscape by default; it took the first match.
   - **A missing folder** is refused before Civil 3D is asked to write a PDF, a Save As or a new sheet set file;
     nothing is created.
   - **`acad_command` says when its command didn't finish.** It reported success even when the command was still
