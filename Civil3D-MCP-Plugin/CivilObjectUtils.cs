@@ -214,14 +214,40 @@ public static class CivilObjectUtils
     }
   }
 
-  /// <summary>The drawing's linear units as a word ("feet", "meters", or "other"; US survey feet count as feet, survey inches, yards and miles don't), as reported in every answer's units. Read from INSUNITS.</summary>
+  /// <summary>The drawing's linear units as a word ("feet", "meters", or "other"; US survey feet count as feet, survey inches, yards and miles don't), as reported in every answer's units. From <see cref="UnitsName"/>.</summary>
   public static string LinearUnits(Database database)
   {
-    if (database.Insunits == UnitsValue.Meters) return "meters";
-    if (database.Insunits == UnitsValue.Feet) return "feet";
     // 2026-12-03 review: only the US survey foot is a foot; USSurveyInch/Yard/Mile matched "Survey" and were called feet.
-    if (database.Insunits == UnitsValue.USSurveyFeet) return "feet";
-    return "other";
+    return UnitsName(database) switch
+    {
+      "Meters" => "meters",
+      "Feet" or "USSurveyFeet" => "feet",
+      _ => "other",
+    };
+  }
+
+  /// <summary>
+  /// The unit one drawing unit stands for, as a <see cref="UnitsValue"/> name ("Feet", "USSurveyFeet", "Meters",
+  /// "Millimeters", ...). Civil 3D's own drawing unit (Drawing Settings, Units and Zone: Feet or Meters) decides, since
+  /// Civil 3D computes in it; INSUNITS only refines it: US survey feet in a feet drawing, millimetres, centimetres,
+  /// decimetres or kilometres in a metres drawing. A drawing without a Civil 3D document (a side database) uses INSUNITS.
+  /// 2026-12-04, seen live: with INSUNITS set to Unitless in a feet drawing every answer said "other" and the
+  /// feet-only formulas (Manning k = 1.486, mph, cubic yards) took the metric branch.
+  /// </summary>
+  public static string UnitsName(Database database)
+  {
+    var insunits = database.Insunits;
+    string? civil = null;   // DrawingUnitType name: "Feet" or "Meters"
+    try { civil = CivilDocument.GetCivilDocument(database)?.Settings.DrawingSettings.UnitZoneSettings.DrawingUnits.ToString(); }
+    catch (Exception) { civil = null; }   // no Civil 3D document for this database: INSUNITS alone
+    return civil switch
+    {
+      "Feet" => insunits == UnitsValue.USSurveyFeet ? "USSurveyFeet" : "Feet",
+      "Meters" => insunits is UnitsValue.Millimeters or UnitsValue.Centimeters or UnitsValue.Decimeters or UnitsValue.Kilometers
+        ? insunits.ToString()
+        : "Meters",
+      _ => insunits.ToString(),
+    };
   }
 
   /// <summary>The AUNITS value as a word: 2 grads, 3 radians, everything else (including surveyor's units) degrees.</summary>
@@ -343,15 +369,17 @@ public static class CivilObjectUtils
 
   /// <summary>Drawing units per foot (feet drawings) or metre (all others) for AASHTO-derived design lengths
   /// (DesignMath.DrawingUnitsPerDesignUnit); 1 for feet, metres and unitless drawings.</summary>
-  public static double DesignLengthScale(Database database) => DesignMath.DrawingUnitsPerDesignUnit(database.Insunits.ToString());
+  public static double DesignLengthScale(Database database) => DesignMath.DrawingUnitsPerDesignUnit(UnitsName(database));
 
   /// <summary>The drawing's volume units as words ("cubic feet", "cubic meters", or "cubic units"), matching <see cref="LinearUnits"/>.</summary>
   public static string VolumeUnits(Database database)
   {
-    if (database.Insunits == UnitsValue.Meters) return "cubic meters";
-    if (database.Insunits == UnitsValue.Feet) return "cubic feet";
-    if (database.Insunits == UnitsValue.USSurveyFeet) return "cubic feet";   // survey inch/yard/mile aren't feet
-    return "cubic units";
+    return LinearUnits(database) switch   // survey inch/yard/mile aren't feet
+    {
+      "meters" => "cubic meters",
+      "feet" => "cubic feet",
+      _ => "cubic units",
+    };
   }
 
   /// <summary>Sets <c>Name</c> late-bound when the object has a writable one; otherwise does nothing.</summary>

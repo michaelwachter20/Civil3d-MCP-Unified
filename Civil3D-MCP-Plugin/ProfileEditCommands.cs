@@ -678,24 +678,16 @@ public static class ProfileEditCommands
 
   /// <summary>
   /// The drawing's length unit for K and speed checks (also SightDistanceCommands): its name, one metre in it (null
-  /// when unknown) and whether it is metric (SightMath.UnitsPerMetre / IsMetricUnits). INSUNITS first, as the rest of
-  /// the plugin reads units; when that is Undefined or unusual, Civil 3D's own drawing unit setting (Drawing Settings,
-  /// Units and Zone). A metric drawing is any metric unit, not only metres.
+  /// when unknown) and whether it is metric (SightMath.UnitsPerMetre / IsMetricUnits). From
+  /// CivilObjectUtils.UnitsName, as the rest of the plugin reads units: Civil 3D's own drawing unit, refined by INSUNITS.
+  /// A metric drawing is any metric unit, not only metres.
   /// </summary>
   internal static (string Name, double? PerMetre, bool Metric) DrawingLengthUnits(
     Database database,
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc)
   {
-    var name = database.Insunits.ToString();
-    if (SightMath.UnitsPerMetre(name) == null)
-    {
-      var civilUnits = civilDoc.Settings.DrawingSettings.UnitZoneSettings.DrawingUnits.ToString();
-      if (SightMath.UnitsPerMetre(civilUnits) != null)
-      {
-        name = civilUnits;
-      }
-    }
-
+    _ = civilDoc;   // kept for the callers; UnitsName finds the database's Civil 3D document itself
+    var name = CivilObjectUtils.UnitsName(database);
     return (name, SightMath.UnitsPerMetre(name), SightMath.IsMetricUnits(name));
   }
 

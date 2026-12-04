@@ -2,6 +2,8 @@
 // result's _meta and the plugin's log together, and the client's abort signal. domainRuntime.ts (and the HTTP bridge
 // through it) starts a context per tool call with runWithRequestId; SocketClient.ts uses createRpcRequestId for each
 // JSON-RPC id, and ConnectionManager.ts listens to currentAbortSignal to cancel the TCP request when the caller gives up.
+// SocketClient.ts also marks the call as having sent a request (markRequestSent), so callOutcome.ts can tell an error
+// raised before anything reached Civil 3D from one raised after.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
@@ -9,6 +11,8 @@ import { randomUUID } from "node:crypto";
 interface RequestExecutionContext {
   requestId: string;
   signal?: AbortSignal;
+  /** Shared with nested tool calls, so a workflow knows when one of its steps reached Civil 3D. */
+  progress: { sent: boolean };
 }
 
 const requestContext = new AsyncLocalStorage<RequestExecutionContext>();
@@ -21,6 +25,20 @@ export function currentRequestId(): string | undefined {
 /** The caller's abort signal for the current tool call, if the client sent one. */
 export function currentAbortSignal(): AbortSignal | undefined {
   return requestContext.getStore()?.signal;
+}
+
+/** Notes that the current tool call has sent a request to the plugin (SocketClient.sendCommand). */
+export function markRequestSent(): void {
+  const store = requestContext.getStore();
+  if (store) store.progress.sent = true;
+}
+
+/**
+ * Whether the current tool call has sent anything to the plugin: false means nothing reached Civil 3D, so an error now
+ * can't have changed the drawing. Undefined outside a tool call (unknown).
+ */
+export function requestSent(): boolean | undefined {
+  return requestContext.getStore()?.progress.sent;
 }
 
 /** Reuses the current request id (so nested tool calls share one id), else makes a new UUID. */
@@ -46,5 +64,6 @@ export function runWithRequestId<T>(
   action: () => T,
   signal: AbortSignal | undefined = currentAbortSignal(),
 ): T {
-  return requestContext.run({ requestId, signal }, action);
+  const progress = requestContext.getStore()?.progress ?? { sent: false };   // nested calls share it
+  return requestContext.run({ requestId, signal, progress }, action);
 }

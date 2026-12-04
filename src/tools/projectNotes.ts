@@ -469,7 +469,8 @@ export async function linkProjectFolder(name: string, folder?: string) {
 
 /**
  * action=unlink: removes a folder this tool linked (notes are kept; other tools' folders and source_root stay). This
- * DELETEs the tool's own folders row; the folders table has no retired column to set instead.
+ * DELETEs the tool's own folders row, which the suite contract allows as the one exception to "nothing is deleted": a
+ * folder link is a setting, not knowledge (suite-knowledge.md, agreed 2026-12-04; TBC MCP unlinks the same way).
  */
 export async function unlinkProjectFolder(name: string, folder: string) {
   const job = jobByName(name);

@@ -999,7 +999,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps.",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. Pipe data gives two slopes with opposite signs: slopePercent is the fall from start to end in percent (positive when it runs downhill toward its end, as sizing assumes); slope is Civil 3D's own Pipe.Slope ratio, positive when the end is higher.",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
@@ -1014,7 +1014,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe_network",
       displayName: "Civil 3D Pipe Network",
-      description: "Reads Civil 3D pipe network data including networks, pipes, structures, and interference checks.",
+      description: "Reads Civil 3D pipe network data including networks, pipes, structures, and interference checks. Pipe data gives two slopes with opposite signs: slopePercent is the fall from start to end in percent (positive when it runs downhill toward its end, as sizing assumes); slope is Civil 3D's own Pipe.Slope ratio, positive when the end is higher.",
       inputShape: {
         action: z.enum(["list", "get", "get_pipe", "get_structure", "check_interference"]),
         name: z.string().optional(),

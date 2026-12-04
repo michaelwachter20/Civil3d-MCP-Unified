@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { outcomeOfExecuteError, outcomeAdvice, withOutcome } from "../src/utils/callOutcome.js";
+import { markRequestSent, runWithRequestId } from "../src/utils/requestContext.js";
 import { Civil3DRpcError, commandTimeoutMs, SCRIPT_REPLY_MARGIN_MS } from "../src/utils/SocketClient.js";
 import { approvalTargetFor, captureDomainToolHandlers, takeImages, type DomainToolDefinition } from "../src/tools/domainRuntime.js";
 import { isApprovalRequired } from "../src/tools/approvalPolicy.js";
@@ -102,6 +103,11 @@ describe("every failed call says whether it ran", () => {
     expect(outcomeOfExecuteError(new Civil3DRpcError("gone", "CIVIL3D.CANCELLED", -32010))).toBe("unknown");
     expect(outcomeOfExecuteError(new Error("Civil 3D plugin connection closed before the command completed."))).toBe("unknown");
     expect(outcomeOfExecuteError(withOutcome(new Error("Failed to connect"), "not_started"))).toBe("not_started");
+    // An uncoded error is unknown only once something was sent: a server-side check refusing first is not_started.
+    expect(outcomeOfExecuteError(new Error("minCoverDepth applies only to surfaces"), false)).toBe("not_started");
+    expect(outcomeOfExecuteError(new Error("connection closed"), true)).toBe("unknown");
+    expect(runWithRequestId("t-1", () => outcomeOfExecuteError(new Error("checked first")))).toBe("not_started");
+    expect(runWithRequestId("t-2", () => { markRequestSent(); return runWithRequestId("t-2", () => outcomeOfExecuteError(new Error("after send"))); })).toBe("unknown");
   });
 
   it("tells the AI not to resend a call whose outcome is unknown", () => {
@@ -112,7 +118,8 @@ describe("every failed call says whether it ran", () => {
   describe("through the tool runtime", () => {
     afterEach(() => vi.unstubAllEnvs());
 
-    const definition = (error: unknown, capabilities: ("create" | "query")[]): DomainToolDefinition => ({
+    // `sent`: whether execute reached the plugin before throwing (SocketClient marks it; here it is marked by hand).
+    const definition = (error: unknown, capabilities: ("create" | "query")[], sent = true): DomainToolDefinition => ({
       domain: "scripting",
       actions: {
         run: {
@@ -121,7 +128,10 @@ describe("every failed call says whether it ran", () => {
           capabilities,
           requiresActiveDrawing: true,
           safeForRetry: false,
-          execute: async () => { throw error; },
+          execute: async () => {
+            if (sent) markRequestSent();
+            throw error;
+          },
         },
       },
       exposures: [{
@@ -165,6 +175,13 @@ describe("every failed call says whether it ran", () => {
       const result = await call(definition(new Error("connection closed"), ["query"]));
       expect(result.outcome).toBe("unknown");
       expect(result.content[0].text).not.toMatch(/Outcome unknown/);
+    });
+
+    it("marks a server-side check that throws before sending as not started (no 'may still have run')", async () => {
+      vi.stubEnv("CIVIL3D_APPROVAL_MODE", "disabled");
+      const result = await call(definition(new Error("minCoverDepth applies only to targetType 'surface'"), ["create"], false));
+      expect(result.outcome).toBe("not_started");
+      expect(result.content[0].text).not.toMatch(/may still have run|Outcome unknown|rolled back/);
     });
   });
 });

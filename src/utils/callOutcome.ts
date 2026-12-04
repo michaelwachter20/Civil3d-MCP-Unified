@@ -15,7 +15,8 @@
  * domain code here. The idea of an explicit outcome comes from nezolder/civil3d-mcp-roslyn (MIT); the classification
  * follows this plugin's own codes.
  */
-export type CallOutcome = "not_started" | "failed" | "unknown";
+import { requestSent } from "./requestContext.js";
+ type CallOutcome = "not_started" | "failed" | "unknown";
 
 /** Plugin codes raised before any work starts, so nothing ran. Everything else the plugin answers counts as failed. */
 const NOT_STARTED_PLUGIN_CODES = new Set([
@@ -61,15 +62,17 @@ export function outcomeOf(error: unknown): CallOutcome | undefined {
 
 /**
  * The outcome of an error thrown while an action's execute ran: its own mark if it has one, else a coded error
- * (a plugin answer, or a knowledge tool's error) by its code, else unknown (an uncoded error from the transport).
+ * (a plugin answer, or a knowledge tool's error) by its code, else, for an uncoded error, not_started when the call
+ * never sent anything to the plugin (an argument check in the server, `sent` false) and unknown otherwise (the
+ * transport). 2026-12-04: a server-side refusal used to say "This call may still have run in Civil 3D".
  */
-export function outcomeOfExecuteError(error: unknown): CallOutcome {
+export function outcomeOfExecuteError(error: unknown, sent: boolean | undefined = requestSent()): CallOutcome {
   const marked = outcomeOf(error);
   if (marked) return marked;
   const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
     ? error.code
     : undefined;
-  if (code === undefined) return "unknown";
+  if (code === undefined) return sent === false ? "not_started" : "unknown";
   if (code === "CIVIL3D.CANCELLED") return "unknown";
   return NOT_STARTED_PLUGIN_CODES.has(code) ? "not_started" : "failed";
 }

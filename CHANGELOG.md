@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Units follow Civil 3D's own drawing units (2026-12-04, *live*).** Every answer's units, the feet-only formulas
+  (Manning k = 1.486, mph, cubic yards) and the design-limit scale used to come from AutoCAD's INSUNITS. A feet drawing
+  with INSUNITS set to Unitless answered `"other"` and took the metric branch. Now Civil 3D's Drawing Settings unit
+  (Feet or Meters) decides, and INSUNITS only refines it (US survey feet; mm, cm, dm, km in a metres drawing).
+- **A refusal from the server's own checks says nothing ran.** An argument check that throws before anything is sent
+  to Civil 3D used to be reported as "This call may still have run in Civil 3D". The server now records whether a call
+  reached the plugin, and such an error is `not_started`.
+- **Stage storage says why a table is all zeros.** A basin point with no closed contour around it (such as a low point
+  on the surface's edge) now gets a note saying so. Checked live against hand-worked pits: 8,533.33 ft³ for one pit
+  with `basinX`/`basinY`, 17,066.67 ft³ for both without.
+- **Pipe slopes:** the `civil3d_pipe` description says `slopePercent` (fall toward the end) and `slope` (Civil 3D's
+  ratio, rise toward the end) have opposite signs.
+- **Live-checked (2026-12-04):** parcel edit, adding a structure and a pipe, creating and deleting a point (each
+  object opened for read, only the match upgraded to write), and cost-estimate grouping of structures by family and
+  size. Unlinking a job folder deletes this tool's own `folders` row, now written into the suite contract as the one
+  exception to "nothing is deleted".
+
 - **Three small fixes found while live-testing the review (2026-12-04):**
   - `civil3d_data_shortcut` publish checks that the drawing has the object before it chooses or makes the project. A
     misspelled name used to leave a new, empty project folder behind.

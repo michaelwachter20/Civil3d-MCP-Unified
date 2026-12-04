@@ -12,7 +12,7 @@
 import * as net from "net";
 import { StringDecoder } from "string_decoder";
 import { createLogger } from "./logger.js";
-import { createRpcRequestId } from "./requestContext.js";
+import { createRpcRequestId, markRequestSent } from "./requestContext.js";
 import { withOutcome } from "./callOutcome.js";
 
 const log = createLogger("SocketClient");
@@ -298,6 +298,7 @@ export class ApplicationClientConnection {
    * passes. A timeout only rejects; it doesn't close the socket (the caller's disconnect does).
    */
   public sendCommand(command: string, params: any = {}): Promise<any> {
+    markRequestSent();   // from here an uncoded error may come after Civil 3D started (callOutcome.ts)
     return new Promise((resolve, reject) => {
       if (!this.isConnected && !this.connect()) {
         reject(withOutcome(new Error(`Failed to connect to Civil 3D plugin at ${this.host}:${this.port}.`), "not_started"));

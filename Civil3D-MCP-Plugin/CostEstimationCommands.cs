@@ -368,7 +368,7 @@ public static class CostEstimationCommands
       "feet" => (1.0 / 27.0, "CY"),
       _ => throw new JsonRpcDispatchException(
         "CIVIL3D.API_ERROR",
-        $"Cannot convert drawing units '{database.Insunits}' to cubic yards or cubic meters for cost estimation."),
+        $"Cannot convert drawing units '{CivilObjectUtils.UnitsName(database)}' to cubic yards or cubic meters for cost estimation."),
     };
   }
 

@@ -154,7 +154,7 @@ public static class DesignMath
 
   /// <summary>
   /// How many drawing units make one unit of the design limits above (a foot in a feet drawing, a metre otherwise),
-  /// from the INSUNITS name (<c>UnitsValue.ToString()</c>): 1000 for Millimeters, 100 for Centimeters, 39.37 for
+  /// from the unit's name (<c>CivilObjectUtils.UnitsName</c>: Civil 3D's drawing unit, refined by INSUNITS): 1000 for Millimeters, 100 for Centimeters, 39.37 for
   /// Inches, and so on; 1 for Feet, USSurveyFeet, Meters and anything unknown or unitless (Undefined), which is how
   /// they were worked before. 2026-12-03 review: in a millimetre drawing a 229 m minimum radius was compared with radii
   /// in millimetres, so no curve was ever flagged. The callers multiply AASHTO-derived lengths by this.

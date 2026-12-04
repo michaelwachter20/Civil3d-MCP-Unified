@@ -271,6 +271,15 @@ public static class DetentionCommands
         previousElevation = elevation;
       }
 
+      // 2026-12-04, seen live: a basin point at the surface's lowest point, which was on its edge, gave a table of
+      // zeros with nothing saying why.
+      if (volume <= 0 && previousArea <= 0)
+      {
+        notes.Add(basinPoint is not null
+          ? "No closed contour goes around basinX, basinY at any stage, so the point isn't inside a basin on this surface (a low point on the surface's edge drains off it). Give a point inside a closed depression, or check the elevations."
+          : "No closed contour at any stage: the surface holds no water between these elevations.");
+      }
+
       return new Dictionary<string, object?>
       {
         ["surfaceName"] = surfaceName,
