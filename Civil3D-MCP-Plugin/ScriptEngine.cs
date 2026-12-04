@@ -37,7 +37,8 @@ internal sealed record ScriptRunResult(
   bool UndoGrouped,
   WriteSafetyReport? Safety = null,
   Dictionary<string, object?>? Changes = null,
-  bool Preview = false);
+  bool Preview = false,
+  Dictionary<string, object?>? SystemVariablesChanged = null);
 
 /// <summary>What a script may do: write (civil3d_execute, committed), read (civil3d_query, rolled back, read-only
 /// sandbox rules), or preview (civil3d_execute preview: true: write access, rolled back, the read-only rules except
@@ -214,11 +215,19 @@ internal static class ScriptEngine
       PluginRuntime.SetOperationStage("checking the drawing before the write");
       var safetyReport = commits && settings?.Safety != null ? WriteSafety.Apply(document, settings.Safety) : null;
       var undoGrouped = commits && UndoGroupingEnabled && await TryRunUndoAsync(document, "_BEGIN");
+      // System variables aren't in the transaction: what a write changed is reported, and a failed one gets its dialog
+      // switches back (SystemVariableWatch).
+      var watch = commits ? SystemVariableWatch.Take() : null;
       try
       {
         var result = await RunInDocumentAsync(compiled, document, civilDocument, args, write, cancellationToken, lockDocument: write, settings);
         PluginLog.Info("Script", $"{(preview ? "preview" : write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
-        return result with { UndoGrouped = undoGrouped, Safety = safetyReport };
+        return result with { UndoGrouped = undoGrouped, Safety = safetyReport, SystemVariablesChanged = watch?.Changed() };
+      }
+      catch (JsonRpcDispatchException failure) when (watch?.RestoreDialogSwitches() is { } restored)
+      {
+        throw new JsonRpcDispatchException(failure.Code,
+          $"{failure.Message} The run changed dialog switches before it failed; put back: {string.Join(", ", restored.Select(pair => $"{pair.Key}={pair.Value ?? "(couldn't)"}"))}.");
       }
       finally
       {
@@ -553,9 +562,30 @@ internal static class ScriptEngine
   }
 
   private static readonly Regex ScriptLinePattern = new(@"script\.csx:line (\d+)", RegexOptions.Compiled);
+  private static readonly Regex ApiFramePattern = new(@"at (Autodesk\.[\w.`]+)\.(\w+)\(", RegexOptions.Compiled);
+
+  /// <summary>
+  /// The Autodesk API call that threw, read from the stack trace's text (its topmost Autodesk frame): "setting
+  /// Viewport.On", "reading Alignment.Length", "calling ProfilePVICollection.AddPVI"; null when the exception wasn't
+  /// thrown inside Autodesk code. "eNotInPaperspace at script line 12" said nothing about which of the line's calls
+  /// refused (2026-12-04, from the review of ed-fos/autocad-mcp).
+  /// </summary>
+  internal static string? ThrowingApiCall(string? stackTrace)
+  {
+    var frame = ApiFramePattern.Match(stackTrace ?? string.Empty);
+    if (!frame.Success) return null;
+    var type = frame.Groups[1].Value;
+    type = type[(type.LastIndexOf('.') + 1)..].Split('`')[0];
+    var method = frame.Groups[2].Value;
+    return method.StartsWith("set_", StringComparison.Ordinal) ? $"setting {type}.{method[4..]}"
+      : method.StartsWith("get_", StringComparison.Ordinal) ? $"reading {type}.{method[4..]}"
+      : method == ".ctor" ? $"creating a {type}"
+      : $"calling {type}.{method}";
+  }
 
   /// <summary>The CIVIL3D.SCRIPT_ERROR message: the innermost exception's type and message, the AutoCAD ErrorStatus,
-  /// the script line from the stack trace, a note that nothing was committed, and the last 20 output lines.</summary>
+  /// the Autodesk call that threw, the script line from the stack trace, a note that nothing was committed, and the
+  /// last 20 output lines.</summary>
   private static string FormatRuntimeError(System.Exception exception, IReadOnlyList<string> output)
   {
     var root = exception;
@@ -570,6 +600,11 @@ internal static class ScriptEngine
     if (root is Autodesk.AutoCAD.Runtime.Exception autocadException)
     {
       builder.Append(" (ErrorStatus.").Append(autocadException.ErrorStatus).Append(')');
+    }
+
+    if (ThrowingApiCall(root.StackTrace) is { } call)
+    {
+      builder.Append(", thrown by ").Append(call);
     }
 
     var line = ScriptLinePattern.Match(root.StackTrace ?? string.Empty);

@@ -155,7 +155,7 @@ internal static class ScriptToolChecks
     ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.SETVAR", "SECURELOAD", 0.0 }, null),
       "A code-trust variable was allowed.");
     // Added 2026-12-04: plug-in loading at startup, add-in demand loading, the autosave folder and the command log.
-    foreach (var variable in new[] { "APPAUTOLOAD", "DEMANDLOAD", "SAVEFILEPATH", "LOGFILEPATH" })
+    foreach (var variable in new[] { "APPAUTOLOAD", "DEMANDLOAD", "SAVEFILEPATH", "LOGFILEPATH", "SECUREREMOTEACCESS" })
     {
       ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.SETVAR", variable, 0.0 }, null),
         $"{variable} was allowed.");

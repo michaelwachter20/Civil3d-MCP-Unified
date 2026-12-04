@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **From the review of ed-fos/autocad-mcp (Apache-2.0; ideas taken, nothing copied):**
+  - **Sheet viewports get the matching annotation scale** (`annotationScale` in the answer), so Civil 3D labels and
+    annotative text come out at their plotted size; only the drawing scale used to be set.
+  - **A drawing open read-only is reported** (`civil3d_drawing action=info`: `readOnly`), and the AI is told its
+    changes can only be kept with Save As under a new name.
+  - **System variables a run changed are reported** (`systemVariablesChanged`) by `acad_command` and write scripts,
+    since they aren't undone with the drawing; when a command fails or is left waiting, the dialog switches
+    (FILEDIA, CMDDIA, ATTDIA, ...) are put back, so you aren't left without file dialogs.
+  - **C# errors name the call that threw** ("thrown by setting Viewport.On"), not only the script line.
+  - `SECUREREMOTEACCESS` is protected like the other code-trust variables; the `insert_block` skill places centred,
+    right-justified and multi-line attributes; `mass_save_as` checks FILEDIA at the end.
+
 - **From the review of bimwright/dwg-mcp and its fork tbc_mcp_autocad (Apache-2.0; ideas taken, nothing copied):**
   - **Your preferences reach the AI again.** Claude Code keeps only the first 4,096 characters of a server's
     instructions; ours were 13,000 with your preferences, practices and skill list, so all of that, and the rules

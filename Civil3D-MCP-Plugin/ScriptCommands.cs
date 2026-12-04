@@ -210,15 +210,20 @@ public static class ScriptCommands
       var answers = ResolveObjectTokens(tokens, document.Database);
       var started = DateTime.UtcNow;
       var presser = dialog is { } d ? DialogButtonPresser.Start(d.Title, d.Press, d.Times) : null;
+      // What the command changes among the system variables (SystemVariableWatch); the dialog switches go back when it
+      // fails or is left waiting (the ed-fos/autocad-mcp review: a SAVEAS that stopped early left FILEDIA at 0).
+      var watch = SystemVariableWatch.Take();
       try
       {
         await document.Editor.CommandAsync(answers);
       }
       catch (System.Exception exception)
       {
+        var restored = watch.RestoreDialogSwitches();
         throw new JsonRpcDispatchException(
           "CIVIL3D.COMMAND_FAILED",
-          $"Command '{commandName}' failed: {exception.Message}. Check the prompt sequence (use \"\" for Enter) and prefix with '_.' for language independence.");
+          $"Command '{commandName}' failed: {exception.Message}. Check the prompt sequence (use \"\" for Enter) and prefix with '_.' for language independence." +
+          (restored != null ? $" Dialog switches it had changed were put back: {string.Join(", ", restored.Select(pair => $"{pair.Key}={pair.Value ?? "(couldn't)"}"))}." : string.Empty));
       }
       finally
       {
@@ -245,6 +250,7 @@ public static class ScriptCommands
         answer["completed"] = false;
         answer["stillRunning"] = stillRunning;
         answer["lastCommandLines"] = CommandLineMonitor.LastLines(3);
+        if (watch.RestoreDialogSwitches() is { } restoredWhileWaiting) answer["systemVariablesRestored"] = restoredWhileWaiting;
         answer["note"] =
           $"The command didn't finish: {string.Join(", ", stillRunning)} is still waiting for input. lastCommandLines are the last " +
           "command-line lines; they can lag one prompt behind (civil3d_drawing action=command_line shows the current one). " +
@@ -252,6 +258,7 @@ public static class ScriptCommands
           "(for example a pick only they can make) or press Esc; then, if needed, run it again with every answer, ending with \"\" " +
           "for Enter. Until it ends, other requests wait (CIVIL3D.HOST_BUSY) and C# runs would cancel it.";
       }
+      if (watch.Changed() is { } changedVariables) answer["systemVariablesChanged"] = changedVariables;
       if (dialog is { } asked && presser != null)
       {
         answer["dialog"] = new Dictionary<string, object?>
@@ -554,6 +561,8 @@ public static class ScriptCommands
     if (scriptName != null) result["script"] = scriptName;
     if (run.Safety != null) result["safety"] = run.Safety.ToJson();
     if (run.Changes != null) result["changes"] = run.Changes;
+    // System variables the run changed (SystemVariableWatch): not undone with the transaction, so the AI says so.
+    if (run.SystemVariablesChanged != null) result["systemVariablesChanged"] = run.SystemVariablesChanged;
     if (run.Preview) result["preview"] = "Nothing was kept: the transaction was rolled back. Run the same call without preview (it needs approval) to make the change.";
     if (run.Warnings.Count > 0) result["warnings"] = run.Warnings;
     if (run.Committed && run.UndoGrouped) result["undo"] = "All changes from this run form one undo step (UNDO 1 reverts them).";

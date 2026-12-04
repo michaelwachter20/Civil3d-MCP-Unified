@@ -229,12 +229,31 @@ approves, test, commit, then delete the clone.
 - **Not better:** target binding, signed cursors, disk spill of big answers, change history in SQLite, atomic batches,
   ToolBaker, toasts, older AutoCAD years, text translation, plain-AutoCAD tools.
 
+### ed-fos/autocad-mcp - done 2026-12-04
+
+- <https://github.com/ed-fos/autocad-mcp>, Apache-2.0 (NOTICE: Copyright 2026 Ed Foster), reviewed at commit 97284ee
+  (2026-11-03, v0.3.2, AutoCAD 2027 and AutoCAD Architecture 2027). Code may be reused with the copyright line;
+  nothing was copied. Thin .NET MCP server over loopback HTTP with a session token to an add-in that owns 159 tools:
+  80 plain AutoCAD (blocks, annotation, layouts, sheets and PDF, solids, C#, LISP) and 79 Architecture; no Civil 3D
+  objects, no approvals. Its drafting lessons, each measured in a real drawing session, were the useful part.
+- **Fixed in ours:** a sheet viewport gets the annotation scale matching its scale (labels at plotted size); drawing
+  info reports `readOnly` and the safety skill says edits to such a drawing are only kept with Save As (flagged, not
+  refused, so editing a read-only go-by and saving a copy still works); insert_block places justified and multi-line
+  attributes; mass_save_as relies on FILEDIA being put back; SECUREREMOTEACCESS is protected; acad_command and write
+  scripts report `systemVariablesChanged` and put the dialog switches back when a command fails or is left waiting
+  (SystemVariableWatch); a C# error names the Autodesk call that threw ("thrown by setting Viewport.On").
+- **Not taken:** viewports in separate commits (they measured AutoCAD 2027 crashing about 1 run in 4 when one commit
+  makes and turns on a viewport; ours runs in command context and made viewports all day on 2027.1.1 without a
+  crash, so only if one is seen), a title-block skill (the user didn't want it), a picture of a named layout,
+  cancelling a command the AI left waiting, vector PDF reading, linework checks (their DraftingChecks is a good base).
+- **Not better:** Idle-queue threading in application context, receipts stored in the drawing, LISP and raw command
+  strings, the CLI fallback, AutoCAD's own Roslyn, Architecture and solid tools, architectural drafting symbols.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-9. ed-fos/autocad-mcp (Apache-2.0) - AutoCAD 2027 in-process add-in, 150+ tools
 10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations
 11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),
     lianzheduohuanxi/acad-mcp-loop (MIT, dev loop), antonhofstader/Civil3D-mcp-python-COM (MIT, COM)

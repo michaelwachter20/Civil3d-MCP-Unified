@@ -345,10 +345,12 @@ public static class PlanProductionCommands
       };
 
       (double CustomScale, string Means)? scaleSet = null;
+      string? annotationScale = null;
       if (scale.HasValue)
       {
         scaleSet = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale.Value);
         viewport.CustomScale = scaleSet.Value.CustomScale;
+        annotationScale = SetAnnotationScale(database, viewport, scaleSet.Value.CustomScale, scaleSet.Value.Means);
       }
 
       var layoutBlock = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId, OpenMode.ForWrite);
@@ -419,6 +421,7 @@ public static class PlanProductionCommands
         ["layoutName"] = layoutName,
         ["scale"] = scale,
         ["scaleMeans"] = scaleSet?.Means,
+        ["annotationScale"] = annotationScale,
         ["created"] = true,
         ["on"] = turnedOn,
         ["alongAlignment"] = along,
@@ -452,11 +455,13 @@ public static class PlanProductionCommands
       var (customScale, means) = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale);
       // Changed with its layout open: a viewport changed while its layout isn't the current tab got its old scale back
       // the next time the layout was opened (seen live 2026-12-04: 1"=20' set, 1:334 when opened).
+      string? annotationScale = null;
       WithLayoutCurrent(layout.LayoutName, () =>
       {
         viewport.UpgradeOpen();
         // Setting this makes the scale custom by itself; setting StandardScale to CustomScale as well is refused.
         viewport.CustomScale = customScale;
+        annotationScale = SetAnnotationScale(database, viewport, customScale, means);
       });
 
       return new Dictionary<string, object?>
@@ -464,6 +469,7 @@ public static class PlanProductionCommands
         ["handle"] = viewport.Handle.ToString(),
         ["scale"] = scale,
         ["scaleMeans"] = means,
+        ["annotationScale"] = annotationScale,
         ["updated"] = true,
       };
     });
@@ -593,6 +599,46 @@ public static class PlanProductionCommands
   /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
   /// layout has none, the handle matches none of them, or there are several and no handle was given.
   /// </summary>
+  /// <summary>
+  /// Gives <paramref name="viewport"/> the annotation scale that matches its scale, so Civil 3D labels and annotative
+  /// text on the sheet come out at their plotted size: the drawing's own scale with the same ratio (paper units per
+  /// drawing unit = <paramref name="customScale"/>), else a new one named <paramref name="means"/> ("1" = 40'", "1:500").
+  /// Only the drawing scale used to be set, so labels kept whatever annotation scale the viewport had (2026-12-04, from
+  /// the review of ed-fos/autocad-mcp). Returns the scale's name, or null when Civil 3D refused it (the scale stays set).
+  /// </summary>
+  internal static string? SetAnnotationScale(Database database, Viewport viewport, double customScale, string means)
+  {
+    try
+    {
+      var scales = database.ObjectContextManager.GetContextCollection("ACDB_ANNOTATIONSCALES");
+      AnnotationScale? match = null;
+      var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      foreach (ObjectContext context in scales)
+      {
+        if (context is not AnnotationScale candidate) continue;
+        names.Add(candidate.Name);
+        var ratio = candidate.DrawingUnits > 0 ? candidate.PaperUnits / candidate.DrawingUnits : 0;
+        if (match == null && ratio > 0 && Math.Abs(ratio - customScale) <= customScale * 1e-6) match = candidate;
+      }
+
+      if (match == null)
+      {
+        var name = means;
+        for (var suffix = 2; names.Contains(name); suffix++) name = $"{means} ({suffix})";
+        match = new AnnotationScale { Name = name, PaperUnits = 1.0, DrawingUnits = 1.0 / customScale };
+        scales.AddContext(match);
+      }
+
+      viewport.AnnotationScale = match;
+      return match.Name;
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception exception)
+    {
+      PluginLog.Warn("PlanProduction", $"Viewport annotation scale not set: {exception.Message}");
+      return null;
+    }
+  }
+
   /// <summary>
   /// Sets up a layout that has never been opened, which has no viewports yet, so the viewport added next is a sheet
   /// viewport. Seen live 2026-12-04 (from medmonie/civil3d-mcp's notes): on such a layout the first viewport added

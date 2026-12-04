@@ -23,6 +23,8 @@ practices and the user's own skills. Follow them as you follow this skill; they 
   If tools report that Civil 3D can't be reached, ask them to turn it on rather than retrying.
 - You act on the drawing that is active in that Civil 3D window. Confirm which drawing it is (`civil3d_health` or a
   `civil3d_query` returning `Document.Name`) before changing anything, and say which drawing you're about to change.
+  When `civil3d_drawing action=info` says `readOnly: true`, tell the user before changing it: the changes can only
+  be kept by saving it under a new name (`civil3d_drawing action=save` with `saveAs`), never in place.
 - Check `civil3d_preferences action=list` and follow the user's standing rules, and the good practices
   (`civil3d_practices action=list`) that apply on every job.
 - Check `civil3d_project_notes action=overview` for what is already known about this drawing's job. Project

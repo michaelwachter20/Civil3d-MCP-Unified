@@ -784,6 +784,10 @@ public static class DrawingCommands
       ["linearUnits"] = CivilObjectUtils.LinearUnits(database),
       ["angularUnits"] = angularUnits,
       ["unsavedChanges"] = unsavedChanges,
+      // Open read-only: changes can be made but only kept with Save As under a new name. Reported so the AI says so
+      // before changing it, rather than refusing edits (a read-only go-by edited and saved as a copy is a real
+      // workflow) (2026-12-04, from the review of ed-fos/autocad-mcp).
+      ["readOnly"] = doc.IsReadOnly,
       // The user's own edits since the drawing opened (UndoGuard.UserEditCount): part of the approval fingerprint.
       ["userEdits"] = UndoGuard.UserEditCount(doc),
       ["objectCounts"] = new Dictionary<string, object?>

@@ -64,6 +64,17 @@ if (definition.HasAttributeDefinitions)
             }
             reference.AttributeCollection.AppendAttribute(attribute);
             Transaction.AddNewlyCreatedDBObject(attribute, true);
+            // Once it is in the drawing: a multi-line attribute rebuilds its text, and a single-line one that isn't
+            // left-justified moves to its alignment point (without this it sits on the base point, off where the
+            // block puts it).
+            if (attribute.IsMTextAttribute)
+            {
+                attribute.UpdateMTextAttribute();
+            }
+            else if (attribute.Justify != AttachmentPoint.BaseLeft)
+            {
+                attribute.AdjustAlignment(Database);
+            }
         }
     }
 }
@@ -73,4 +84,9 @@ return new { handle = reference.Handle.ToString(), blockName, applied };
 
 ## Usage Notes
 - Attribute tags are case-sensitive as defined in the block.
+- Centred, right-justified and multi-line attributes are placed by the two calls after `AddNewlyCreatedDBObject`;
+  they must come after it (the attribute needs to be in the drawing). Check one inserted block against a copy placed
+  by hand when the block is new to you.
+- An annotative block takes the drawing's current annotation scale only; if it must show at other scales, say so to
+  the user and add them in Civil 3D (Annotation Object Scale) rather than through code.
 - To insert many blocks, loop over an array argument and call the body once per point.

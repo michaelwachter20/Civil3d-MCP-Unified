@@ -40,7 +40,10 @@ the window tab and the drawing's file change to the new file).
   each document instead.
 - `civil3d_drawing action=save saveAs=...` only writes inside the configured project roots; for other folders use
   SAVEAS through `acad_command`.
-- With FILEDIA=1 SAVEAS opens a dialog; set it to 0 for the command and back to 1 in the same command list.
+- With FILEDIA=1 SAVEAS opens a dialog; set it to 0 for the command and back to 1 in the same command list. If the
+  command stops early (a name refused, a file in use), the rest of the list never runs: `acad_command` then puts
+  FILEDIA back itself and its answer says so (`systemVariablesRestored`); check FILEDIA is 1 at the end with a
+  `civil3d_query` (`Application.GetSystemVariable("FILEDIA")`) and set it back if not.
 
 ## Script
 ```csharp

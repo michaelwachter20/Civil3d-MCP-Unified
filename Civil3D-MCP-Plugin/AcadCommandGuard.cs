@@ -37,6 +37,7 @@ internal static class AcadCommandGuard
     ["TRUSTEDDOMAINS"] = "decides which code Civil 3D trusts",
     ["LEGACYCODESEARCH"] = "decides which code Civil 3D trusts",
     ["ACADLSPASDOC"] = "decides which code Civil 3D loads with every drawing",
+    ["SECUREREMOTEACCESS"] = "decides whether Civil 3D loads code from network locations",
     ["APPAUTOLOAD"] = "decides which plug-ins Civil 3D loads at startup",
     ["DEMANDLOAD"] = "decides when add-ins load by themselves",
     ["SAVEFILEPATH"] = "decides where automatic saves go",
