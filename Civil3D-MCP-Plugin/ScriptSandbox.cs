@@ -36,8 +36,9 @@ public static class ScriptSandbox
     (@"Microsoft\.Win32|\bRegistry(Key)?\s*\.", "registry access"),
     (@"\bFile\s*\.\s*(Delete|Move|Replace|Encrypt|SetAttributes)\b|\bDirectory\s*\.\s*(Delete|Move)\b", "deleting or moving files"),
     (@"\bAppDomain\b", "AppDomain access"),
-    // The system variables that decide which code Civil 3D trusts (AcadCommandGuard.CodeTrustVariables).
-    (@"(?i)SetSystemVariable\s*\(\s*""(SECURELOAD|TRUSTEDPATHS|TRUSTEDDOMAINS|LEGACYCODESEARCH|ACADLSPASDOC)""", "changing which code Civil 3D trusts"),
+    // The system variables the AI never changes (AcadCommandGuard.ProtectedVariables): which code Civil 3D trusts and
+    // loads, and where it writes autosaves and its command log.
+    (@"(?i)SetSystemVariable\s*\(\s*""(SECURELOAD|TRUSTEDPATHS|TRUSTEDDOMAINS|LEGACYCODESEARCH|ACADLSPASDOC|APPAUTOLOAD|DEMANDLOAD|SAVEFILEPATH|LOGFILEPATH)""", "changing which code Civil 3D trusts and loads, or where it writes autosaves and its log"),
     (@"\bCivil3DMcpPlugin\s*\.|\b(PluginRuntime|RpcTcpServer|CommandDispatcher|ScriptEngine|ScriptLibrary|FileBoundary|JobRegistry)\b", "calling MCP plugin internals"),
   });
 

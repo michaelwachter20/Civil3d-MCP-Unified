@@ -154,6 +154,15 @@ internal static class ScriptToolChecks
       "DEL after a command's answers was allowed.");
     ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.SETVAR", "SECURELOAD", 0.0 }, null),
       "A code-trust variable was allowed.");
+    // Added 2026-12-04: plug-in loading at startup, add-in demand loading, the autosave folder and the command log.
+    foreach (var variable in new[] { "APPAUTOLOAD", "DEMANDLOAD", "SAVEFILEPATH", "LOGFILEPATH" })
+    {
+      ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.SETVAR", variable, 0.0 }, null),
+        $"{variable} was allowed.");
+      ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { variable.ToLowerInvariant(), "x" }, null),
+        $"{variable} typed as a command was allowed.");
+    }
+    AcadCommandGuard.Check(new object[] { "_.SETVAR", "OSMODE", 0.0 }, null);   // an ordinary variable stays allowed
     ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.LINE", "(command \"x\")" }, null),
       "AutoLISP in a later token was allowed.");
     ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "XX" }, new HashSet<string>(new[] { "XX" })),

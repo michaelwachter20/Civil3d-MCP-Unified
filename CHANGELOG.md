@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Four more system variables the AI never changes** (idea from LuiccianDev/autocad-mcp): `APPAUTOLOAD` (which
+  plug-ins load at startup), `DEMANDLOAD` (when add-ins load by themselves), `SAVEFILEPATH` (where autosaves go) and
+  `LOGFILEPATH` (where the command log is written), in `acad_command` and in C#, beside the code-trust variables.
+  You still change them yourself in Civil 3D.
+
 ## v3.1.1 — 2026-12-04
 
 Fixes from two reviews of other Civil 3D MCP servers, each checked live on Civil 3D 2027.1.1. One is a safety fix:

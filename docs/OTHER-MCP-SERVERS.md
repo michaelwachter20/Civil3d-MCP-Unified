@@ -198,8 +198,9 @@ approves, test, commit, then delete the clone.
     paper with the layout's orientation when part of a name matches several. Save As and new sheet sets refuse a
     missing folder too.
 - **Not taken yet:** layout creation and page setup with US papers (their LayoutService is a good base), image
-  attach placed from a world file (RasterImageService), the command-line state after `acad_command` (that file is
-  being worked on elsewhere), a few more forbidden system variables (APPAUTOLOAD, DEMANDLOAD, SAVEFILEPATH, LOGFILEPATH).
+  attach placed from a world file (RasterImageService). Taken since: the command-line state after `acad_command`
+  (`completed: false`, `stillRunning`) and four more system variables the AI never changes (APPAUTOLOAD, DEMANDLOAD,
+  SAVEFILEPATH, LOGFILEPATH).
 - **Not better:** Edit Guard, fire-and-forget command strings, AutoLISP, signed page cursors, screen-copy screenshots,
   drawn title blocks, ISO-only paper, older DWG versions, its Civil 3D tools.
 

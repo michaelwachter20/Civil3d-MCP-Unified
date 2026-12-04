@@ -60,3 +60,14 @@ describe("the approval fingerprint", () => {
     expect(policy).toMatch(/`userEdits`/);
   });
 });
+
+describe("system variables the AI never changes", () => {
+  it("include plug-in and add-in loading, the autosave folder and the command log, in acad_command and in C#", () => {
+    const guard = plugin("AcadCommandGuard.cs");
+    const sandbox = plugin("ScriptSandbox.cs");
+    for (const variable of ["SECURELOAD", "TRUSTEDPATHS", "APPAUTOLOAD", "DEMANDLOAD", "SAVEFILEPATH", "LOGFILEPATH"]) {
+      expect(guard, variable).toContain(`["${variable}"] = "decides`);
+      expect(sandbox, variable).toMatch(new RegExp(`SetSystemVariable[^\\n]*${variable}`));
+    }
+  });
+});

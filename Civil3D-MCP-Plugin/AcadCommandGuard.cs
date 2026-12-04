@@ -1,6 +1,7 @@
 // AcadCommandGuard.cs - what acad_command (ScriptCommands.RunAcadCommandAsync) refuses while host protection is on:
 // commands that start programs, load code, run script files, close the session or the AI connection, open dialogs
-// that would block the host queue, AutoLISP, and the system variables that decide which code Civil 3D trusts.
+// that would block the host queue, AutoLISP, and the system variables that decide which code Civil 3D trusts and
+// loads, and where it writes autosaves and its command log.
 // Every word of every command token is checked, not only the first: once a command ends, the remaining answers are
 // read as new commands ("_.LINE", p1, p2, "", "DEL", ...). The external commands of the acad.pgp file Civil 3D
 // actually uses (DEL, DIR, EDIT, TYPE, NOTEPAD, ... run Windows programs; DEL deletes files) and aliases that point
@@ -24,14 +25,29 @@ internal static class AcadCommandGuard
     "CATALOG", "DEL", "DIR", "EDIT", "TYPE", "EXPLORER", "NOTEPAD", "PBRUSH", "BROWSER",
   };
 
-  /// <summary>System variables that decide which code Civil 3D trusts and loads: never changed by the AI.</summary>
-  public static readonly string[] CodeTrustVariables =
-    { "SECURELOAD", "TRUSTEDPATHS", "TRUSTEDDOMAINS", "LEGACYCODESEARCH", "ACADLSPASDOC" };
+  /// <summary>
+  /// System variables the AI never changes, with what each decides: which code Civil 3D trusts and loads, and where it
+  /// writes autosaves and its command log. APPAUTOLOAD, DEMANDLOAD, SAVEFILEPATH and LOGFILEPATH were added 2026-12-04
+  /// (idea from LuiccianDev/autocad-mcp, Apache-2.0). The user changes them in Civil 3D.
+  /// </summary>
+  public static readonly IReadOnlyDictionary<string, string> ProtectedVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+  {
+    ["SECURELOAD"] = "decides which code Civil 3D trusts",
+    ["TRUSTEDPATHS"] = "decides which code Civil 3D trusts",
+    ["TRUSTEDDOMAINS"] = "decides which code Civil 3D trusts",
+    ["LEGACYCODESEARCH"] = "decides which code Civil 3D trusts",
+    ["ACADLSPASDOC"] = "decides which code Civil 3D loads with every drawing",
+    ["APPAUTOLOAD"] = "decides which plug-ins Civil 3D loads at startup",
+    ["DEMANDLOAD"] = "decides when add-ins load by themselves",
+    ["SAVEFILEPATH"] = "decides where automatic saves go",
+    ["LOGFILEPATH"] = "decides where the command-line log is written",
+  };
 
   /// <summary>
   /// Throws CIVIL3D.SANDBOX_VIOLATION when a string token holds AutoLISP, or any word in it is a blocked command, an
   /// external command or alias of a blocked command from acad.pgp (<paramref name="pgpBlocked"/>, from AcadPgpFile;
-  /// null before the main thread can read it), or a code-trust system variable. Nothing has run when it throws.
+  /// null before the main thread can read it), or a protected system variable (<see cref="ProtectedVariables"/>). Nothing
+  /// has run when it throws.
   /// </summary>
   public static void Check(object[] tokens, ISet<string>? pgpBlocked)
   {
@@ -49,10 +65,10 @@ internal static class AcadCommandGuard
       {
         var word = raw.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
         if (word.Length == 0) continue;
-        if (CodeTrustVariables.Contains(word, StringComparer.OrdinalIgnoreCase))
+        if (ProtectedVariables.TryGetValue(word, out var decides))
         {
           throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
-            $"'{word}' decides which code Civil 3D trusts; the AI never changes it. The user can, in Civil 3D (OPTIONS).");
+            $"'{word}' {decides}; the AI never changes it. The user can, in Civil 3D (OPTIONS or the command line).");
         }
 
         if (BlockedCommands.Contains(word) || pgpBlocked?.Contains(word) == true)
