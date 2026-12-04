@@ -491,11 +491,13 @@ export function buildExposureOutputSchema(
   const responseSchemas = actionNames.map((actionName) =>
     definition.actions[actionName]?.responseSchema ?? z.unknown()
   );
+  // An answer over the inline budget comes back shortened (largeAnswer.ts fitAnswer: { truncated: true, ... }), which
+  // a strict response schema with required fields would refuse after the action had already run (2026-12-03 review):
+  // the shortened shape is always allowed too.
+  const shortenedAnswer = z.object({ truncated: z.literal(true) }).passthrough();
   const resultSchema = responseSchemas.length === 0
     ? z.unknown()
-    : responseSchemas.length === 1
-      ? responseSchemas[0]
-      : z.union(responseSchemas as unknown as [ZodTypeAny, ZodTypeAny, ...ZodTypeAny[]]);
+    : z.union([...responseSchemas, shortenedAnswer] as unknown as [ZodTypeAny, ZodTypeAny, ...ZodTypeAny[]]);
 
   return z.object({ action: actionSchema, result: resultSchema });
 }
