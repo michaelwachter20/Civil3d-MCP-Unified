@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased
+## v3.0.0 — 2026-12-04
+
+A major release: several Civil 3D windows at once, a session key, search mode, an undo that takes back only the AI's
+changes, a whole-repository bug review with every fix checked live in Civil 3D 2027, and features from a survey of
+other Civil 3D MCP servers.
+
+**Upgrading from 2.x** (what can change for an existing setup):
+- **Update the plugin and the MCP server together.** Since the session key, a 2.x server can't drive a 3.0 plugin and
+  the other way round. Close Civil 3D, install both from the zip (`INSTALL.md`), then restart Claude.
+- **Ports 8080-8089.** Each Civil 3D window with the AI connection on is a numbered session on the first free port;
+  with more than one, the AI asks which (`civil3d_session`).
+- **The HTTP bridge is off by default.** Set `MCP_HTTP_ENABLED=true` if something of yours called it.
+- **Read-only C# is stricter.** `civil3d_query` and previews refuse commits, own transactions or locks, commands,
+  saves, file writes, reflection, blocking waits and the plugin's own classes. A saved script that did any of these in
+  read mode must be saved as a write script.
+- **Data shortcut folders** must be inside the allowed export roots (publish) or import roots (reference): a shortcut
+  folder on a network share needs `CIVIL3D_EXPORT_ROOTS`.
+- **Units come from Civil 3D's drawing units**, not AutoCAD's INSUNITS: a drawing where the two disagree now reports
+  Civil 3D's unit.
+- **Pipe data's `slope`** is the fall toward the end as a ratio, the same sign as `slopePercent` (it was Civil 3D's
+  `Pipe.Slope`, positive uphill).
+- **Point import without `ifNumberExists`** always renumbers a point whose number is taken; it never overwrites or
+  merges.
 
 - **Small fixes from the 2026-12-04 live checks:**
   - The undo answer lists a measurement (stage storage, cost estimate, volumes: run and never committed) as "a
