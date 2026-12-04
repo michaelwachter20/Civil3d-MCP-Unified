@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## v3.1.1 — 2026-12-04
+
+Fixes from two reviews of other Civil 3D MCP servers, each checked live on Civil 3D 2027.1.1. One is a safety fix:
+read-only code could change a profile's grade points without approval. Update the plugin and the MCP server
+together as usual (`INSTALL.md`), then restart Claude.
+
+**What can behave differently:**
+- A `civil3d_query` (read-only C#) refuses Civil 3D calls and property assignments that change data, and a preview
+  refuses changes to grade points and profile segments. Do such changes with `civil3d_execute` (approval).
+- Sheet viewport `scale` on a metric sheet is now a ratio: 500 is 1:500 (a metres drawing on a millimetre sheet came out 1000 times too small). On an inch
+  sheet of a feet drawing nothing changes: 40 is 1" = 40'.
+- An approval is cancelled by any edit you make in the drawing before it is used; ask for it again.
 
 - **From the review of LuiccianDev/autocad-mcp (Apache-2.0; ideas taken, nothing copied):**
   - **Approvals no longer survive your edits.** An approval is tied to the drawing's state, which was the file,
