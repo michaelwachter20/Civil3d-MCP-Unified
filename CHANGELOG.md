@@ -7,7 +7,13 @@
   go to Civil 3D as the objects (an ObjectId and a selection set), as a click would, so the object doesn't have to be
   on screen. A typed point at such a prompt was refused or missed, which left the AI asking the user to click, e.g.
   once per section view when projecting points (`PROJECTOBJECTSTOSECT`). A handle that isn't a live object of the
-  active drawing is refused before the command runs. A command that opens a dialog still waits for the user's OK.
+  active drawing is refused before the command runs.
+- **`acad_command` can press a dialog's button:** `dialog: {"title": "Project Objects To Section View", "press": "OK"}`
+  makes the plugin press that button in the window with exactly that title while that one command runs (Windows UI
+  Automation, with a Win32 click as the fallback), up to `times` times (default 1). It never presses anything in
+  another window or after the command ends, and the title and button are part of what the user approves. The answer's
+  `dialog.pressed` says how often it pressed; 0 means nothing matched and the user answered the dialog. Together with
+  the handles above, projecting points to section views now runs with no clicks.
 
 ## v3.0.1 — 2026-12-04
 

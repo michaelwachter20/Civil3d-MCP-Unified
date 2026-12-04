@@ -165,7 +165,9 @@ public static class ScriptCommands
   /// <c>runAcadCommand</c> (acad_command): runs one AutoCAD command with its prompt answers through
   /// <c>Editor.CommandAsync</c>. Reads <c>command</c> (required): a string, or an array whose first item is the command
   /// name and the rest are answers (strings, numbers, booleans as _Yes/_No, {x,y,z?} points, "" for Enter,
-  /// {handle} for an object prompt and {handles:[...]} for a "Select objects" prompt; see <see cref="ResolveObjectTokens"/>).
+  /// {handle} for an object prompt and {handles:[...]} for a "Select objects" prompt; see <see cref="ResolveObjectTokens"/>),
+  /// and optionally <c>dialog</c> {title, press, times?}: a dialog the command opens and the button the plugin presses in
+  /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
   /// drawing. Command-line output isn't captured. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
   /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
@@ -175,6 +177,7 @@ public static class ScriptCommands
   {
     AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
     var tokens = ParseCommandTokens(parameters);
+    var dialog = ParseDialog(parameters?["dialog"]);
     var commandName = tokens[0] as string ?? string.Empty;
     var normalized = commandName.TrimStart('_', '.', '-', '+').ToUpperInvariant();
 
@@ -205,6 +208,7 @@ public static class ScriptCommands
 
       var answers = ResolveObjectTokens(tokens, document.Database);
       var started = DateTime.UtcNow;
+      var presser = dialog is { } d ? DialogButtonPresser.Start(d.Title, d.Press, d.Times) : null;
       try
       {
         await document.Editor.CommandAsync(answers);
@@ -215,9 +219,13 @@ public static class ScriptCommands
           "CIVIL3D.COMMAND_FAILED",
           $"Command '{commandName}' failed: {exception.Message}. Check the prompt sequence (use \"\" for Enter) and prefix with '_.' for language independence.");
       }
+      finally
+      {
+        presser?.Dispose();
+      }
 
-      PluginLog.Info("Script", $"acad_command {commandName} tokens={tokens.Length}");
-      return new Dictionary<string, object?>
+      PluginLog.Info("Script", $"acad_command {commandName} tokens={tokens.Length} dialogPressed={presser?.Pressed}");
+      var answer = new Dictionary<string, object?>
       {
         ["success"] = true,
         ["command"] = commandName,
@@ -225,6 +233,21 @@ public static class ScriptCommands
         ["elapsedMs"] = (long)(DateTime.UtcNow - started).TotalMilliseconds,
         ["note"] = "Command-line output is not captured. Verify results with civil3d_query.",
       };
+      if (dialog is { } asked && presser != null)
+      {
+        answer["dialog"] = new Dictionary<string, object?>
+        {
+          ["title"] = asked.Title,
+          ["press"] = asked.Press,
+          ["pressed"] = presser.Pressed,
+          ["method"] = presser.Method,
+          ["note"] = presser.Pressed == 0
+            ? "No window with that exact title (or no such button) appeared during the command, so nothing was pressed: the user answered it, or the title/caption differs."
+            : null,
+        };
+      }
+
+      return answer;
     });
   }
 
@@ -261,6 +284,39 @@ public static class ScriptCommands
     }
 
     return tokens;
+  }
+
+  /// <summary>The dialog acad_command may answer: its exact title, the button to press, and how many times.</summary>
+  private sealed record DialogAnswer(string Title, string Press, int Times);
+
+  /// <summary>Reads the optional <c>dialog</c> parameter ({title, press, times?}). Null when absent;
+  /// CIVIL3D.INVALID_INPUT when title or press is missing or too long, or times is outside 1-20.</summary>
+  private static DialogAnswer? ParseDialog(JsonNode? node)
+  {
+    if (node == null) return null;
+    if (node is not JsonObject obj)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "dialog must be {\"title\": \"...\", \"press\": \"OK\"}.");
+    }
+
+    static string Text(JsonNode? value, string name, int max)
+    {
+      var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : string.Empty;
+      if (text.Length == 0 || text.Length > max)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"dialog.{name} must be 1-{max} characters.");
+      }
+
+      return text;
+    }
+
+    var times = 1;
+    if (obj["times"] is JsonValue t && (!t.TryGetValue<int>(out times) || times < 1 || times > 20))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "dialog.times must be 1-20.");
+    }
+
+    return new DialogAnswer(Text(obj["title"], "title", 200), Text(obj["press"], "press", 60), times);
   }
 
   /// <summary>An object answer ({"handle": "5687F"}): given to the prompt as the object itself, as a click on it would.</summary>

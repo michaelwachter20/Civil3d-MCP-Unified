@@ -241,6 +241,16 @@ describe("scripting domain", () => {
     expect(schema.safeParse({ action: "command", command: ["_.LINE", { x: 0, y: 0 }, { x: 10, y: 5 }, ""] }).success).toBe(true);
   });
 
+  it("takes an optional dialog to answer, by exact title and button, with sane limits", () => {
+    const schema = SCRIPTING_DOMAIN_DEFINITION.actions.command.inputSchema;
+    const command = ["_.PROJECTOBJECTSTOSECT", { handles: ["562E0"] }, "", { handle: "5687F" }];
+    expect(schema.safeParse({ action: "command", command, dialog: { title: "Project Objects To Section View", press: "OK" } }).success).toBe(true);
+    expect(schema.safeParse({ action: "command", command, dialog: { title: "X", press: "OK", times: 3 } }).success).toBe(true);
+    for (const bad of [{ title: "", press: "OK" }, { title: "X" }, { title: "X", press: "OK", times: 0 }, { title: "X", press: "OK", times: 21 }, { title: "X", press: "OK", any: true }]) {
+      expect(schema.safeParse({ action: "command", command, dialog: bad }).success).toBe(false);
+    }
+  });
+
   it("maps civil3d_script and civil3d_skills sub-actions onto domain actions", () => {
     const script = SCRIPTING_DOMAIN_DEFINITION.exposures.find((exposure) => exposure.toolName === "civil3d_script")!;
     expect(script.resolveAction({ action: "run", name: "x" }).action).toBe("script_run");

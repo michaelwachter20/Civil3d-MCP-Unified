@@ -118,7 +118,17 @@ const ApiLookupArgs = z.object({
   inherited: z.boolean().optional(),
   limit: z.number().int().min(1).max(50).optional(),
 }).refine((args) => Boolean(args.query?.trim() || args.type), { message: "Give query or type." });
-const CommandArgs = z.object({ action: z.literal("command"), command: CommandSchema });
+/**
+ * A dialog the command opens and the button to press in it (DialogButtonPresser.cs in the plugin): only a window whose
+ * title is exactly `title`, only the button captioned `press`, only while this one command runs, at most `times` times.
+ * Part of the approved parameters, so the user sees which button the AI will press.
+ */
+const DialogAnswerSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  press: z.string().trim().min(1).max(60),
+  times: z.number().int().min(1).max(20).optional(),
+}).strict();
+const CommandArgs = z.object({ action: z.literal("command"), command: CommandSchema, dialog: DialogAnswerSchema.optional() });
 const SkillsListArgs = z.object({ action: z.literal("skills_list"), category: z.string().optional() });
 const SkillsSearchArgs = z.object({ action: z.literal("skills_search"), query: z.string().min(1) });
 const SkillsReadArgs = z.object({ action: z.literal("skills_read"), skillName: z.string().min(1) });
@@ -327,7 +337,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     command: {
       action: "command", inputSchema: CommandArgs, responseSchema: GenericResponseSchema,
       capabilities: ["edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["runAcadCommand"],
-      execute: async (args) => await sendCommand("runAcadCommand", { command: args.command }),
+      execute: async (args) => await sendCommand("runAcadCommand", { command: args.command, ...(args.dialog ? { dialog: args.dialog } : {}) }),
     },
     skills_list: {
       action: "skills_list", inputSchema: SkillsListArgs, responseSchema: GenericResponseSchema,
@@ -645,12 +655,15 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "Answer an object prompt (\"Select a section view\") with {\"handle\":\"5687F\"} and a \"Select objects\" prompt with " +
         "{\"handles\":[\"562E0\",\"562DE\"]} followed by \"\": the objects go in directly, as a click would, without being on screen " +
         "(a typed point at an object prompt is refused or misses). Handles come from the active drawing (civil3d_query). " +
-        "E.g. [\"_.PROJECTOBJECTSTOSECT\",{\"handles\":[...points]},\"\",{\"handle\":\"<section view>\"}]; a command that opens a " +
-        "dialog still waits for the user's OK. " +
+        "E.g. [\"_.PROJECTOBJECTSTOSECT\",{\"handles\":[...points]},\"\",{\"handle\":\"<section view>\"}]. A command that opens a " +
+        "dialog waits for it; give dialog {\"title\":\"Project Objects To Section View\",\"press\":\"OK\"} (exact window title and " +
+        "button caption) and the plugin presses that button itself, only in that window, only during this command; the " +
+        "answer's dialog.pressed says whether it did. Without it, or when nothing matched, the user answers the dialog. " +
         "Command-line output is not captured; verify with civil3d_query. Prefer civil3d_execute for anything the API can do. " +
         "Protected action (approval flow). Shell, NETLOAD, AutoLISP and similar commands are blocked.",
       inputShape: {
         command: CommandSchema.describe("Command name, or an array of command name followed by prompt responses (strings, numbers, booleans, {x,y,z} points, {handle} objects or {handles} selections)."),
+        dialog: DialogAnswerSchema.optional().describe("A dialog the command opens and the button to press in it: {title (exact window title), press (button caption, e.g. OK), times? (1-20, default 1)}."),
       },
       supportedActions: ["command"],
       resolveAction: (rawArgs) => ({ action: "command", args: { ...rawArgs, action: "command" } }),
