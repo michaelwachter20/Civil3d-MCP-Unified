@@ -128,6 +128,19 @@ internal static class FileBoundary
   }
 
   /// <summary>
+  /// Refuses an output path whose folder doesn't exist, before Civil 3D is asked to write there (a plot, a Save As, a
+  /// sheet set file): it failed with Civil 3D's own error, or partway through (2026-12-04, from LuiccianDev/autocad-mcp's
+  /// review). Creates nothing: the user says where a new folder goes. Reads only.
+  /// </summary>
+  public static void RequireExistingFolder(string path)
+  {
+    var folder = Path.GetDirectoryName(path);
+    if (string.IsNullOrEmpty(folder) || Directory.Exists(folder)) return;
+    throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+      $"The folder '{folder}' doesn't exist, so nothing was written. Pick an existing folder, or ask the user to create it.");
+  }
+
+  /// <summary>
   /// Writes <paramref name="content"/> to a caller-supplied export path: resolved as in
   /// <see cref="ResolveExportPath"/>, missing directories created under the root while the directory chain is locked,
   /// written to a hidden temp file and moved into place. Returns the canonical path. Throws CIVIL3D.CONFLICT (exists,

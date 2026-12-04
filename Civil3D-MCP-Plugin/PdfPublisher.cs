@@ -30,7 +30,8 @@ internal static class PdfPublisher
   /// Plots <paramref name="layoutNames"/> (in that order, one page each) to <paramref name="outputPath"/> and returns
   /// the PDF's size in bytes. <paramref name="paperSize"/> is part of a media name ("ANSI_D"); <paramref
   /// name="plotStyleTable"/> a .ctb/.stb name. Throws CIVIL3D.HOST_BUSY when AutoCAD is already plotting,
-  /// CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown layout or paper size, and
+  /// CIVIL3D.INVALID_INPUT for Model or a missing output folder, CIVIL3D.OBJECT_NOT_FOUND for an unknown layout, paper
+  /// size or plot style (all checked before the plot starts), and
   /// CIVIL3D.API_ERROR when the engine finishes but no file (or an empty one) exists, or the file there wasn't written by
   /// this plot (an old one kept because the new one couldn't replace it).
   /// </summary>
@@ -40,6 +41,13 @@ internal static class PdfPublisher
     {
       throw new JsonRpcDispatchException("CIVIL3D.HOST_BUSY", "Civil 3D is already plotting. Try again when that finishes.");
     }
+
+    // Everything a page needs is checked before the plot starts: a misspelled layout further down the list, a plot style
+    // Civil 3D doesn't have or a missing folder used to fail halfway through, or with a raw engine error (2026-12-04, from
+    // LuiccianDev/autocad-mcp's review).
+    FileBoundary.RequireExistingFolder(outputPath);
+    foreach (var name in layoutNames) RequirePlottableLayout(LayoutManager.Current, name);
+    plotStyleTable = MatchPlotStyle(plotStyleTable);
 
     // 2026-12-03 review: with overwrite, a PDF left from an earlier run passed the check below even when this plot
     // wrote nothing. The file must be written after this moment (a little slack for file-system time resolution).
@@ -100,16 +108,7 @@ internal static class PdfPublisher
   /// layout.</summary>
   private static PlotInfo PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
-    if (string.Equals(layoutName, "Model", StringComparison.OrdinalIgnoreCase))
-    {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Publish plots layout tabs, not Model. Name a layout, with a viewport on it.");
-    }
-
-    var layoutId = manager.GetLayoutId(layoutName);
-    if (layoutId.IsNull)
-    {
-      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Layout '{layoutName}' was not found.");
-    }
+    var layoutId = RequirePlottableLayout(manager, layoutName);
 
     manager.CurrentLayout = layoutName;
     var layout = CivilObjectUtils.GetRequiredObject<Layout>(transaction, layoutId, OpenMode.ForRead);
@@ -131,16 +130,60 @@ internal static class PdfPublisher
     return info;
   }
 
-  /// <summary>The paper asked for (part of its name, "ANSI_D"), else the layout's own if the PDF device has it, else
-  /// 11x17 landscape, else the device's first. An unmatched <paramref name="paperSize"/> throws
-  /// CIVIL3D.OBJECT_NOT_FOUND listing the device's media (LookupUtils.NotFound).</summary>
+  /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND (listing the layouts) for a
+  /// name that isn't a layout tab.</summary>
+  private static ObjectId RequirePlottableLayout(LayoutManager manager, string layoutName)
+  {
+    if (string.Equals(layoutName, "Model", StringComparison.OrdinalIgnoreCase))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Publish plots layout tabs, not Model. Name a layout, with a viewport on it. Nothing was plotted.");
+    }
+
+    var layoutId = manager.GetLayoutId(layoutName);
+    if (layoutId.IsNull)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Layout '{layoutName}' was not found. Nothing was plotted.");
+    }
+
+    return layoutId;
+  }
+
+  /// <summary>The plot style table's name as Civil 3D lists it (case aside); null when none was asked for; otherwise
+  /// CIVIL3D.OBJECT_NOT_FOUND listing the tables Civil 3D has.</summary>
+  private static string? MatchPlotStyle(string? plotStyleTable)
+  {
+    if (string.IsNullOrWhiteSpace(plotStyleTable)) return null;
+    var tables = PlotSettingsValidator.Current.GetPlotStyleSheetList().Cast<string>().ToList();
+    return tables.FirstOrDefault(name => string.Equals(name, plotStyleTable.Trim(), StringComparison.OrdinalIgnoreCase))
+      ?? throw LookupUtils.NotFound("Plot style table", plotStyleTable, tables);
+  }
+
+  /// <summary>Whether a canonical media name ("ANSI_D_(34.00_x_22.00_Inches)") is landscape (wider than tall); null
+  /// when its size can't be read from the name.</summary>
+  internal static bool? IsLandscape(string mediaName)
+  {
+    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)");
+    if (!size.Success) return null;
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    return double.Parse(size.Groups[1].Value, invariant) >= double.Parse(size.Groups[2].Value, invariant);
+  }
+
+  /// <summary>The paper asked for (its full name, or part of it: "ANSI_D"), else the layout's own if the PDF device has
+  /// it, else 11x17 landscape, else the device's first. Part of a name matches several papers ("ANSI_D" is landscape
+  /// and portrait): the one with the layout's own orientation is taken, landscape when that isn't known; it used to be
+  /// the first in the list (2026-12-04, from LuiccianDev/autocad-mcp's review). An unmatched
+  /// <paramref name="paperSize"/> throws CIVIL3D.OBJECT_NOT_FOUND listing the device's media (LookupUtils.NotFound).</summary>
   private static string ChooseMedia(PlotSettingsValidator validator, PlotSettings settings, string layoutMedia, string? paperSize)
   {
     var media = validator.GetCanonicalMediaNameList(settings).Cast<string>().ToList();
     if (!string.IsNullOrWhiteSpace(paperSize))
     {
-      return media.FirstOrDefault(name => name.Contains(paperSize, StringComparison.OrdinalIgnoreCase))
-        ?? throw LookupUtils.NotFound("Paper size", paperSize, media);
+      var exact = media.FirstOrDefault(name => string.Equals(name, paperSize.Trim(), StringComparison.OrdinalIgnoreCase));
+      if (exact != null) return exact;
+      var matches = media.Where(name => name.Contains(paperSize.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+      if (matches.Count == 0) throw LookupUtils.NotFound("Paper size", paperSize, media);
+      var landscape = IsLandscape(layoutMedia ?? string.Empty) ?? true;
+      return matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0];
     }
 
     return media.FirstOrDefault(name => name == layoutMedia)

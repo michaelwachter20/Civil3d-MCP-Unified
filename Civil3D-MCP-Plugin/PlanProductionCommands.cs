@@ -106,6 +106,7 @@ public static class PlanProductionCommands
     var description = PluginRuntime.GetOptionalString(parameters, "description");
     var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
     var outputPath = FileBoundary.ResolveExportPath(PluginRuntime.GetRequiredString(parameters, "outputPath"), overwrite, ".dst");
+    FileBoundary.RequireExistingFolder(outputPath);
     var layoutNames = (PluginRuntime.GetParameter(parameters, "layoutNames") as JsonArray)?
       .Select(node => node?.GetValue<string>())
       .Where(layout => !string.IsNullOrWhiteSpace(layout))

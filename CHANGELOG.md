@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **From the review of LuiccianDev/autocad-mcp (Apache-2.0; ideas taken, nothing copied):**
+  - **Approvals no longer survive your edits.** An approval is tied to the drawing's state, which was the file,
+    units, the unsaved flag and object counts; in a drawing with unsaved changes, an edit that added or removed
+    nothing (a move, a property, a viewport scale: seen live) left an approved change valid. The plugin now counts
+    your own edits to the drawing's content (not the AI's, not tab switches or zooms), and that count is part of it.
+  - **PDF publishing checks before it plots:** every layout, the plot style (an unknown one lists the ones Civil 3D
+    has) and the output folder, instead of failing halfway or with a raw error. ``paperSize`` given as part of a name
+    (""ANSI_D"") takes the paper with the layout's orientation, landscape by default; it took the first match.
+  - **A missing folder** is refused before Civil 3D is asked to write a PDF, a Save As or a new sheet set file;
+    nothing is created.
+
 - **From the review of medmonie/civil3d-mcp (noncommercial license: ideas only), each checked live on Civil 3D
   2027.1.1:**
   - **Read-only code could change profiles.** Civil 3D applies edits to a profile's grade points made through a

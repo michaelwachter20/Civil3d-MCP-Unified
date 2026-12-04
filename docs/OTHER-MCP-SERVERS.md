@@ -182,12 +182,32 @@ approves, test, commit, then delete the clone.
   from Civil 3D, while the answer said the scale asked for. Now a never-opened layout is set up first
   (`Layout.Initialize`), the viewport is turned on last, and a scale is changed with its layout open.
 
+### LuiccianDev/autocad-mcp - done 2026-12-04
+
+- <https://github.com/LuiccianDev/autocad-mcp>, Apache-2.0 (from 2.3.0; MIT before), so code may be reused with its
+  copyright line and a note of our changes; nothing was copied this time. Reviewed at commit 6fa580e (2026-11-27,
+  v2.7.0, AutoCAD / Civil 3D 2027). Python or .NET MCP server over loopback HTTP with a token to a .NET 10 plugin that
+  works from AutoCAD's Idle event; 90 tools, mostly plain AutoCAD (layouts, viewports, title block, PDF, images,
+  AutoLISP); 11 thin Civil 3D tools.
+- **Fixed in ours:**
+  - **Approvals survived a user's edit** that added or removed nothing (the fingerprint was file, units, the unsaved
+    flag and object counts; seen live: a viewport scale change left it unchanged). getDrawingInfo now reports
+    `userEdits`, the user's own changes to drawing content counted by UndoGuard, and the fingerprint includes it.
+  - **PDF publishing** checks every layout, the plot style and the output folder before the plot starts (a wrong
+    layout late in the list stopped it halfway, an unknown plot style gave a raw error), and `paperSize` takes the
+    paper with the layout's orientation when part of a name matches several. Save As and new sheet sets refuse a
+    missing folder too.
+- **Not taken yet:** layout creation and page setup with US papers (their LayoutService is a good base), image
+  attach placed from a world file (RasterImageService), the command-line state after `acad_command` (that file is
+  being worked on elsewhere), a few more forbidden system variables (APPAUTOLOAD, DEMANDLOAD, SAVEFILEPATH, LOGFILEPATH).
+- **Not better:** Edit Guard, fire-and-forget command strings, AutoLISP, signed page cursors, screen-copy screenshots,
+  drawn title blocks, ISO-only paper, older DWG versions, its Civil 3D tools.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-7. LuiccianDev/autocad-mcp (Apache-2.0) - .NET 10 gateway for AutoCAD 2027 and Civil 3D, plotting
 8. bimwright/dwg-mcp and desarrolloteambimcivil/tbc_mcp_autocad (Apache-2.0) - AutoCAD 2022-2027 gateway, response budgets
 9. ed-fos/autocad-mcp (Apache-2.0) - AutoCAD 2027 in-process add-in, 150+ tools
 10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations

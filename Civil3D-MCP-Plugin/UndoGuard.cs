@@ -34,6 +34,7 @@ internal static class UndoGuard
     public string? EndedBy;                   // why the list was last emptied
     public int OurQueuedUndos;                // UNDO commands we queued that haven't started yet
     public DateTime LastAiEndUtc;             // when the last AI run or queued UNDO ended
+    public long UserEdits;                    // the user's own changes to drawing content (UserEditCount)
   }
 
   // Commands that are part of the AI's own runs (command context itself, undo grouping) or not drawing work.
@@ -118,11 +119,13 @@ internal static class UndoGuard
   {
     try
     {
-      if (state.Running != null || state.Steps.Count == 0) return;
+      if (state.Running != null) return;
       // Civil 3D updates objects of its own just after a command or an AI run ends, and an AI read or preview edits
       // objects inside a transaction it rolls back; none of that is the user's.
       if (DateTime.UtcNow - state.LastAiEndUtc < TimeSpan.FromSeconds(2)) return;
       if (PluginRuntime.AiActiveWithin(TimeSpan.FromSeconds(2))) return;
+      if (IsDrawingContent(changed)) state.UserEdits++;
+      if (state.Steps.Count == 0) return;
       if (!string.IsNullOrEmpty(CommandLineMonitor.ActiveCommandNames())) return; // a command: seen by OnCommandStart
       if (changed is not (Entity or SymbolTableRecord)) return;
       End(state, $"a change made outside a command (to a {changed.GetType().Name}, for example in the Properties palette or with grips)");
@@ -131,6 +134,32 @@ internal static class UndoGuard
     {
       // Never throw inside Civil 3D's notifications.
     }
+  }
+
+  /// <summary>
+  /// Whether a change is to the drawing's content, for <see cref="UserEditCount"/>: entities and table entries (layers,
+  /// styles, blocks), but not viewports, view records or layouts, which change when the user only switches tabs or
+  /// zooms.
+  /// </summary>
+  private static bool IsDrawingContent(DBObject? changed) => changed switch
+  {
+    Viewport => false,
+    AbstractViewTableRecord => false,
+    Entity or SymbolTableRecord => true,
+    _ => false,
+  };
+
+  /// <summary>
+  /// How many changes the user has made to the drawing's content (not the AI, not tab switches or zooms) since Civil 3D
+  /// opened it. getDrawingInfo reports it, so the approval fingerprint (approvalPolicy.ts) changes when the user edits
+  /// between an approval and its call: before, it held only the file, units, the unsaved flag and object counts, so in
+  /// a drawing that already had unsaved changes a move or a property change left an approval valid (2026-12-04, from
+  /// LuiccianDev/autocad-mcp's review; seen live: a viewport scale change left the fingerprint as it was).
+  /// </summary>
+  public static long UserEditCount(Document document)
+  {
+    try { return For(document).UserEdits; }
+    catch (Exception) { return 0; }
   }
 
   private static void End(State state, string why)

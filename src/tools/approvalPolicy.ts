@@ -178,8 +178,11 @@ export function hasApprovalRisk(target: ApprovalTarget): boolean {
 
 /**
  * A hash of the Civil 3D session and the plugin's getDrawingInfo answer (file, units, coordinate system, the
- * unsaved-changes flag, object counts). Any change in it changes the fingerprint: another drawing, but also an edit in the same drawing between
- * approval and call, after which the token is refused and has to be requested again.
+ * unsaved-changes flag, object counts, and `userEdits`: how many changes the user made to the drawing's content,
+ * UndoGuard.UserEditCount). Any change in it changes the fingerprint: another drawing, or an edit by the user in the
+ * same drawing between approval and call, after which the token is refused and has to be requested again. Before
+ * `userEdits` (2026-12-04), an edit that added or removed nothing, in a drawing that already had unsaved changes,
+ * left an approval valid. Tab switches and zooms don't count, nor the AI's own runs.
  */
 export async function getActiveDrawingFingerprint(): Promise<string> {
   // Bound to the Civil 3D session too (its process and port, sessionRegistry.ts): a token approved for a drawing in

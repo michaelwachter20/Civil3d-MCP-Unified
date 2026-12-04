@@ -370,6 +370,7 @@ public static class DrawingCommands
       targetPath = string.IsNullOrWhiteSpace(saveAs)
         ? Path.GetFullPath(targetPath)
         : FileBoundary.ResolveExportPath(targetPath, overwrite, ".dwg");
+      if (!string.IsNullOrWhiteSpace(saveAs)) FileBoundary.RequireExistingFolder(targetPath);
 
       // 2026-12-03 review: an in-place save didn't check that the drawing may be saved there. A drawing opened read-only
       // (or a read-only file) is someone else's to change, and a .dxf would get DWG data under its .dxf name.
@@ -783,6 +784,8 @@ public static class DrawingCommands
       ["linearUnits"] = CivilObjectUtils.LinearUnits(database),
       ["angularUnits"] = angularUnits,
       ["unsavedChanges"] = unsavedChanges,
+      // The user's own edits since the drawing opened (UndoGuard.UserEditCount): part of the approval fingerprint.
+      ["userEdits"] = UndoGuard.UserEditCount(doc),
       ["objectCounts"] = new Dictionary<string, object?>
       {
         ["surfaces"] = civilDoc.GetSurfaceIds().Count,
