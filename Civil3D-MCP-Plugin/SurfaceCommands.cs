@@ -137,8 +137,8 @@ public static class SurfaceCommands
 
   /// <summary>
   /// What uses a surface: alignments with a profile sampled from it, corridors with a target on it, pipe networks with
-  /// it as their reference, other surfaces built from it (a TIN volume surface with it as base or comparison, a
-  /// surface with a paste-surface operation of it), and sample line groups that sample it for sections. Each list
+  /// it as their reference, and surfaces with a paste-surface operation of it. TIN volume surfaces and sample line groups
+  /// aren't checked: reading what they use needs them open for write, which crashed Civil 3D in this read (live 2026-12-04). Each list
   /// holds names; a surface listed as "volume surface X" or "surface X (paste)" says how it depends.
   /// </summary>
   private static SurfaceDependents Dependents(
@@ -170,31 +170,16 @@ public static class SurfaceCommands
 
     var networks = PipeNetworkCommands.NetworksOnSurface(civilDoc, transaction, surfaceId);
 
-    // 2026-12-03 review: deleting a surface that a volume surface compares, or that another surface pastes in, left
-    // that surface broken or silently changed; both now count as uses.
+    // 2026-12-03 review: deleting a surface that another surface pastes in left that surface silently changed; it now
+    // counts as a use.
     var surfaces = new List<string>();
     foreach (ObjectId otherId in civilDoc.GetSurfaceIds())
     {
       if (otherId == surfaceId || otherId.IsErased) continue;
       var other = CivilObjectUtils.GetRequiredObject<CivilSurface>(transaction, otherId, OpenMode.ForRead);
-      if (other is TinVolumeSurface volumeSurface)
-      {
-        try
-        {
-          var volume = volumeSurface.GetVolumeProperties();
-          if (volume.BaseSurface == surfaceId || volume.ComparisonSurface == surfaceId)
-          {
-            surfaces.Add($"volume surface {other.Name}");
-          }
-        }
-        catch (Exception exception) when (exception is not JsonRpcDispatchException)
-        {
-          // Unreadable (an empty or broken volume surface): named as a possible user rather than failing the read.
-          surfaces.Add($"volume surface {other.Name} (its base and comparison couldn't be read)");
-        }
-
-        continue;
-      }
+      // A volume surface's base and comparison can only be read with GetVolumeProperties, which needs the volume surface
+      // open for write (it crashed Civil 3D with eNotOpenForWrite here, live 2026-12-04), so volume surfaces aren't checked.
+      if (other is TinVolumeSurface) continue;
 
       try
       {
@@ -216,26 +201,10 @@ public static class SurfaceCommands
       }
     }
 
-    // Sections sampled from the surface: erasing it leaves the sample line group's source dangling.
+    // Sample line groups aren't checked: their section sources can only be read with SampleLineGroup.GetSectionSources(),
+    // which updates the group and crashed Civil 3D (eNotOpenForWrite) on a group opened for read in this read-only
+    // request (live 2026-12-04; ScriptSandbox blocks the same call in scripts).
     var sampleLineGroups = new List<string>();
-    foreach (ObjectId alignmentId in civilDoc.GetAlignmentIds())
-    {
-      var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignmentId, OpenMode.ForRead);
-      foreach (ObjectId groupId in alignment.GetSampleLineGroupIds())
-      {
-        if (groupId.IsNull || groupId.IsErased) continue;
-        var group = CivilObjectUtils.GetRequiredObject<SampleLineGroup>(transaction, groupId, OpenMode.ForRead);
-        var sources = group.GetSectionSources();
-        for (var index = 0; index < sources.Count; index++)
-        {
-          if (sources[index].SourceId == surfaceId && sources[index].IsSampled)
-          {
-            sampleLineGroups.Add($"{group.Name} (alignment {alignment.Name})");
-            break;
-          }
-        }
-      }
-    }
 
     return new SurfaceDependents(alignments, corridors, networks, surfaces, sampleLineGroups);
   }
