@@ -14,7 +14,8 @@
   isn't the active window), up to `times` times (default 1). It never presses anything in
   another window or after the command ends, and the title and button are part of what the user approves. The answer's
   `dialog.pressed` says how often it pressed; 0 means nothing matched and the user answered the dialog. Together with
-  the handles above, projecting points to section views now runs with no clicks.
+  the handles above, projecting points to section views now runs with no clicks: live-tested on Civil 3D 2027
+  (PROJECTOBJECTSTOSECT, six points to one section view in 0.6 s, every projection at its point's offset and elevation).
 
 ## v3.0.1 — 2026-12-04
 
