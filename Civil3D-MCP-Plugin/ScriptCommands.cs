@@ -170,7 +170,7 @@ public static class ScriptCommands
   /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
   /// drawing. Command-line output isn't captured; when the command is still waiting for input after the answers, the
-  /// answer has completed=false, stillRunning (the command names) and lastPrompt. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
+  /// answer has completed=false, stillRunning (the command names) and lastCommandLines. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
   /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
   /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points.
   /// </summary>
@@ -240,12 +240,14 @@ public static class ScriptCommands
       };
       if (stillRunning.Count > 0)
       {
-        var lines = CommandLineMonitor.LastLines(3);
+        // The command line can lag one prompt behind right after CommandAsync returns (live: "Specify first point:"
+        // while LINE already waited for the next point), so these are the last lines, not a reliable current prompt.
         answer["completed"] = false;
         answer["stillRunning"] = stillRunning;
-        answer["lastPrompt"] = lines.Count > 0 ? lines[^1] : null;
+        answer["lastCommandLines"] = CommandLineMonitor.LastLines(3);
         answer["note"] =
-          $"The command didn't finish: {string.Join(", ", stillRunning)} is still waiting for input at the prompt shown in lastPrompt. " +
+          $"The command didn't finish: {string.Join(", ", stillRunning)} is still waiting for input. lastCommandLines are the last " +
+          "command-line lines; they can lag one prompt behind (civil3d_drawing action=command_line shows the current one). " +
           "acad_command can't answer a command that is already running. Tell the user it is waiting: they finish it in Civil 3D " +
           "(for example a pick only they can make) or press Esc; then, if needed, run it again with every answer, ending with \"\" " +
           "for Enter. Until it ends, other requests wait (CIVIL3D.HOST_BUSY) and C# runs would cancel it.";
@@ -275,18 +277,23 @@ public static class ScriptCommands
   /// </summary>
   private static List<string> StillRunningCommands()
   {
+    const string Wrapper = "EXECUTEFUNCTION";
     var names = new List<string>();
-    void Add(string? text, char separator)
+    void Add(string? text)
     {
-      foreach (var raw in (text ?? string.Empty).Split(separator, StringSplitOptions.RemoveEmptyEntries))
+      // CMDNAMES joins nested commands with an apostrophe ("EXECUTEFUNCTION'LINE"), the events list with ", ": split on
+      // anything that can't be in a command name. A name still glued to the wrapper (seen live as
+      // "EXECUTEFUNCTIONLINE", Civil 3D 2027.1.1) loses the wrapper prefix.
+      foreach (var raw in System.Text.RegularExpressions.Regex.Split(text ?? string.Empty, "[^A-Za-z0-9_$]+"))
       {
-        var name = raw.Trim().TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
-        if (name.Length > 0 && name != "EXECUTEFUNCTION" && !names.Contains(name)) names.Add(name);
+        var name = raw.Trim('_').ToUpperInvariant();
+        if (name.StartsWith(Wrapper, StringComparison.Ordinal)) name = name.Substring(Wrapper.Length).TrimStart('_');
+        if (name.Length > 0 && !names.Contains(name)) names.Add(name);
       }
     }
 
-    Add(Convert.ToString(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("CMDNAMES")), '\'');
-    Add(CommandLineMonitor.ActiveCommandNames(), ',');
+    Add(Convert.ToString(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("CMDNAMES")));
+    Add(CommandLineMonitor.ActiveCommandNames());
     return names;
   }
 

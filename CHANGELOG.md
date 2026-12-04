@@ -14,8 +14,8 @@
     nothing is created.
   - **`acad_command` says when its command didn't finish.** It reported success even when the command was still
     waiting at a prompt (answers that ran out, or a prompt they didn't expect), so the AI built on a command that never
-    ended. The answer now has `completed: false`, `stillRunning` (the command) and `lastPrompt`, and tells the AI to
-    let you finish it or press Esc.
+    ended. The answer now has `completed: false`, `stillRunning` (the command) and `lastCommandLines` (which can lag
+    one prompt behind), and tells the AI to let you finish it or press Esc.
 
 - **From the review of medmonie/civil3d-mcp (noncommercial license: ideas only), each checked live on Civil 3D
   2027.1.1:**
