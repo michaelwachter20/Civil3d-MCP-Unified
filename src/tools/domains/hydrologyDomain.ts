@@ -755,6 +755,8 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("listSsaCapabilities", {}),
       ),
     },
+    // There is no command-line version of these commands in 2027 (only AeccExportStormSewerData / AeccImportStormSewerData,
+    // window-driven; searched the binaries 2026-12-04), so the AI can't pass a network or file.
     // STM export/import send no arguments on purpose: they open Civil 3D's interactive dialogs, and the user picks the
     // file there, so no path from the AI reaches the file system. Both are approval-gated (export / import).
     export_stm: {
@@ -886,7 +888,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_hydrology",
       displayName: "Civil 3D Hydrology",
-      description: "Provides hydrology, catchment, time-of-concentration, SSA, and drainage workflow operations through a single domain tool.",
+      description: "Provides hydrology, catchment, time-of-concentration, SSA, and drainage workflow operations through a single domain tool. export_stm, import_stm and open_storm_sanitary_analysis open Civil 3D's own window and the user finishes it there (network, file and options are picked in the window; nothing else can be passed): tell the user before calling.",
       inputShape: canonicalHydrologyInputShape,
       supportedActions: [
         "list_capabilities",
