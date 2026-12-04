@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0.1 — 2026-12-04
+
+- **Dependencies:** patched versions of three packages that come with the MCP SDK: `cross-spawn` 7.1.2 (critical:
+  command injection on Windows), `hono` 4.13.23 and `@hono/node-server` 2.1.11 (moderate). The server itself uses
+  none of them (it talks over stdio, and its HTTP bridge is Node's own and off by default), but the 3.0.0 zip shipped
+  the old versions. Nothing else changed; update the server and the plugin together as usual.
+
 ## v3.0.0 — 2026-12-04
 
 A major release: several Civil 3D windows at once, a session key, search mode, an undo that takes back only the AI's

@@ -1,5 +1,5 @@
 {
-  "version": "3.0.0",
-  "sourceHash": "b8eab969f23c9e831cd86ac5d86b27585994197f9b9aa9fa6c3ce2e3ac915f65",
+  "version": "3.0.1",
+  "sourceHash": "1f058b4d8025afc23d93d6257e0ba5eaf4cb0bd8302f0c864ebce1d8a7e1fd65",
   "note": "Built locally against Civil 3D 2027 by npm run plugin:prebuild. Autodesk assemblies are not included."
 }
