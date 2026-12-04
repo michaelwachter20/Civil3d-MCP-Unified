@@ -12,6 +12,10 @@
     (""ANSI_D"") takes the paper with the layout's orientation, landscape by default; it took the first match.
   - **A missing folder** is refused before Civil 3D is asked to write a PDF, a Save As or a new sheet set file;
     nothing is created.
+  - **`acad_command` says when its command didn't finish.** It reported success even when the command was still
+    waiting at a prompt (answers that ran out, or a prompt they didn't expect), so the AI built on a command that never
+    ended. The answer now has `completed: false`, `stillRunning` (the command) and `lastPrompt`, and tells the AI to
+    let you finish it or press Esc.
 
 - **From the review of medmonie/civil3d-mcp (noncommercial license: ideas only), each checked live on Civil 3D
   2027.1.1:**

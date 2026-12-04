@@ -169,7 +169,8 @@ public static class ScriptCommands
   /// and optionally <c>dialog</c> {title, press, times?}: a dialog the command opens and the button the plugin presses in
   /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
-  /// drawing. Command-line output isn't captured. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
+  /// drawing. Command-line output isn't captured; when the command is still waiting for input after the answers, the
+  /// answer has completed=false, stillRunning (the command names) and lastPrompt. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
   /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
   /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points.
   /// </summary>
@@ -224,7 +225,11 @@ public static class ScriptCommands
         presser?.Dispose();
       }
 
-      PluginLog.Info("Script", $"acad_command {commandName} tokens={tokens.Length} dialogPressed={presser?.Pressed}");
+      // CommandAsync returns once it has used up the answers, even when the command is still waiting at a prompt
+      // ("Select objects:", a pick, a prompt the answers didn't expect). Say so instead of plain success, or the AI
+      // builds on a command that never finished and a later call cancels it (LuiccianDev/autocad-mcp review).
+      var stillRunning = StillRunningCommands();
+      PluginLog.Info("Script", $"acad_command {commandName} tokens={tokens.Length} dialogPressed={presser?.Pressed} stillRunning={string.Join("|", stillRunning)}");
       var answer = new Dictionary<string, object?>
       {
         ["success"] = true,
@@ -233,6 +238,18 @@ public static class ScriptCommands
         ["elapsedMs"] = (long)(DateTime.UtcNow - started).TotalMilliseconds,
         ["note"] = "Command-line output is not captured. Verify results with civil3d_query.",
       };
+      if (stillRunning.Count > 0)
+      {
+        var lines = CommandLineMonitor.LastLines(3);
+        answer["completed"] = false;
+        answer["stillRunning"] = stillRunning;
+        answer["lastPrompt"] = lines.Count > 0 ? lines[^1] : null;
+        answer["note"] =
+          $"The command didn't finish: {string.Join(", ", stillRunning)} is still waiting for input at the prompt shown in lastPrompt. " +
+          "acad_command can't answer a command that is already running. Tell the user it is waiting: they finish it in Civil 3D " +
+          "(for example a pick only they can make) or press Esc; then, if needed, run it again with every answer, ending with \"\" " +
+          "for Enter. Until it ends, other requests wait (CIVIL3D.HOST_BUSY) and C# runs would cancel it.";
+      }
       if (dialog is { } asked && presser != null)
       {
         answer["dialog"] = new Dictionary<string, object?>
@@ -249,6 +266,28 @@ public static class ScriptCommands
 
       return answer;
     });
+  }
+
+  /// <summary>
+  /// The commands still running after acad_command's answers were used up: CMDNAMES of the active drawing plus those
+  /// the command events say are running, without EXECUTEFUNCTION (the plugin's own command-context wrapper). Main
+  /// thread only. Empty when the command finished.
+  /// </summary>
+  private static List<string> StillRunningCommands()
+  {
+    var names = new List<string>();
+    void Add(string? text, char separator)
+    {
+      foreach (var raw in (text ?? string.Empty).Split(separator, StringSplitOptions.RemoveEmptyEntries))
+      {
+        var name = raw.Trim().TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
+        if (name.Length > 0 && name != "EXECUTEFUNCTION" && !names.Contains(name)) names.Add(name);
+      }
+    }
+
+    Add(Convert.ToString(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("CMDNAMES")), '\'');
+    Add(CommandLineMonitor.ActiveCommandNames(), ',');
+    return names;
   }
 
   /// <summary>Turns <c>command</c> into the object[] CommandAsync takes (strings, invariant-culture numbers, Point3d,
