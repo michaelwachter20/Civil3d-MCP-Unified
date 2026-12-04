@@ -77,14 +77,19 @@ folder (for example `Documents\civil3d-mcp`). Its `INSTALL.md` has the same step
      `claude mcp add --scope project civil3d-mcp -- node "<extracted>\mcp-server\server\index.js"`
      (`--scope user` makes it available in every folder).
    - **Other MCP clients:** a stdio server with command `node` and argument `<extracted>\mcp-server\server\index.js`.
+
+   Connect it **once** per app. Two `civil3d-mcp` entries in one app (say, the `.mcpb` extension and a `claude mcp add`)
+   load the tools twice under one name, and an approval asked from one is then refused by the other.
 3. **Turn the AI connection on** in Civil 3D: click **AI Connection** on the **Civil 3D MCP** ribbon tab, or type
    `C3DMCPSTART`. It is **off** every time Civil 3D starts, and the AI can't reach Civil 3D until you turn it on.
 4. **Try it.** With a drawing open, ask your AI app "run civil3d_health" or "what surfaces and alignments are in this
    drawing?".
 
 **Updating:** close Civil 3D and run the new zip's `Install-Civil3DPlugin.cmd`; reinstall the `.mcpb` or point your
-client at the new `mcp-server` folder. Your preferences, skills, scripts and notes are kept. What changed between
-versions, including any folder moves, is in [CHANGELOG.md](./CHANGELOG.md).
+client at the new `mcp-server` folder, then restart your AI app. Update both parts together: a plugin and a server from
+different versions refuse each other. Your preferences, skills, scripts and notes are kept. What changed between
+versions, including any folder moves, is in [CHANGELOG.md](./CHANGELOG.md); coming from 2.x, read its "Upgrading from
+2.x" list first.
 
 **Uninstalling:** close Civil 3D and run `Uninstall-Civil3DPlugin.cmd`, or remove "Civil 3D MCP plugin" in
 **Windows Settings → Apps**. It also removes the Claude Desktop entry if the installer added it. Saved scripts, the
@@ -147,8 +152,11 @@ the plugin can run in a second Civil 3D next to your working one.
   doesn't fit. `C3DMCPFOLLOW` or `CIVIL3D_FOLLOW_VIEW=false` turns that off.
 - **It can see what you see.** `civil3d_drawing action=command_line` returns the command line and recent commands;
   `action=view_image` sends the AI a picture of the view, the extents or a window (nothing changes in the drawing).
-- **Units it is told.** COGO directions are azimuths in decimal degrees clockwise from north. A positive offset is
-  right of the alignment looking up-station. Profile grades in the QC checks are in percent.
+- **Units it is told.** Lengths, areas and volumes are in the drawing's units as Civil 3D's Drawing Settings set them
+  (Feet or Meters; INSUNITS only refines them, such as US survey feet or millimetres), and every answer names them.
+  COGO directions are azimuths in decimal degrees clockwise from north. A positive offset is right of the alignment
+  looking up-station. Profile grades in the QC checks are in percent. A pipe's `slope` (a ratio) and `slopePercent`
+  are both the fall toward its end: positive downhill.
 
 ---
 
@@ -228,7 +236,7 @@ the selection), and can run it.
 `CIVIL3D_TOOL_MODE=search`: the client then sees only `civil3d_health`, `civil3d_session`, `civil3d_drawing`,
 `civil3d_query`, `civil3d_execute`, `civil3d_skills`, `civil3d_script` and `civil3d_report`, the approval tools and
 `civil3d_help`, plus `civil3d_tools` (search, describe, run read-only actions) and `civil3d_tools_call` (run any
-action, with the usual approval). Every tool stays usable.
+action of any tool, the listed ones included, with the usual approval). Every tool stays usable.
 
 **Engineering checks.** The design checks follow AASHTO's *Green Book* (2018) and say which criterion and basis they
 used; your project's own criteria govern. `civil3d_qc action=check_alignment` checks curve radii against the minimum
@@ -752,8 +760,9 @@ the assistant asks before saving, changing or removing any of it.
 - **Know-how stays general.** Preferences, lessons, skills, scripts and practices are refused when they name a job,
   a drawing file, an absolute or network path, or a folder in your profile; facts about a job go in its project
   notes. The check finds names and paths, not meaning, so read what the assistant wants to save before you say yes.
-- **Lessons find themselves.** Lessons whose topics appear in code the AI runs come back with the result. Skills
-  and lessons record the Civil 3D release they were verified on; on another release the AI is told to verify.
+- **Lessons find themselves.** Lessons whose topics appear as whole words in code the AI runs come back with the
+  result, and with a failed call when its message names two of their topics. Skills and lessons record the Civil 3D
+  release they were verified on; on another release the AI is told to verify.
 - **Add, never delete.** Improving a skill or re-saving a script archives the previous version (`_archive`);
   removing a note, lesson or practice retires it. Your skill with a built-in skill's name replaces it for you, and
   updates never overwrite your files. Everything except the project databases is plain text you can edit.
