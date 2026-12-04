@@ -704,7 +704,7 @@ project's host queue, permissions, approvals and logging.
 |---|---|---|
 | `civil3d_query` | Read-only C#: the transaction is always rolled back; commits, commands, saves and file writes are refused | No |
 | `civil3d_execute` | C# that may change the drawing: commits on success, rolls back on any error, one undo step | Yes |
-| `acad_command` | A native command with its prompt answers, e.g. `["_.-LAYER","_M","C-ROAD",""]` | Yes |
+| `acad_command` | A native command with its prompt answers, e.g. `["_.-LAYER","_M","C-ROAD",""]`; objects are given by handle (`{"handle":"5687F"}` for an object prompt, `{"handles":[...]}` then `""` for Select objects), so no click is needed | Yes |
 | `civil3d_script` | `save` / `list` / `get` / `run` / `delete` saved scripts; `compile` checks code without running it; `api` looks up real Autodesk types and members; `status` | save, run, delete |
 
 Before writing new code the AI looks for a saved script (`civil3d_script action=list`) and a proven skill

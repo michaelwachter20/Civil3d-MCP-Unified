@@ -164,11 +164,12 @@ public static class ScriptCommands
   /// <summary>
   /// <c>runAcadCommand</c> (acad_command): runs one AutoCAD command with its prompt answers through
   /// <c>Editor.CommandAsync</c>. Reads <c>command</c> (required): a string, or an array whose first item is the command
-  /// name and the rest are answers (strings, numbers, booleans as _Yes/_No, {x,y,z?} points, "" for Enter). Runs in
-  /// command context through the host gate (not WriteAsync: no transaction of its own), so it can change the drawing.
-  /// Command-line output isn't captured. Throws CIVIL3D.INVALID_INPUT (no command name), CIVIL3D.SANDBOX_VIOLATION
-  /// (AutoLISP or a blocked command while host protection is on), CIVIL3D.COMMAND_FAILED, and asks the user first
-  /// for commands that create COGO points.
+  /// name and the rest are answers (strings, numbers, booleans as _Yes/_No, {x,y,z?} points, "" for Enter,
+  /// {handle} for an object prompt and {handles:[...]} for a "Select objects" prompt; see <see cref="ResolveObjectTokens"/>).
+  /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
+  /// drawing. Command-line output isn't captured. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
+  /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
+  /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points.
   /// </summary>
   public static async Task<object?> RunAcadCommandAsync(JsonObject? parameters)
   {
@@ -202,10 +203,11 @@ public static class ScriptCommands
         AcadCommandGuard.Check(tokens, AcadPgpFile.Blocked());
       }
 
+      var answers = ResolveObjectTokens(tokens, document.Database);
       var started = DateTime.UtcNow;
       try
       {
-        await document.Editor.CommandAsync(tokens);
+        await document.Editor.CommandAsync(answers);
       }
       catch (System.Exception exception)
       {
@@ -243,6 +245,8 @@ public static class ScriptCommands
       tokens[index] = items[index] switch
       {
         null => string.Empty,
+        JsonObject one when one["handle"] != null => new ObjectToken(ReadHandle(one["handle"], $"command[{index}].handle")),
+        JsonObject many when many["handles"] is JsonArray list => new SelectionToken(ReadHandles(list, $"command[{index}].handles")),
         JsonObject point when point["x"] != null && point["y"] != null => ScriptJson.ToPoint3d(point, $"command[{index}]"),
         JsonValue value when value.TryGetValue<string>(out var text) => text,
         JsonValue value when ScriptJson.TryGetDouble(value, out var number) => number.ToString("R", CultureInfo.InvariantCulture),
@@ -257,6 +261,63 @@ public static class ScriptCommands
     }
 
     return tokens;
+  }
+
+  /// <summary>An object answer ({"handle": "5687F"}): given to the prompt as the object itself, as a click on it would.</summary>
+  private sealed record ObjectToken(long Handle);
+
+  /// <summary>A selection answer ({"handles": [...]}): given to a "Select objects" prompt as one selection set.</summary>
+  private sealed record SelectionToken(long[] Handles);
+
+  /// <summary>Reads one handle (hex text, e.g. "5687F"). CIVIL3D.INVALID_INPUT when it isn't one.</summary>
+  private static long ReadHandle(JsonNode? node, string where)
+  {
+    var text = node is JsonValue value && value.TryGetValue<string>(out var s) ? s.Trim() : null;
+    if (string.IsNullOrEmpty(text) || text.Length > 16 || !long.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var handle) || handle <= 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{where} must be an object handle in hex, e.g. \"5687F\".");
+    }
+
+    return handle;
+  }
+
+  /// <summary>Reads a non-empty list of handles. CIVIL3D.INVALID_INPUT when it is empty or holds a non-handle.</summary>
+  private static long[] ReadHandles(JsonArray list, string where)
+  {
+    if (list.Count == 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{where} must list at least one handle.");
+    }
+
+    return list.Select((node, index) => ReadHandle(node, $"{where}[{index}]")).ToArray();
+  }
+
+  /// <summary>
+  /// Turns object and selection answers into what <c>Editor.CommandAsync</c> hands a prompt directly: an ObjectId (an
+  /// object prompt such as "Select a section view", where a typed point is refused or misses the object when it isn't on
+  /// screen) and a SelectionSet (a "Select objects" prompt; follow it with "" to end the selection). Every handle must be
+  /// a live object of <paramref name="database"/> (the active drawing), else CIVIL3D.INVALID_INPUT and nothing runs.
+  /// Other answers pass through unchanged. Call on the main thread, inside the host gate.
+  /// </summary>
+  private static object[] ResolveObjectTokens(object[] tokens, Autodesk.AutoCAD.DatabaseServices.Database database)
+  {
+    Autodesk.AutoCAD.DatabaseServices.ObjectId Resolve(long handle)
+    {
+      if (!database.TryGetObjectId(new Autodesk.AutoCAD.DatabaseServices.Handle(handle), out var id) || id.IsNull || id.IsErased)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Handle {handle:X} is not an object of the active drawing. Read handles from the active drawing with civil3d_query.");
+      }
+
+      return id;
+    }
+
+    return tokens.Select(token => token switch
+    {
+      ObjectToken one => (object)Resolve(one.Handle),
+      SelectionToken many => SelectionSet.FromObjectIds(many.Handles.Select(Resolve).Distinct().ToArray()),
+      _ => token,
+    }).ToArray();
   }
 
   // ---------------------------------------------------------------------------

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`acad_command` answers object prompts with the object itself:** `{"handle":"5687F"}` answers a prompt such as
+  "Select a sample line or a section view", and `{"handles":[...]}` followed by `""` answers "Select objects". They
+  go to Civil 3D as the objects (an ObjectId and a selection set), as a click would, so the object doesn't have to be
+  on screen. A typed point at such a prompt was refused or missed, which left the AI asking the user to click, e.g.
+  once per section view when projecting points (`PROJECTOBJECTSTOSECT`). A handle that isn't a live object of the
+  active drawing is refused before the command runs. A command that opens a dialog still waits for the user's OK.
+
 ## v3.0.1 — 2026-12-04
 
 - **Dependencies:** patched versions of three packages that come with the MCP SDK: `cross-spawn` 7.1.2 (critical:

@@ -225,6 +225,22 @@ describe("scripting domain", () => {
     expect(riskFor("skills_read")).toBe(false);
   });
 
+  it("lets acad_command answer object prompts with a handle and Select objects with a list of handles", () => {
+    const schema = SCRIPTING_DOMAIN_DEFINITION.actions.command.inputSchema;
+    const ok = schema.safeParse({
+      action: "command",
+      command: ["_.PROJECTOBJECTSTOSECT", { handles: ["562E0", "562de"] }, "", { handle: "5687F" }],
+    });
+    expect(ok.success).toBe(true);
+
+    // Handles are hex; a selection lists at least one; no extra keys sneak through.
+    for (const bad of [{ handle: "XYZ" }, { handle: "" }, { handles: [] }, { handles: ["5687F", "nope"] }, { handle: "5687F", extra: 1 }]) {
+      expect(schema.safeParse({ action: "command", command: ["_.LIST", bad] }).success).toBe(false);
+    }
+    // Points still work alongside.
+    expect(schema.safeParse({ action: "command", command: ["_.LINE", { x: 0, y: 0 }, { x: 10, y: 5 }, ""] }).success).toBe(true);
+  });
+
   it("maps civil3d_script and civil3d_skills sub-actions onto domain actions", () => {
     const script = SCRIPTING_DOMAIN_DEFINITION.exposures.find((exposure) => exposure.toolName === "civil3d_script")!;
     expect(script.resolveAction({ action: "run", name: "x" }).action).toBe("script_run");

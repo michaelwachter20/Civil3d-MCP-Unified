@@ -38,7 +38,15 @@ import { addPractice, describePractices, removePractice, searchPractices, update
 const GenericResponseSchema = z.object({}).passthrough();
 const ScriptArgsSchema = z.record(z.string(), z.unknown());
 const PointTokenSchema = z.object({ x: z.number(), y: z.number(), z: z.number().optional() });
-const CommandTokenSchema = z.union([z.string(), z.number(), z.boolean(), PointTokenSchema]);
+const HandleSchema = z.string().regex(/^[0-9A-Fa-f]{1,16}$/, "an object handle in hex, e.g. \"5687F\"");
+/**
+ * Object answers (ScriptCommands.ResolveObjectTokens in the plugin): {handle} answers an object prompt ("Select a
+ * section view") with that object, as a click would but without the object being on screen; {handles} answers a
+ * "Select objects" prompt with those objects as one selection set (follow it with "" to end the selection).
+ */
+const ObjectTokenSchema = z.object({ handle: HandleSchema }).strict();
+const SelectionTokenSchema = z.object({ handles: z.array(HandleSchema).min(1).max(10_000) }).strict();
+const CommandTokenSchema = z.union([z.string(), z.number(), z.boolean(), PointTokenSchema, ObjectTokenSchema, SelectionTokenSchema]);
 const CommandSchema = z.union([z.string().min(1), z.array(CommandTokenSchema).min(1)]);
 const ModeSchema = z.enum(["write", "read"]);
 const ScriptNameSchema = z.string().min(1).max(64);
@@ -634,10 +642,15 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "Runs a native AutoCAD/Civil 3D command-line command with its prompt responses, e.g. " +
         "[\"_.-LAYER\",\"_M\",\"C-ROAD\",\"\"] or [\"_.ZOOM\",\"_E\"] or [\"_.LINE\",{\"x\":0,\"y\":0},{\"x\":10,\"y\":5},\"\"]. " +
         "Use \"\" for Enter, '_.' prefixes for language-independent names, and dash-prefixed names (-LAYER, -PURGE) to avoid dialogs. " +
+        "Answer an object prompt (\"Select a section view\") with {\"handle\":\"5687F\"} and a \"Select objects\" prompt with " +
+        "{\"handles\":[\"562E0\",\"562DE\"]} followed by \"\": the objects go in directly, as a click would, without being on screen " +
+        "(a typed point at an object prompt is refused or misses). Handles come from the active drawing (civil3d_query). " +
+        "E.g. [\"_.PROJECTOBJECTSTOSECT\",{\"handles\":[...points]},\"\",{\"handle\":\"<section view>\"}]; a command that opens a " +
+        "dialog still waits for the user's OK. " +
         "Command-line output is not captured; verify with civil3d_query. Prefer civil3d_execute for anything the API can do. " +
         "Protected action (approval flow). Shell, NETLOAD, AutoLISP and similar commands are blocked.",
       inputShape: {
-        command: CommandSchema.describe("Command name, or an array of command name followed by prompt responses (strings, numbers, booleans, or {x,y,z} points)."),
+        command: CommandSchema.describe("Command name, or an array of command name followed by prompt responses (strings, numbers, booleans, {x,y,z} points, {handle} objects or {handles} selections)."),
       },
       supportedActions: ["command"],
       resolveAction: (rawArgs) => ({ action: "command", args: { ...rawArgs, action: "command" } }),
