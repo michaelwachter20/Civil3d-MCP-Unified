@@ -2,8 +2,9 @@
 // (ScriptCommands.RunAcadCommandAsync, its `dialog` option). Civil 3D commands such as PROJECTOBJECTSTOSECT open a
 // settings dialog after their prompts; without this the AI had to ask the user to click OK each time. It only ever
 // touches a visible window on AutoCAD's main thread whose title is exactly the one given, and only the button whose
-// caption is exactly the one given, for the length of that one command. Windows UI Automation first (WPF and Win32
-// dialogs), a BM_CLICK on a Win32 child button as the fallback. Never touches the drawing; safe from a worker thread.
+// caption is exactly the one given, for the length of that one command. Windows UI Automation first (WPF dialogs; it
+// saw no buttons in Civil 3D's Win32 Project Objects To Section View), then a WM_COMMAND/BN_CLICKED from the matching
+// Win32 child button to the dialog. Never touches the drawing; safe from a worker thread.
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -18,7 +19,8 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal sealed class DialogButtonPresser : IDisposable
 {
-  private const uint ButtonClick = 0x00F5; // BM_CLICK
+  private const uint Command = 0x0111;     // WM_COMMAND
+  private const int ButtonClicked = 0;     // BN_CLICKED
 
   private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
 
@@ -42,6 +44,9 @@ internal sealed class DialogButtonPresser : IDisposable
 
   [DllImport("user32.dll")]
   private static extern IntPtr PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+  [DllImport("user32.dll")]
+  private static extern int GetDlgCtrlID(IntPtr window);
 
   private readonly string _title;
   private readonly string _button;
@@ -147,7 +152,11 @@ internal sealed class DialogButtonPresser : IDisposable
       return false;
     }, IntPtr.Zero);
     if (target == IntPtr.Zero) return false;
-    PostMessage(target, ButtonClick, IntPtr.Zero, IntPtr.Zero);
+    // Tell the dialog its button was clicked (WM_COMMAND, BN_CLICKED), as the button itself does on a real click.
+    // BM_CLICK to the button is ignored when the dialog isn't the active window, which it isn't while the user works
+    // in the AI's window (Civil 3D 2027, Project Objects To Section View, 2026-12-04).
+    var id = GetDlgCtrlID(target) & 0xFFFF;
+    PostMessage(window, Command, (IntPtr)((ButtonClicked << 16) | id), target);
     Method = "win32";
     return true;
   }

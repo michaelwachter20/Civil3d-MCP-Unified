@@ -10,7 +10,8 @@
   active drawing is refused before the command runs.
 - **`acad_command` can press a dialog's button:** `dialog: {"title": "Project Objects To Section View", "press": "OK"}`
   makes the plugin press that button in the window with exactly that title while that one command runs (Windows UI
-  Automation, with a Win32 click as the fallback), up to `times` times (default 1). It never presses anything in
+  Automation, or for classic Win32 dialogs the button's own "clicked" notice to the dialog, which works while Civil 3D
+  isn't the active window), up to `times` times (default 1). It never presses anything in
   another window or after the command ends, and the title and button are part of what the user approves. The answer's
   `dialog.pressed` says how often it pressed; 0 means nothing matched and the user answered the dialog. Together with
   the handles above, projecting points to section views now runs with no clicks.
