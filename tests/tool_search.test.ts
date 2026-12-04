@@ -55,8 +55,11 @@ describe("search mode", () => {
   it("lists only the core tools and hands the rest to civil3d_tools", () => {
     vi.stubEnv("CIVIL3D_TOOL_MODE", "search");
     const { server, tools } = fakeServer();
-    const hidden = registerManifestTools(server);
+    const core: Parameters<typeof registerToolSearch>[1] = [];
+    const hidden = registerManifestTools(server, core);
     expect([...tools.keys()].every((name) => SEARCH_MODE_CORE_TOOLS.has(name))).toBe(true);
+    expect(core.map((entry) => entry.exposure.toolName)).toContain("civil3d_drawing");
+    expect(core.map((entry) => entry.exposure.toolName)).not.toContain("civil3d_pipe");
     expect(hidden.map((entry) => entry.exposure.toolName)).toContain("civil3d_pipe");
     expect(hidden.map((entry) => entry.exposure.toolName)).not.toContain("civil3d_execute");
   });
@@ -90,5 +93,19 @@ describe("search mode", () => {
 
     expect((await call.callback({ name: "test_pipe_tool", arguments: { action: "resize" } })).content[0].text).toBe("ran resize");
     expect((await call.callback({ name: "nope" })).isError).toBe(true);
+  });
+
+  it("runs and describes the listed core tools too, without searching them (civil3d_tools_call had no civil3d_drawing)", async () => {
+    const { server, tools } = fakeServer();
+    const coreExposure = { ...definition.exposures[0], toolName: "test_core_tool", description: "Core drawing tool. Storm sewer words." };
+    captureToolHandler("test_core_tool", async (args) => ({ content: [{ type: "text", text: `core ${String(args.action)}` }] }));
+    registerToolSearch(server, [], [{ exposure: coreExposure, definition }]);
+    const search = tools.get("civil3d_tools")!;
+    const call = tools.get("civil3d_tools_call")!;
+    expect((await call.callback({ name: "mcp__civil3d-mcp__test_core_tool", arguments: { action: "resize" } })).content[0].text).toBe("core resize");
+    expect((await search.callback({ action: "read", name: "test_core_tool", arguments: { action: "list_networks" } })).content[0].text).toBe("core list_networks");
+    expect((await search.callback({ action: "describe", name: "test_core_tool" })).isError).toBeFalsy();
+    const found = JSON.parse((await search.callback({ action: "search", query: "storm sewer" })).content[0].text);
+    expect(found.tools.map((tool: { name: string }) => tool.name)).not.toContain("test_core_tool");
   });
 });

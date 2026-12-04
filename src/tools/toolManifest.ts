@@ -141,9 +141,13 @@ export function findManifestActionByCall(toolName: string, action: string, param
  * Registers every domain at startup: all handlers are captured for HTTP and orchestration, and the exposures that
  * selectManifestExposures picks are listed to the MCP client. CIVIL3D_ENABLE_TOOL_ALIASES is read once, here, so a
  * change needs a server restart. In search mode (CIVIL3D_TOOL_MODE=search) only SEARCH_MODE_CORE_TOOLS are listed and
- * the other selected exposures are returned, for civil3d_tools to find and run.
+ * the other selected exposures are returned, for civil3d_tools to find and run; the listed core tools are added to
+ * `core` when given, so civil3d_tools_call can run them too.
  */
-export function registerManifestTools(server: McpServer): Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }> {
+export function registerManifestTools(
+  server: McpServer,
+  core?: Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }>,
+): Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }> {
   const includeAliases = process.env.CIVIL3D_ENABLE_TOOL_ALIASES?.trim().toLowerCase() === "true";
   // Search mode (toolSearch.ts): only the everyday tools are listed; the rest are found and run through civil3d_tools.
   const searchMode = toolMode() === "search";
@@ -154,6 +158,7 @@ export function registerManifestTools(server: McpServer): Array<{ exposure: Doma
     const listed = searchMode ? selected.filter((exposure) => SEARCH_MODE_CORE_TOOLS.has(exposure.toolName)) : selected;
     if (searchMode) {
       hidden.push(...selected.filter((exposure) => !listed.includes(exposure)).map((exposure) => ({ exposure, definition })));
+      core?.push(...listed.map((exposure) => ({ exposure, definition })));
     }
     registerSelectedDomainTools(server, definition, listed);
   }

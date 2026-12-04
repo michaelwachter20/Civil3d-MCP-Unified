@@ -153,9 +153,26 @@ const PipeCheckInterferenceArgsSchema = z.object({
   networkName: z.string(),
   targetType: z.enum(["surface", "pipe_network"]),
   targetName: z.string(),
-  minClearance: z.number().optional(),
+  minClearance: z.number().optional().describe("Surface target: the least cover (surface minus pipe top). Pipe network target: the least gap between pipes. Default 0."),
+  minCoverDepth: z.number().nonnegative().optional().describe("Surface targets only: the least cover over the pipe top, used as minClearance when that isn't given."),
   sampleSpacing: z.number().positive().optional(),
 });
+/**
+ * The clearance check_interference sends: for a surface target the clearance is the cover, so `minCoverDepth` stands in
+ * when `minClearance` isn't given (it used to be ignored, seen live 2026-12-04). Between pipe networks cover means
+ * nothing, so it is refused there rather than dropped.
+ */
+export function coverClearance(targetType: string, minClearance?: number, minCoverDepth?: number): number | undefined {
+  if (minCoverDepth === undefined) return minClearance;
+  if (targetType !== "surface") {
+    throw new Error("minCoverDepth applies only to targetType 'surface'; between pipe networks give minClearance (the least gap between pipes).");
+  }
+  if (minClearance !== undefined && minClearance !== minCoverDepth) {
+    throw new Error(`minClearance (${minClearance}) and minCoverDepth (${minCoverDepth}) differ; for a surface target they are the same cover limit, so give one.`);
+  }
+  return minCoverDepth;
+}
+
 const PipeCreateArgsSchema = z.object({
   action: z.literal("create"),
   name: z.string(),
@@ -557,13 +574,18 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: true,
       pluginMethods: ["checkPipeNetworkInterference"],
-      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("checkPipeNetworkInterference", {
-        networkName: args.networkName,
-        targetType: args.targetType,
-        targetName: args.targetName,
-        minClearance: args.minClearance,
-        sampleSpacing: args.sampleSpacing,
-      })),
+      execute: async (args) => {
+        const typed = args as z.infer<typeof PipeCheckInterferenceArgsSchema>;
+        // Checked before connecting, so a refused minCoverDepth never reaches the plugin.
+        const minClearance = coverClearance(typed.targetType, typed.minClearance, typed.minCoverDepth);
+        return await withApplicationConnection(async (appClient) => await appClient.sendCommand("checkPipeNetworkInterference", {
+          networkName: typed.networkName,
+          targetType: typed.targetType,
+          targetName: typed.targetName,
+          minClearance,
+          sampleSpacing: typed.sampleSpacing,
+        }));
+      },
     },
     create: {
       action: "create",
@@ -1002,6 +1024,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         targetType: z.enum(["surface", "pipe_network"]).optional(),
         targetName: z.string().optional(),
         minClearance: z.number().optional(),
+        minCoverDepth: z.number().nonnegative().optional().describe("Surface targets only: the least cover over the pipe top, used as minClearance when that isn't given."),
         sampleSpacing: z.number().positive().optional(),
       },
       supportedActions: ["list", "get", "get_pipe", "get_structure", "check_interference"],

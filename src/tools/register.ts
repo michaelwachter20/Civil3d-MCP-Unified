@@ -14,9 +14,11 @@ import { registerToolSearch, toolMode } from "./toolSearch.js";
 export async function registerTools(server: McpServer) {
   // Manifest-driven domains: every entry of MIGRATED_DOMAIN_DEFINITIONS (alignment, surface, ..., workflow, plugin,
   // docs, scripting). Add new migrated domains to toolManifest.ts, not here.
-  const hidden = registerManifestTools(server);
-  // Search mode: civil3d_tools / civil3d_tools_call find and run the tools that aren't listed (toolSearch.ts).
-  if (toolMode() === "search") registerToolSearch(server, hidden);
+  const core: Parameters<typeof registerToolSearch>[1] = [];
+  const hidden = registerManifestTools(server, core);
+  // Search mode: civil3d_tools / civil3d_tools_call find and run the tools that aren't listed (toolSearch.ts), and run
+  // the listed core tools too.
+  if (toolMode() === "search") registerToolSearch(server, hidden, core);
   registerApprovalTool(server);
   registerHelpTool(server);
   registerMcpResources(server);

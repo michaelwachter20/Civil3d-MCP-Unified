@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Three small fixes found while live-testing the review (2026-12-04):**
+  - `civil3d_data_shortcut` publish checks that the drawing has the object before it chooses or makes the project. A
+    misspelled name used to leave a new, empty project folder behind.
+  - `civil3d_tools_call` and `civil3d_tools` (search mode) also run and describe the listed core tools, such as
+    `civil3d_drawing`. They used to answer "No tool".
+  - Pipe `check_interference` with a surface target takes `minCoverDepth` as the cover limit when `minClearance` isn't
+    given. It used to be ignored. Between pipe networks it is refused, and two different values are refused.
+
 - **Whole-repository bug review (2026-12-03).** Seven reviewers read the server, the plugin and the docs. Every fix
   below was checked against the code, and the ones marked *live* were tested in Civil 3D 2027.
   - **Corridor volumes had cut and fill swapped** (*live*: now 121,740 ft³ cut / 13,569 ft³ fill, matching the

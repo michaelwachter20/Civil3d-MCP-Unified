@@ -416,6 +416,10 @@ public static class DataShortcutCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Save the drawing first: a data shortcut points at a saved file.");
       }
 
+      // Checked before any project is chosen or made: a misspelled name used to leave a new, empty project folder behind
+      // (seen live 2026-12-04). The drawing's exportable items are listed with or without a project.
+      RequireExportable(objectType, objectName);
+
       UseProject(projectFolder, create: true);
       RequireShortcutFolder();
 
@@ -477,6 +481,31 @@ public static class DataShortcutCommands
         manager.Dispose();
       }
     }));
+  }
+
+  /// <summary>Throws CIVIL3D.OBJECT_NOT_FOUND (listing what the drawing has) unless the drawing has an exportable
+  /// <paramref name="objectType"/> named <paramref name="objectName"/>. Touches no project.</summary>
+  private static void RequireExportable(string objectType, string objectName)
+  {
+    var valid = false;
+    var manager = Shortcuts.CreateDataShortcutManager(ref valid);
+    try
+    {
+      var names = new List<string>();
+      for (var index = 0; index < manager.GetExportableItemsCount(); index++)
+      {
+        var item = manager.GetExportableItemAt(index);
+        if (IsType(item.DSEntityType, objectType) && string.Equals(item.Name, objectName, StringComparison.OrdinalIgnoreCase)) return;
+        names.Add(item.Name);
+      }
+
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+        $"No {objectType} '{objectName}' can be published from this drawing. It has: {string.Join(", ", names.Take(30))}. No project was made or changed.");
+    }
+    finally
+    {
+      manager.Dispose();
+    }
   }
 
   /// <summary>

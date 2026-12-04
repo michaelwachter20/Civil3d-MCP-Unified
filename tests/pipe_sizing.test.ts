@@ -87,3 +87,15 @@ describe("pipe sizing", () => {
     expect(result.recommendations[0]).toMatchObject({ status: "skipped" });
   });
 });
+
+describe("check_interference cover limit", () => {
+  it("uses minCoverDepth as the clearance for a surface and refuses it between pipe networks", async () => {
+    const { coverClearance } = await import("../src/tools/domains/pipeDomain.js");
+    expect(coverClearance("surface", undefined, 3)).toBe(3);
+    expect(coverClearance("surface", 2, undefined)).toBe(2);
+    expect(coverClearance("surface", 3, 3)).toBe(3);
+    expect(coverClearance("pipe_network", 0.5, undefined)).toBe(0.5);
+    expect(() => coverClearance("surface", 2, 3)).toThrow(/differ/);
+    expect(() => coverClearance("pipe_network", undefined, 3)).toThrow(/only to targetType 'surface'/);
+  });
+});

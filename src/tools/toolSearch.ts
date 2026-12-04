@@ -106,11 +106,18 @@ function actionIsReadOnly(entry: Entry, actionName: string): boolean {
 /**
  * Registers civil3d_tools and civil3d_tools_call over the given entries (the compact exposures that aren't core
  * tools). Each run goes to the registered handler of the named tool, so it is validated and approved like a direct call.
+ * `core` (the listed tools) can be run and described too, but isn't searched: they are on the list already. Without
+ * them civil3d_tools_call answered "No tool 'civil3d_drawing'" (seen live 2026-12-04).
  */
-export function registerToolSearch(server: McpServer, hidden: Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }>) {
+export function registerToolSearch(
+  server: McpServer,
+  hidden: Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }>,
+  core: Array<{ exposure: DomainToolExposure; definition: DomainToolDefinition }> = [],
+) {
   const entries = new Map(hidden.map((entry) => [entry.exposure.toolName, entry]));
+  const runnable = new Map([...core, ...hidden].map((entry) => [entry.exposure.toolName, entry]));
 
-  const findEntry = (name: string) => entries.get(name.trim().replace(/^mcp__[^_]+(?:-[^_]+)*__/, ""));
+  const findEntry = (name: string) => runnable.get(name.trim().replace(/^mcp__[^_]+(?:-[^_]+)*__/, ""));
 
   const run = async (name: string, args: Record<string, unknown>, readOnly: boolean, extra: unknown) => {
     const entry = findEntry(name);
@@ -198,7 +205,7 @@ export function registerToolSearch(server: McpServer, hidden: Array<{ exposure: 
     {
       title: "Civil 3D tool call",
       description:
-        "Runs any Civil 3D tool found with civil3d_tools action=search, including actions that add, change or delete " +
+        "Runs any Civil 3D tool found with civil3d_tools action=search (or a listed one, such as civil3d_drawing), including actions that add, change or delete " +
         "(name, arguments). It goes through the same validation and approval as a direct call: protected actions need " +
         "civil3d_preview_action / civil3d_request_approval first and approvalToken inside arguments. Prefer " +
         "civil3d_tools action=read for actions that only read.",
