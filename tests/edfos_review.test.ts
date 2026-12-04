@@ -22,6 +22,9 @@ describe("ed-fos/autocad-mcp review fixes", () => {
     expect(commands).toContain("annotationScale = SetAnnotationScale(database, viewport, scaleSet.Value.CustomScale, scaleSet.Value.Means);");
     expect(commands).toContain("annotationScale = SetAnnotationScale(database, viewport, customScale, means);");
     expect(commands).toMatch(/viewport\.AnnotationScale = match;/);
+    // The set-scale answer's schema keeps the field (zod strips unknown keys; seen live 2026-12-04).
+    const domain = readFileSync(join(import.meta.dirname, "..", "src", "tools", "domains", "planProductionDomain.ts"), "utf8");
+    expect(domain).toContain("annotationScale: z.string().nullable().optional(), updated: z.boolean()");
   });
 
   it("reports a read-only drawing in drawing info and tells the AI what that means", () => {
@@ -58,6 +61,8 @@ describe("ed-fos/autocad-mcp review fixes", () => {
   it("names the Autodesk call that threw in a script error", () => {
     const engine = plugin("ScriptEngine.cs");
     expect(engine).toContain('builder.Append(", thrown by ").Append(call);');
+    // The call the script made (outermost Autodesk frame), not AutoCAD's Interop.ThrowExceptionForErrorStatus.
+    expect(engine).toContain("if (frame != null) break;");
     // The same pattern the plugin uses, on a real stack-trace line.
     const frame = /at (Autodesk\.[\w.`]+)\.(\w+)\(/.exec("   at Autodesk.AutoCAD.DatabaseServices.Viewport.set_On(Boolean value)\n   at Submission#0.<<Initialize>>d__0.MoveNext() in script.csx:line 3");
     expect(frame?.[1]).toBe("Autodesk.AutoCAD.DatabaseServices.Viewport");

@@ -562,18 +562,33 @@ internal static class ScriptEngine
   }
 
   private static readonly Regex ScriptLinePattern = new(@"script\.csx:line (\d+)", RegexOptions.Compiled);
-  private static readonly Regex ApiFramePattern = new(@"at (Autodesk\.[\w.`]+)\.(\w+)\(", RegexOptions.Compiled);
+  private static readonly Regex ApiFramePattern = new(@"^\s*at (Autodesk\.[\w.`]+?)\.(\.ctor|\w+)\(", RegexOptions.Compiled);
 
   /// <summary>
-  /// The Autodesk API call that threw, read from the stack trace's text (its topmost Autodesk frame): "setting
+  /// The Autodesk API call that threw, read from the stack trace's text: the last Autodesk frame before the first
+  /// frame of other code (the script), so the call the script made and not AutoCAD's inner helper that raised it
+  /// (Interop.ThrowExceptionForErrorStatus, seen live 2026-12-04): "setting
   /// Viewport.On", "reading Alignment.Length", "calling ProfilePVICollection.AddPVI"; null when the exception wasn't
   /// thrown inside Autodesk code. "eNotInPaperspace at script line 12" said nothing about which of the line's calls
   /// refused (2026-12-04, from the review of ed-fos/autocad-mcp).
   /// </summary>
   internal static string? ThrowingApiCall(string? stackTrace)
   {
-    var frame = ApiFramePattern.Match(stackTrace ?? string.Empty);
-    if (!frame.Success) return null;
+    Match? frame = null;
+    foreach (var text in (stackTrace ?? string.Empty).Split('\n'))
+    {
+      if (!text.TrimStart().StartsWith("at ", StringComparison.Ordinal)) continue;
+      if (!text.TrimStart().StartsWith("at Autodesk.", StringComparison.Ordinal))
+      {
+        if (frame != null) break;
+        continue;
+      }
+
+      var match = ApiFramePattern.Match(text);
+      if (match.Success) frame = match;
+    }
+
+    if (frame == null) return null;
     var type = frame.Groups[1].Value;
     type = type[(type.LastIndexOf('.') + 1)..].Split('`')[0];
     var method = frame.Groups[2].Value;
