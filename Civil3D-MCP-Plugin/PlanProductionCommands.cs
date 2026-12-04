@@ -351,10 +351,10 @@ public static class PlanProductionCommands
       }
 
       var layoutBlock = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId, OpenMode.ForWrite);
+      EnsureLayoutInitialized(layout, layoutBlock);
 
       layoutBlock.AppendEntity(viewport);
       transaction.AddNewlyCreatedDBObject(viewport, true);
-      var turnedOn = TurnViewportOn(viewport, layout.LayoutName);
 
       Dictionary<string, object?>? along = null;
       if (!string.IsNullOrWhiteSpace(alignmentName))
@@ -409,6 +409,9 @@ public static class PlanProductionCommands
         TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
       }
 
+      // Turned on last, once its scale and view are all set: turning it on can open its layout for a moment.
+      var turnedOn = TurnViewportOn(viewport, layout.LayoutName);
+
       return new Dictionary<string, object?>
       {
         ["handle"] = viewport.Handle.ToString(),
@@ -445,10 +448,15 @@ public static class PlanProductionCommands
       var layout = FindLayoutByName(database, transaction, layoutName);
       var viewport = FindViewport(database, transaction, layout, viewportHandle);
 
-      viewport.UpgradeOpen();
-      // Setting this makes the scale custom by itself; setting StandardScale to CustomScale as well is refused.
       var (customScale, means) = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale);
-      viewport.CustomScale = customScale;
+      // Changed with its layout open: a viewport changed while its layout isn't the current tab got its old scale back
+      // the next time the layout was opened (seen live 2026-12-04: 1"=20' set, 1:334 when opened).
+      WithLayoutCurrent(layout.LayoutName, () =>
+      {
+        viewport.UpgradeOpen();
+        // Setting this makes the scale custom by itself; setting StandardScale to CustomScale as well is refused.
+        viewport.CustomScale = customScale;
+      });
 
       return new Dictionary<string, object?>
       {
@@ -584,6 +592,47 @@ public static class PlanProductionCommands
   /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
   /// layout has none, the handle matches none of them, or there are several and no handle was given.
   /// </summary>
+  /// <summary>
+  /// Sets up a layout that has never been opened, which has no viewports yet, so the viewport added next is a sheet
+  /// viewport. Seen live 2026-12-04 (from medmonie/civil3d-mcp's notes): on such a layout the first viewport added
+  /// became the layout's own paper-space viewport (1:1, the paper's size) when the layout was first opened to turn it
+  /// on, and Civil 3D added a default viewport of its own; the answer still said the scale asked for, and undo couldn't
+  /// take it back. Layout.Initialize makes the paper-space viewport without opening the layout or adding a default one.
+  /// </summary>
+  private static void EnsureLayoutInitialized(Layout layout, BlockTableRecord layoutBlock)
+  {
+    foreach (ObjectId id in layoutBlock)
+    {
+      if (id.ObjectClass.DxfName == "VIEWPORT") return;
+    }
+
+    if (!layout.IsWriteEnabled) layout.UpgradeOpen();
+    layout.Initialize();
+  }
+
+  /// <summary>Runs <paramref name="change"/> with layout <paramref name="layoutName"/> as the current tab, then puts the
+  /// user's own tab back. Viewport changes made while their layout isn't current are replaced by the layout's cached
+  /// view the next time it is opened.</summary>
+  private static void WithLayoutCurrent(string layoutName, Action change)
+  {
+    var manager = LayoutManager.Current;
+    var previous = manager.CurrentLayout;
+    var switched = !string.Equals(previous, layoutName, StringComparison.OrdinalIgnoreCase);
+    if (switched) manager.CurrentLayout = layoutName;
+    try
+    {
+      change();
+    }
+    finally
+    {
+      if (switched)
+      {
+        try { manager.CurrentLayout = previous; }
+        catch (Autodesk.AutoCAD.Runtime.Exception) { /* the change is kept; the user's tab just stays on this layout */ }
+      }
+    }
+  }
+
   /// <summary>
   /// Turns a new viewport on. Civil 3D refuses (eNotInPaperspace) unless its layout is the current one, so on a
   /// refusal the layout is made current for the moment and the user's own tab is put back afterwards. False when it

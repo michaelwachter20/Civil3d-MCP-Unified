@@ -15,6 +15,11 @@
   - **The point window** isn't opened again for 30 s after "Don't allow"; the AI is told to ask in the chat.
   - **Plugin and server versions:** `civil3d_health` shows the server's version and warns when the plugin in Civil 3D
     is a different release; a request an older plugin doesn't know says to install the matching plugin.
+  - **Sheet viewports on a layout that isn't the current tab** (*live*): on a layout never opened, the viewport
+    `sheet_view_create` added became the layout's own paper-space viewport (1:1, the paper's size) and Civil 3D added
+    a default viewport, while the answer said 1" = 40'; and a scale set with `sheet_view_set_scale` on a layout that
+    wasn't the current tab came back as the old one when the layout was opened. A never-opened layout is now set up
+    first, the new viewport is turned on last, and a scale is changed with its layout open (your tab is put back).
 
 ## v3.1.0 — 2026-12-04
 

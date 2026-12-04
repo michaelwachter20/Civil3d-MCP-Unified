@@ -176,7 +176,11 @@ approves, test, commit, then delete the clone.
 - **Not taken yet:** pipe network topology check, cover sampled along the whole pipe, a progress heartbeat with the
   plugin's stage, plan and profile sheets from a template layout. Doable case by case with `civil3d_query` until then.
 - **Not better:** the per-drawing grant (our permissions are finer), the batch edit model, 2024/2025 builds.
-- Still to check live: viewport changes on a layout that isn't the current tab (their notes say they can be lost).
+- **Viewports on a layout that isn't the current tab** (their notes said changes can be lost), checked live: a
+  scale set there came back as the old one when the layout was opened, and on a never-opened layout the viewport
+  `sheet_view_create` added became the layout's own paper-space viewport (1:1, paper size) plus a default viewport
+  from Civil 3D, while the answer said the scale asked for. Now a never-opened layout is set up first
+  (`Layout.Initialize`), the viewport is turned on last, and a scale is changed with its layout open.
 
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 

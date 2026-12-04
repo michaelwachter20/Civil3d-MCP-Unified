@@ -4,7 +4,9 @@
 //   rollback, so the script sandbox now refuses Civil 3D changes there (ScriptSymbolCheck.RefuseCivilChange);
 // - a sheet viewport's scale was 1/scale whatever the units (1:500 on a metric sheet came out 1000 times too small);
 // - "Don't allow" on the point window was asked again at once when the AI retried;
-// - an older plugin than the server answered "not implemented yet" instead of "install the new plugin".
+// - an older plugin than the server answered "not implemented yet" instead of "install the new plugin";
+// - a viewport added to a never-opened layout became its paper-space viewport, and a scale set on a layout that isn't
+//   the current tab was lost the next time it was opened.
 // No Civil 3D: the version check and the error advice run here; the plugin changes are checked in its source.
 
 import { readFileSync } from "node:fs";
@@ -57,6 +59,18 @@ describe("sheet viewport scale", () => {
     }
     const setScale = definition.actions.sheet_view_set_scale.responseSchema!;
     expect(setScale.parse({ handle: "1A", scale: 500, scaleMeans: "1:500", updated: true })).toMatchObject({ scaleMeans: "1:500" });
+  });
+});
+
+describe("viewports on a layout that isn't the current tab", () => {
+  it("set up a never-opened layout first, turn the new viewport on last, and change a scale with the layout open", () => {
+    const commands = plugin("PlanProductionCommands.cs");
+    expect(commands).toContain("EnsureLayoutInitialized(layout, layoutBlock);");
+    expect(commands).toContain("layout.Initialize();");
+    // Turned on after its scale and view are set, not right after it is appended.
+    expect(commands.indexOf("var turnedOn = TurnViewportOn(viewport, layout.LayoutName);"))
+      .toBeGreaterThan(commands.indexOf("TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);"));
+    expect(commands).toMatch(/WithLayoutCurrent\(layout\.LayoutName, \(\) =>\s*\{\s*viewport\.UpgradeOpen\(\);/);
   });
 });
 
