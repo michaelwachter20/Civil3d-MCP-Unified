@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v3.1.0 — 2026-12-04
+
+Commands that ask you to click an object, or that open a settings dialog, can now run without your clicks. Update
+the plugin and the MCP server together as usual (`INSTALL.md`), then fully quit Claude (the tray icon too) and reopen
+it: a server that is still running from before drops the new `dialog` option silently.
 
 - **`acad_command` answers object prompts with the object itself:** `{"handle":"5687F"}` answers a prompt such as
   "Select a sample line or a section view", and `{"handles":[...]}` followed by `""` answers "Select objects". They
@@ -11,8 +15,8 @@
 - **`acad_command` can press a dialog's button:** `dialog: {"title": "Project Objects To Section View", "press": "OK"}`
   makes the plugin press that button in the window with exactly that title while that one command runs (Windows UI
   Automation, or for classic Win32 dialogs the button's own "clicked" notice to the dialog, which works while Civil 3D
-  isn't the active window), up to `times` times (default 1). It never presses anything in
-  another window or after the command ends, and the title and button are part of what the user approves. The answer's
+  isn't the active window), up to `times` times (default 1). It never presses anything in another window or after the
+  command ends, and the title and button are part of what the user approves. The answer's
   `dialog.pressed` says how often it pressed; 0 means nothing matched and the user answered the dialog. Together with
   the handles above, projecting points to section views now runs with no clicks: live-tested on Civil 3D 2027
   (PROJECTOBJECTSTOSECT, six points to one section view in 0.6 s, every projection at its point's offset and elevation).

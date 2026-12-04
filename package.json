@@ -1,6 +1,6 @@
 {
   "name": "civil3d-mcp",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "MCP server for interacting with Autodesk Civil 3D.",
   "main": "build/index.js",
   "type": "module",
