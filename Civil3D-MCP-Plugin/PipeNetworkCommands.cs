@@ -696,10 +696,13 @@ public static class PipeNetworkCommands
     };
   }
 
-  /// <summary>A pipe as JSON: end structures, 3D length, inner diameter, Civil 3D's slope and the percent slope, part
-  /// size, material, centerline elevations and inverts.</summary>
+  /// <summary>A pipe as JSON: end structures, 3D length, inner diameter, the slope as a ratio and in percent (both the
+  /// fall from start to end, positive downhill toward the end), part size, material, centerline elevations and
+  /// inverts.</summary>
   private static Dictionary<string, object?> ToPipeData(Pipe pipe, Transaction transaction)
   {
+    var slopePercent = PipeMath.SlopePercent(pipe.StartPoint.X, pipe.StartPoint.Y, pipe.StartPoint.Z,
+      pipe.EndPoint.X, pipe.EndPoint.Y, pipe.EndPoint.Z);
     return new Dictionary<string, object?>
     {
       ["name"] = pipe.Name,
@@ -708,10 +711,11 @@ public static class PipeNetworkCommands
       ["endStructure"] = ResolveObjectName(transaction, pipe.EndStructureId),
       ["length"] = pipe.Length3D,
       ["diameter"] = pipe.InnerDiameterOrWidth,
-      ["slope"] = pipe.Slope,
+      // 2026-12-04, seen live: "slope" was Civil 3D's Pipe.Slope, positive when the end is higher, next to slopePercent
+      // positive when it falls toward the end, so one answer gave +0.094 and -9.41. Both now say the same fall.
+      ["slope"] = slopePercent is { } percent ? percent / 100.0 : null,
       // In percent from the pipe's ends (PipeMath.SlopePercent), what the sizing uses.
-      ["slopePercent"] = PipeMath.SlopePercent(pipe.StartPoint.X, pipe.StartPoint.Y, pipe.StartPoint.Z,
-        pipe.EndPoint.X, pipe.EndPoint.Y, pipe.EndPoint.Z),
+      ["slopePercent"] = slopePercent,
       ["partSizeName"] = pipe.PartSizeName,
       ["material"] = pipe.Material,
       ["centerlineStartElevation"] = pipe.StartPoint.Z,

@@ -457,13 +457,26 @@ export function searchLessons(query: string | undefined, current: string) {
   };
 }
 
-/** Lessons whose topics appear in the given text (e.g. C# code about to run). */
-export function lessonsRelevantTo(text: string, current: string, limit = 6) {
-  const haystack = text.toLowerCase();
+/**
+ * Lessons whose topics appear in the given text (C# code about to run, or a failure's message), the ones naming the
+ * most topics first. A topic counts only as a whole word (a plural "s" allowed): "Scale" inside
+ * ScaleObjectsFromOtherDrawings, or "TargetType" in a pipe refusal's targetType, pulled in unrelated lessons (seen
+ * live 2026-12-04). `minTopics` > 1 asks for a stronger match, as a failure's plain words need.
+ */
+export function lessonsRelevantTo(text: string, current: string, limit = 6, minTopics = 1) {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return allLessons()
-    .filter((lesson) => lesson.topics.some((topic) => topic.length >= 3 && haystack.includes(topic.toLowerCase())))
+    .map((lesson, index) => ({
+      lesson,
+      index,
+      matches: new Set(lesson.topics
+        .filter((topic) => topic.length >= 3 && new RegExp(`(?<![A-Za-z0-9_])${escape(topic)}s?(?![A-Za-z0-9_])`, "i").test(text))
+        .map((topic) => topic.toLowerCase())).size,
+    }))
+    .filter((entry) => entry.matches >= minTopics)
+    .sort((left, right) => right.matches - left.matches || left.index - right.index)
     .slice(0, limit)
-    .map((lesson) => present(lesson, current));
+    .map((entry) => present(entry.lesson, current));
 }
 
 /** Only lessons learned on the running release can be removed; seed lessons and other releases' lessons are kept. */

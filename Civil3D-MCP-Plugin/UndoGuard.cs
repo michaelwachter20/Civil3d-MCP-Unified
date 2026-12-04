@@ -23,6 +23,8 @@ internal static class UndoGuard
     public required string Method { get; init; }
     public bool Edit { get; set; }
     public bool RanCommands { get; set; }
+    /// <summary>Why a step kept nothing: a measurement (MeasureAsync, never committed) or a failure.</summary>
+    public string? KeptNothingBecause { get; set; }
   }
 
   private sealed class State
@@ -151,9 +153,10 @@ internal static class UndoGuard
     }
   }
 
-  /// <summary>The AI run ended: one undo step in Civil 3D whatever happened; <paramref name="succeeded"/> says whether
-  /// it kept a change (a failed run rolled back, leaving an empty step).</summary>
-  public static void RunEnded(Document document, bool succeeded)
+  /// <summary>The AI run ended: one undo step in Civil 3D whatever happened. <paramref name="succeeded"/> says whether it
+  /// ran to the end, <paramref name="keptNothing"/> whether it was a measurement that is never committed; either way
+  /// short of a kept change leaves an empty step. 2026-12-04: measurements used to be listed as "failed".</summary>
+  public static void RunEnded(Document document, bool succeeded, bool keptNothing = false)
   {
     try
     {
@@ -162,7 +165,8 @@ internal static class UndoGuard
       state.Running = null;
       state.LastAiEndUtc = DateTime.UtcNow;
       if (step == null) return;
-      step.Edit = succeeded;
+      step.Edit = succeeded && !keptNothing;
+      if (!step.Edit) step.KeptNothingBecause = succeeded ? "a measurement, nothing kept" : "failed, nothing kept";
       state.Steps.Add(step);
     }
     catch (Exception)
@@ -211,7 +215,7 @@ internal static class UndoGuard
     {
       groups++;
       var step = state.Steps[index];
-      runs.Add(step.Edit ? step.Method : $"{step.Method} (failed, nothing kept)");
+      runs.Add(step.Edit ? step.Method : $"{step.Method} ({step.KeptNothingBecause ?? "nothing kept"})");
       if (step.Edit) found++;
     }
 

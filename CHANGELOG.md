@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Small fixes from the 2026-12-04 live checks:**
+  - The undo answer lists a measurement (stage storage, cost estimate, volumes: run and never committed) as "a
+    measurement, nothing kept", not "failed". Stage storage is declared read-only, so `civil3d_tools` read runs it.
+  - Pipe data's `slope` is now the same fall as `slopePercent` (a ratio, positive downhill toward the end). It was
+    Civil 3D's `Pipe.Slope`, positive uphill, so one answer gave +0.094 next to -9.41. Sizing's fallback for an
+    older plugin treats `slope` as the ratio it is (it was read as percent, 100 times too small).
+  - Lessons come with a run or an error only when a topic appears as a whole word: "Group" inside
+    `GetCatchmentGroups` or "TargetType" in a pipe refusal pulled in unrelated lessons. An error needs two topics.
+  - Catchment edit (`set_catchment_properties`) *live*-checked on a temporary catchment: runoff coefficient saved,
+    area 10,000 ft² for a 100 ft square.
+
 - **Units follow Civil 3D's own drawing units (2026-12-04, *live*).** Every answer's units, the feet-only formulas
   (Manning k = 1.486, mph, cubic yards) and the design-limit scale used to come from AutoCAD's INSUNITS. A feet drawing
   with INSUNITS set to Unitless answered `"other"` and took the metric branch. Now Civil 3D's Drawing Settings unit

@@ -400,7 +400,7 @@ public static class CivilExecution
       }
       finally
       {
-        if (document != null) UndoGuard.RunEnded(document, succeeded && !keptNothing.Value);
+        if (document != null) UndoGuard.RunEnded(document, succeeded, keptNothing.Value);
       }
     }
 

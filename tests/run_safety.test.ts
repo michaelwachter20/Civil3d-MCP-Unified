@@ -379,7 +379,9 @@ describe("an AI undo never reaches the user's work", () => {
     const execution = plugin("CivilExecution.cs");
     expect(execution).toContain("UndoGuard.RunStarting(document, PluginRuntime.GetCurrentRequestOperation());");
     // A run that keeps nothing (measure, opening drawings, reads) ends as no change, so AI undo skips its blank step.
-    expect(execution).toContain("UndoGuard.RunEnded(document, succeeded && !keptNothing.Value);");
+    expect(execution).toContain("UndoGuard.RunEnded(document, succeeded, keptNothing.Value);");
+    // ... and says why it kept nothing: a measurement isn't listed as failed in the undo answer.
+    expect(plugin("UndoGuard.cs")).toContain('"a measurement, nothing kept"');
     expect(execution).toContain("MarkRunKeptNothing();");
   });
 

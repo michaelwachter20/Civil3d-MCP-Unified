@@ -125,6 +125,10 @@ describe("knowledge base: skills, preferences and lessons", () => {
     const related = lessonsRelevantTo("var fl = ...; fl.AssignElevationsFromSurface(id, true); p.LabelLocation = pt;", "2027");
     expect(related.map((lesson) => lesson.id)).toEqual(expect.arrayContaining([recorded.lesson.id, "seed-1"]));
     expect(lessonsRelevantTo("p.LabelLocation = pt;", "2028")[0].version_note).toMatch(/Learned on Civil 3D 2027/);
+    // Whole words only, and failures ask for two topics: one plain word mustn't pull in an unrelated lesson.
+    expect(lessonsRelevantTo("var style = CivilSurfaceStyleId;", "2027").map((lesson) => lesson.id)).not.toContain("seed-4");
+    expect(lessonsRelevantTo("Surface s = null;", "2027").map((lesson) => lesson.id)).toContain("seed-4");
+    expect(lessonsRelevantTo("minCoverDepth applies only to targetType 'surface'", "2027", 3, 2)).toEqual([]);
   });
 
   it("only removes lessons learned on the running release", async () => {

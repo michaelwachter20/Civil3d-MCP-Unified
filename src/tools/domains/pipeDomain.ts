@@ -365,8 +365,9 @@ type PipeNetworkDetail = {
     name: string;
     /** Inner diameter, in drawing units. */
     diameter: number;
-    /** Civil 3D's own slope value; the sizing uses slopePercent, worked out from the pipe's ends, when present. */
-    slope: number;
+    /** The fall from start to end as a ratio (older plugins: Civil 3D's Pipe.Slope, the other way round); the sizing
+     * uses slopePercent when present. */
+    slope: number | null;
     /** Fall over horizontal length, in percent, from the pipe's centerline ends (newer plugins). */
     slopePercent?: number | null;
     /** The catalog size the pipe has now ("15 inch Concrete Pipe"), when the plugin reports it. */
@@ -487,7 +488,8 @@ export function sizePipe(
       swapTo: null,
     };
   }
-  const slopePct = pipe.slopePercent ?? pipe.slope;
+  // slope is a ratio (both from older and newer plugins); sizing works on its size only, so its sign doesn't matter.
+  const slopePct = pipe.slopePercent ?? (pipe.slope ?? 0) * 100;
   const requiredDiameter = solveRequiredDiameter(designFlow, slopePct, options.manningsN, options.drawingUnits);
   const selected = chooseBestPart(partNames, requiredDiameter, designFlow, options.velocityMin, options.velocityMax, options.drawingUnits);
   if (!selected) {
@@ -999,7 +1001,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. Pipe data gives two slopes with opposite signs: slopePercent is the fall from start to end in percent (positive when it runs downhill toward its end, as sizing assumes); slope is Civil 3D's own Pipe.Slope ratio, positive when the end is higher.",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end.",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
@@ -1014,7 +1016,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe_network",
       displayName: "Civil 3D Pipe Network",
-      description: "Reads Civil 3D pipe network data including networks, pipes, structures, and interference checks. Pipe data gives two slopes with opposite signs: slopePercent is the fall from start to end in percent (positive when it runs downhill toward its end, as sizing assumes); slope is Civil 3D's own Pipe.Slope ratio, positive when the end is higher.",
+      description: "Reads Civil 3D pipe network data including networks, pipes, structures, and interference checks. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end.",
       inputShape: {
         action: z.enum(["list", "get", "get_pipe", "get_structure", "check_interference"]),
         name: z.string().optional(),

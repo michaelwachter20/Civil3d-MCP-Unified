@@ -5,6 +5,8 @@
 // options the plugin never implemented). ConnectionManager is mocked; no plugin or Civil 3D.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 
 const { sendCommandMock } = vi.hoisted(() => ({ sendCommandMock: vi.fn() }));
@@ -154,6 +156,16 @@ describe("calls refused before they reach the drawing", () => {
     const [method, params] = await sent(ASSEMBLY_DOMAIN_DEFINITION, "edit", { assemblyName: "Typical", subassemblyName: "Lane - Left", delete: true });
     expect(method).toBe("editAssembly");
     expect(params).toMatchObject({ subassemblyName: "Lane - Left", delete: true });
+  });
+
+  it("stage storage only measures, so it is read-only (civil3d_tools read runs it)", () => {
+    expect(DETENTION_DOMAIN_DEFINITION.actions.stage_storage.capabilities).toEqual(["query", "analyze"]);
+  });
+
+  it("pipe data gives slope and slopePercent with the same sign (both the fall toward the end)", () => {
+    const source = readFileSync(path.join(process.cwd(), "Civil3D-MCP-Plugin", "PipeNetworkCommands.cs"), "utf8");
+    expect(source).toContain('["slope"] = slopePercent is { } percent ? percent / 100.0 : null,');
+    expect(source).not.toContain('["slope"] = pipe.Slope,');
   });
 
   it("options the plugin never implemented are no longer offered", () => {
