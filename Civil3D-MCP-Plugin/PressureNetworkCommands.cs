@@ -421,7 +421,7 @@ public static class PressureNetworkCommands
 
   /// <summary>Whether two inner diameters in drawing units are the same size (within 0.1 %, since catalog sizes are
   /// converted).</summary>
-  private static bool SameDiameter(double a, double b) => Math.Abs(a - b) <= Math.Max(1e-6, 1e-3 * Math.Abs(b));
+  private static bool SameDiameter(double a, double b) => PipeMath.SameDiameter(a, b);
 
   /// <summary>A part size's catalog inside diameter, or null when the catalog doesn't give one.</summary>
   private static double? CatalogInsideDiameter(PressurePartSize part)
@@ -825,7 +825,7 @@ public static class PressureNetworkCommands
 
   /// <summary>
   /// Adds a straight pipe of part <paramref name="partName"/> along the segment and returns its id. When
-  /// <paramref name="diameter"/> is given, the new pipe's inner diameter must match it within 1e-6 or it throws
+  /// <paramref name="diameter"/> is given, the new pipe's inner diameter must match it within 0.1 % or it throws
   /// CIVIL3D.INVALID_INPUT; the pipe already exists then, and the uncommitted transaction is what drops it.
   /// </summary>
   private static ObjectId AddPressurePipeToNetwork(AcDbObject network, Transaction transaction, string partName, Point3d startPoint, Point3d endPoint, double? diameter)
@@ -837,7 +837,7 @@ public static class PressureNetworkCommands
     {
       var created = CivilObjectUtils.GetRequiredObject<PressurePipe>(transaction, id, OpenMode.ForRead);
       var actualDiameter = GetAnyDouble(created, "InnerDiameter", "InnerDiameterOrWidth");
-      if (!actualDiameter.HasValue || Math.Abs(actualDiameter.Value - diameter.Value) > 1.0e-6)
+      if (!actualDiameter.HasValue || !SameDiameter(actualDiameter.Value, diameter.Value))   // within 0.1 % (2026-12-03 review)
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Catalog part '{partName}' does not match requested diameter {diameter.Value}. The pipe was not committed.");
     }
     return id;

@@ -36,8 +36,9 @@ public static class SightDistanceCommands
   /// passing/psd, decision/dsd), <c>grade</c> (percent, negative downhill), <c>perceptionReactionTime</c> (default
   /// 2.5 s), <c>frictionCoefficient</c>, and optionally <c>alignmentName</c> + <c>profileName</c> + <c>checkStation</c>
   /// to check the K of the vertical curve at that station. Returns the distance in feet and metres and the minimum K
-  /// values. Decision distance is a rough 3.5 x stopping, labelled so. Read-only; a failed station check is reported
-  /// as <c>stationCheckError</c>, not thrown.
+  /// values. Decision distance is a rough 3.5 x stopping, labelled so. Read-only. An unknown alignment or profile is
+  /// thrown (CIVIL3D.OBJECT_NOT_FOUND / INVALID_INPUT); any other failed station check is reported as
+  /// <c>stationCheckError</c>. <c>checkStation</c> is a raw (measured) station.
   /// </summary>
   public static Task<object?> CalculateSightDistanceAsync(JsonObject? parameters)
   {
@@ -125,9 +126,15 @@ public static class SightDistanceCommands
           result["curveTypeAtStation"] = curve is { } atStation ? (atStation.Sag ? "sag" : "crest") : null;
           result["kValueCompliant"] = curve is { } c && c.K >= (c.Sag ? sagLimit : crestLimit);
         }
-        catch
+        catch (JsonRpcDispatchException)
         {
-          result["stationCheckError"] = "Could not access profile K-values at requested station.";
+          // 2026-12-03 review: a misspelled alignment or profile was swallowed here and answered as a station check
+          // error under a success; it is the caller's to fix, so it fails the call with its own code.
+          throw;
+        }
+        catch (Exception exception)
+        {
+          result["stationCheckError"] = $"Could not read the profile's K-values at station {checkStation}: {exception.Message}";
         }
       }
 

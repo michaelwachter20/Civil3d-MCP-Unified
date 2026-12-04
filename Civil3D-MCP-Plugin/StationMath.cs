@@ -58,13 +58,19 @@ public static class StationMath
   /// point becomes a vertex and the vertex index is the point's index. Anything else is CIVIL3D.INVALID_INPUT naming
   /// the point (0-based) so the AI can fix that one: fewer than two points, a point that isn't an object, or a
   /// coordinate that is missing or not a finite number. Earlier a point that wasn't an object was skipped while its
-  /// index was still used as the vertex index, which Civil 3D refused.
+  /// index was still used as the vertex index, which Civil 3D refused. Sampling commands pass
+  /// <paramref name="minimumCount"/> 1 and a <paramref name="maximumCount"/> (2026-12-03 review: a missing x was a
+  /// NullReferenceException and a non-object point was dropped without a word).
   /// </summary>
-  public static List<(double X, double Y, double Z)> ReadVertices(JsonArray? points, string method, bool requireZ = false)
+  public static List<(double X, double Y, double Z)> ReadVertices(JsonArray? points, string method, bool requireZ = false, int minimumCount = 2, int maximumCount = int.MaxValue)
   {
-    if (points == null || points.Count < 2)
+    if (points == null || points.Count < minimumCount)
     {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{method} requires 'points': an array of at least two {(requireZ ? "{x, y, z}" : "{x, y}")} objects.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{method} requires 'points': an array of at least {(minimumCount == 1 ? "one" : minimumCount == 2 ? "two" : minimumCount.ToString(System.Globalization.CultureInfo.InvariantCulture))} {(requireZ ? "{x, y, z}" : "{x, y}")} object(s).");
+    }
+    if (points.Count > maximumCount)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{method} takes at most {maximumCount} points, not {points.Count}: split them into several calls.");
     }
 
     var vertices = new List<(double X, double Y, double Z)>(points.Count);

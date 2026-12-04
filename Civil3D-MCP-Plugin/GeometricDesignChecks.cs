@@ -20,20 +20,24 @@ public sealed record HorizontalPiece(
   double Start, double End, double Length, double Radius, bool Clockwise, double SpiralA);
 
 /// <summary>What check_alignment looks for. Speeds are mph when <paramref name="Mph"/>, km/h otherwise; lengths are in
-/// the drawing's units (feet with mph, metres with km/h).</summary>
+/// the drawing's units. <paramref name="LengthScale"/> is how many drawing units make a foot (mph) or a metre (km/h),
+/// DesignMath.DrawingUnitsPerDesignUnit: the AASHTO lengths (minimum radius, broken-back tangent) are multiplied by it
+/// (2026-12-03 review: in a millimetre drawing they were compared unscaled and never flagged anything).</summary>
 public sealed record HorizontalCriteria(
   double? DesignSpeed, bool Mph, double MaxSuperelevationPercent, double? MinReverseTangent,
-  double BrokenBackSeconds, bool CheckTangents, bool CheckCurves, bool CheckSpirals);
+  double BrokenBackSeconds, bool CheckTangents, bool CheckCurves, bool CheckSpirals, double LengthScale = 1.0);
 
 /// <summary>One profile entity: tangent or vertical curve, station range, length, and the grade in and out as
 /// fractions (a tangent's one grade is both).</summary>
 public sealed record VerticalPiece(bool Tangent, double Start, double End, double Length, double GradeIn, double GradeOut);
 
 /// <summary>What check_profile looks for. Grades are in percent. <paramref name="GroundProfile"/> skips the checks that
-/// only make sense on a designed profile (grade breaks, minimum grade).</summary>
+/// only make sense on a designed profile (grade breaks, minimum grade). <paramref name="LengthScale"/> scales AASHTO's
+/// minimum vertical curve length into drawing units, as in <see cref="HorizontalCriteria"/>; MinKValue is the caller's,
+/// in drawing units per percent.</summary>
 public sealed record VerticalCriteria(
   double? MaxGradePercent, double? MinGradePercent, double? MinKValue, double MaxGradeBreakPercent,
-  double? DesignSpeed, bool Mph, bool GroundProfile);
+  double? DesignSpeed, bool Mph, bool GroundProfile, double LengthScale = 1.0);
 
 /// <summary>Alignment and profile design checks over plain pieces; each finding has severity, type, station(s) and a
 /// message.</summary>
@@ -56,7 +60,7 @@ public static class GeometricDesignChecks
     var findings = new List<Dictionary<string, object?>>();
     var speedUnit = criteria.Mph ? "mph" : "km/h";
     double? minimumRadius = criteria.DesignSpeed is { } speed
-      ? DesignMath.MinimumRadius(speed, criteria.Mph ? "feet" : "meters", criteria.MaxSuperelevationPercent)
+      ? DesignMath.MinimumRadius(speed, criteria.Mph ? "feet" : "meters", criteria.MaxSuperelevationPercent) * criteria.LengthScale
       : null;
 
     Dictionary<string, object?> Finding(string severity, string type, HorizontalPiece piece, string message)
@@ -132,7 +136,7 @@ public static class GeometricDesignChecks
     }
 
     var brokenBackLength = criteria.DesignSpeed is { } designSpeed
-      ? DesignMath.TravelDistance(designSpeed, criteria.Mph, criteria.BrokenBackSeconds)
+      ? DesignMath.TravelDistance(designSpeed, criteria.Mph, criteria.BrokenBackSeconds) * criteria.LengthScale
       : (double?)null;
     for (var i = 0; i < pieces.Count; i++)
     {
@@ -201,7 +205,7 @@ public static class GeometricDesignChecks
       });
     }
 
-    var minimumCurve = criteria.DesignSpeed is { } speed ? DesignMath.MinimumVerticalCurveLength(speed, criteria.Mph) : (double?)null;
+    var minimumCurve = criteria.DesignSpeed is { } speed ? DesignMath.MinimumVerticalCurveLength(speed, criteria.Mph) * criteria.LengthScale : (double?)null;
     for (var i = 0; i < pieces.Count; i++)
     {
       var piece = pieces[i];

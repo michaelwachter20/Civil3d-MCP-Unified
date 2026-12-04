@@ -17,6 +17,8 @@ namespace Civil3DMcpPlugin;
 /// Plugin methods behind civil3d_alignment's read, create and delete actions (src/tools/domains/alignmentDomain.ts):
 /// list, get with entities and dependents, station to point and back, sampling stations, create from points, delete.
 /// Geometry edits (tangents, spirals, station equations, offsets, widenings) are in AlignmentEditCommands.
+/// Every station taken or given is a raw (measured) station, as Civil 3D's API uses them; on an alignment with
+/// station equations the answers carry <c>stationNote</c> saying so (<see cref="RawStationNote"/>).
 /// </summary>
 public static class AlignmentCommands
 {
@@ -106,6 +108,7 @@ public static class AlignmentCommands
           ["stationAhead"] = equation.StationAhead,
           ["type"] = equation.EquationType.ToString(),
         }).ToList(),
+        ["stationNote"] = RawStationNote(alignment),
       };
     });
   }
@@ -136,6 +139,7 @@ public static class AlignmentCommands
         ["station"] = station,
         ["offset"] = offset,
         ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = RawStationNote(alignment),
       };
     });
   }
@@ -187,7 +191,7 @@ public static class AlignmentCommands
         });
       }
 
-      return new Dictionary<string, object?> { ["samples"] = samples };
+      return new Dictionary<string, object?> { ["samples"] = samples, ["stationNote"] = RawStationNote(alignment) };
     });
   }
 
@@ -213,6 +217,7 @@ public static class AlignmentCommands
         ["offset"] = offset,
         ["distanceFromAlignment"] = Math.Abs(offset),
         ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = RawStationNote(alignment),
       };
     });
   }
@@ -335,8 +340,9 @@ public static class AlignmentCommands
 
   /// <summary>
   /// Erases alignment <c>name</c> and the profiles on it (the answer names them); approval-gated on the TypeScript
-  /// side. A corridor built on it is refused with CIVIL3D.CONFLICT: Civil 3D would erase the alignment and leave the
-  /// corridor broken. A write (one undo step). CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
+  /// side. A corridor built on it or targeting it, or an offset alignment made from it, is refused with
+  /// CIVIL3D.CONFLICT: Civil 3D would erase the alignment and leave the corridor (or offset) broken. A write (one undo
+  /// step). CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
   /// </summary>
   public static Task<object?> DeleteAlignmentAsync(JsonObject? parameters)
   {
@@ -348,6 +354,15 @@ public static class AlignmentCommands
       if (corridors.Count > 0)
       {
         throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Alignment '{alignment.Name}' is used by corridor {string.Join(", ", corridors)}. Delete or change the corridor first.");
+      }
+
+      // 2026-12-03 review: an offset alignment that follows this one would lose its parent; what Civil 3D then does
+      // with it isn't checked here, so it is refused and the user decides.
+      var offsetChildren = ChildOffsetAlignmentNames(transaction, alignment);
+      if (offsetChildren.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Alignment '{alignment.Name}' is the parent of offset alignment {string.Join(", ", offsetChildren)}. Delete those first, or ask the user how to handle them.");
       }
 
       var profiles = alignment.GetProfileIds()
@@ -366,20 +381,52 @@ public static class AlignmentCommands
     });
   }
 
-  /// <summary>The corridors with a baseline on this alignment.</summary>
-  private static List<string> CorridorsUsing(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId alignmentId)
+  /// <summary>
+  /// The corridors that use this alignment: a baseline on it, or a region target (offset, width, elevation) mapped
+  /// to it. 2026-12-03 review: only baselines were checked, so deleting a width/offset target alignment went through
+  /// and left the corridor's targets dangling.
+  /// </summary>
+  internal static List<string> CorridorsUsing(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId alignmentId)
   {
     var names = new List<string>();
     foreach (ObjectId corridorId in civilDoc.CorridorCollection)
     {
       var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, corridorId, OpenMode.ForRead);
-      if (corridor.Baselines.Any(baseline => baseline.AlignmentId == alignmentId))
+      var usesIt = corridor.Baselines.Any(baseline => baseline.AlignmentId == alignmentId)
+        || corridor.Baselines.SelectMany(baseline => baseline.BaselineRegions)
+          .SelectMany(region => region.GetTargets())
+          .Any(target => target.TargetIds.Cast<ObjectId>().Contains(alignmentId));
+      if (usesIt)
       {
         names.Add(corridor.Name);
       }
     }
 
     return names;
+  }
+
+  /// <summary>The names of the offset alignments made from this one (dynamic or not).</summary>
+  private static List<string> ChildOffsetAlignmentNames(Transaction transaction, Alignment alignment)
+  {
+    return alignment.GetChildOffsetAlignmentIds()
+      .Cast<ObjectId>()
+      .Where(id => !id.IsNull && !id.IsErased)
+      .Select(id => CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).Name)
+      .ToList();
+  }
+
+  /// <summary>
+  /// A note for answers on an alignment with station equations, else null. 2026-12-03 review: every station the
+  /// plugin takes and gives is a raw (measured) station, the one Civil 3D's API works in, measured on from the
+  /// alignment's start station; nothing converts to or from the stations the labels show after an equation. Rather
+  /// than convert (and risk converting twice), the answers say so where it matters.
+  /// </summary>
+  internal static string? RawStationNote(Alignment alignment)
+  {
+    var count = alignment.StationEquations.Count;
+    return count == 0
+      ? null
+      : $"Alignment '{alignment.Name}' has {count} station equation(s): the stations here are raw (measured) stations, not the stations its labels show past an equation. civil3d_alignment action=get lists the equations (rawStationBack, stationBack, stationAhead) to convert between them.";
   }
 
   /// <summary>Refuses a station off the alignment, which Civil 3D reports only as "PointNotOnEntity".</summary>

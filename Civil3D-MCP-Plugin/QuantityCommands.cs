@@ -562,11 +562,14 @@ public static class QuantityCommands
   private static string PipeSize(double diameter, Database database)
   {
     var units = CivilObjectUtils.LinearUnits(database);
+    // Dot decimals whatever the Windows culture: the text is a grouping key and goes into CSV (2026-12-03 review: on a
+    // comma-decimal system 0.45 m read Ø450mm but 0.4575 m read "Ø457,5mm").
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
     return units.Contains("meter", StringComparison.OrdinalIgnoreCase)
-      ? $"Ø{diameter * 1000:0.#}mm"
+      ? string.Create(invariant, $"Ø{diameter * 1000:0.#}mm")
       : units.Contains("feet", StringComparison.OrdinalIgnoreCase) || units.Contains("foot", StringComparison.OrdinalIgnoreCase)
-        ? $"Ø{diameter * 12:0.#}in"
-        : $"Ø{diameter:0.###} {units}";
+        ? string.Create(invariant, $"Ø{diameter * 12:0.#}in")
+        : string.Create(invariant, $"Ø{diameter:0.###} {units}");
   }
 
   // -------------------------------------------------------------------------

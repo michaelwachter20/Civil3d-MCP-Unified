@@ -143,7 +143,7 @@ public static class SlopeAnalysisCommands
           ["groundElevation"] = Math.Round(groundElev, 3),
           ["cutFillDepth"] = Math.Round(cutFill, 3),
           ["condition"] = isCut ? "CUT" : (Math.Abs(cutFill) < 0.05 ? "MATCH" : "FILL"),
-          ["slopeRatio"] = $"{slopeRatio}:1",
+          ["slopeRatio"] = Ratio(slopeRatio),
           ["slopeHeight"] = Math.Round(height, 3),
           ["catchPointOffset"] = Math.Round(catchOffset, 2),
           ["benchCount"] = benchWidth > 0 && height > 0 ? (int)(height / benchHeightInterval) : 0,
@@ -157,8 +157,8 @@ public static class SlopeAnalysisCommands
         ["alignmentName"] = alignment.Name,
         ["profileName"] = profile.Name,
         ["surfaceName"] = surface.Name,
-        ["cutSlopeRatio"] = $"{cutSlopeRatio}:1",
-        ["fillSlopeRatio"] = $"{fillSlopeRatio}:1",
+        ["cutSlopeRatio"] = Ratio(cutSlopeRatio),
+        ["fillSlopeRatio"] = Ratio(fillSlopeRatio),
         ["benchWidth"] = benchWidth,
         ["stationCount"] = rows.Count,
         ["maximumCutHeight"] = Math.Round(maxCutHeight, 2),
@@ -180,6 +180,11 @@ public static class SlopeAnalysisCommands
   }
 
   // ─── Private helpers ─────────────────────────────────────────────────────────
+
+  /// <summary>"3.5:1" with a dot decimal whatever the Windows culture (2026-12-03 review: a comma-decimal system
+  /// answered "3,5:1").</summary>
+  private static string Ratio(double slopeRatio) =>
+    string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{slopeRatio}:1");
 
   /// <summary>Horizontal run of a slope of <paramref name="height"/> at <paramref name="slopeRatio"/>:1, plus one
   /// bench width for each full bench interval climbed (no benches when width or interval isn't positive).</summary>

@@ -108,6 +108,13 @@ public static class PipeMath
   public static string VelocityUnit(string linearUnits) => linearUnits == "feet" ? "ft/s" : "m/s";
 
   /// <summary>
+  /// Whether a part's diameter is the size asked for: within 0.1 % (and 1e-6 absolute for tiny sizes). 2026-12-03
+  /// review: the check was 1e-6 absolute, so an 8 in pipe asked for as 0.6667 ft (it is 0.66667) was refused.
+  /// </summary>
+  public static bool SameDiameter(double actual, double requested) =>
+    Math.Abs(actual - requested) <= Math.Max(1e-6, 1e-3 * Math.Abs(requested));
+
+  /// <summary>
   /// The shortest distance between two 3D segments (pipe centerlines) and the parameters (0 at the start, 1 at the
   /// end) of the closest points on each. Standard closest-points-of-two-segments method; a zero-length segment is
   /// treated as a point.

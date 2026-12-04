@@ -150,7 +150,8 @@ public static class PointGroupCommands
   /// csv; PointText.Format) joined by <c>delimiter</c> (default ","). Optional filters: <c>groupName</c> and
   /// <c>pointNumbers</c>; both given means points in both. Returns format, exportedCount, data (the text) and units.
   /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown group and CIVIL3D.INVALID_INPUT for an unknown format or a point
-  /// number that isn't a whole number of 1 or more (JsonRpcProtocol.PositiveIntegers).
+  /// number that isn't a whole number of 1 or more (JsonRpcProtocol.PositiveIntegers), or more than
+  /// <see cref="MaxExportedPoints"/> matching points.
   /// </summary>
   public static Task<object?> ExportCogoPointsAsync(JsonObject? parameters)
   {
@@ -187,8 +188,15 @@ public static class PointGroupCommands
         var line = PointText.Format(format, point.PointNumber, point.PointName, point.Location.X, point.Location.Y,
           point.Location.Z, point.RawDescription, delimiter);
 
+        // 2026-12-03 review: no limit, so a drawing of hundreds of thousands of points came back as one answer of
+        // tens of megabytes. Refused past the cap; the caller narrows it or uses Civil 3D's own export.
+        if (++exportedCount > MaxExportedPoints)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"More than {MaxExportedPoints:N0} points match, too many for one answer. Narrow it with groupName or pointNumbers, or ask the user to export them with Civil 3D's own Export Points to a file.");
+        }
+
         sb.AppendLine(line);
-        exportedCount++;
       }
 
       return new Dictionary<string, object?>
@@ -200,6 +208,9 @@ public static class PointGroupCommands
       };
     });
   }
+
+  /// <summary>The most points one exportCogoPoints answer holds (about 3 MB of text).</summary>
+  private const int MaxExportedPoints = 50_000;
 
   // -------------------------------------------------------------------------
   // transformCogoPoints

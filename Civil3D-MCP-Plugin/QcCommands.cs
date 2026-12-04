@@ -205,6 +205,8 @@ public static class QcCommands
   /// units) short tangents between reverse curves. <c>checkTangents</c>, <c>checkCurves</c>, <c>checkSpirals</c> (on by
   /// default) select the checks. Every grouped entity (spiral-curve-spiral, curve-line-curve, ...) is read per
   /// sub-entity: reading it as one entity took the group's radius as 0 and reported a false invalid radius.
+  /// AASHTO's lengths are in feet (mph) or metres (km/h), scaled into the drawing's units (criteria <c>lengthScale</c>, shown
+  /// when not 1: 1000 in a millimetre drawing). Stations are raw (measured) stations, as everywhere in the plugin.
   /// Read-only. Returns the alignment's name, length, stations, <c>criteria</c> (what was checked, with the AASHTO
   /// basis), <c>findings</c> and <c>totalViolations</c>. CIVIL3D.INVALID_INPUT (no name, a speed outside AASHTO's
   /// table), CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.QC_ERROR for any other failure.
@@ -232,8 +234,9 @@ public static class QcCommands
         var linearUnits = CivilObjectUtils.LinearUnits(database);
         var mph = DesignMath.SpeedInMph(linearUnits);
         var pieces = ReadHorizontalPieces(alignment);
+        var lengthScale = CivilObjectUtils.DesignLengthScale(database);   // mm/cm drawings (2026-12-03 review)
         var criteria = new HorizontalCriteria(designSpeed, mph, maxSuperelevation, minReverseTangent, brokenBackSeconds,
-          checkTangents, checkCurves, checkSpirals);
+          checkTangents, checkCurves, checkSpirals, lengthScale);
         var findings = GeometricDesignChecks.CheckHorizontal(pieces, criteria);
 
         return new Dictionary<string, object?>
@@ -248,9 +251,10 @@ public static class QcCommands
             ["designSpeed"] = designSpeed,
             ["speedUnit"] = DesignMath.SpeedUnit(linearUnits),
             ["maxSuperelevation"] = designSpeed.HasValue ? maxSuperelevation : null,
-            ["minimumRadius"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumRadius(speed, linearUnits, maxSuperelevation), 2) : null,
+            ["minimumRadius"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumRadius(speed, linearUnits, maxSuperelevation) * lengthScale, 2) : null,
             ["brokenBackGuideline"] = designSpeed is { } speedForTangent
-              ? Math.Round(DesignMath.TravelDistance(speedForTangent, mph, brokenBackSeconds), 2) : null,
+              ? Math.Round(DesignMath.TravelDistance(speedForTangent, mph, brokenBackSeconds) * lengthScale, 2) : null,
+            ["lengthScale"] = lengthScale == 1.0 ? null : lengthScale,
             ["minReverseTangent"] = minReverseTangent,
             ["basis"] = designSpeed.HasValue ? DesignMath.AashtoBasis : null,
             ["notChecked"] = designSpeed.HasValue ? null : "Give designSpeed to check minimum radius and broken-back curves.",
@@ -324,6 +328,7 @@ public static class QcCommands
   /// curves with K below <c>minKValue</c>, with <c>designSpeed</c> curves shorter than AASHTO's minimum length, and
   /// two tangents meeting with a grade change above <c>maxGradeBreakPercent</c> (default 0.5) and no vertical curve.
   /// The minimum-grade and grade-break checks are skipped on a ground (EG) profile. Limits left out aren't checked.
+  /// AASHTO's minimum curve length is scaled into the drawing's units (criteria <c>lengthScale</c>, as check_alignment).
   /// Read-only. Returns the two names, <c>profileType</c>, <c>criteria</c>, <c>findings</c> and <c>totalViolations</c>.
   /// CIVIL3D.INVALID_INPUT (missing name, a limit out of range), CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.QC_ERROR.
   /// </summary>
@@ -355,7 +360,8 @@ public static class QcCommands
         // 6.5 mile ground profile took 34 s; the same profile's entities take under a second.
         // Civil 3D lists them in the order they were made, not along the road; CheckVertical sorts them.
         var pieces = profile.Entities.Cast<ProfileEntity>().Select(ReadVerticalPiece).ToList();
-        var criteria = new VerticalCriteria(maxGrade, minGrade, minKValue, maxGradeBreak, designSpeed, mph, ground);
+        var lengthScale = CivilObjectUtils.DesignLengthScale(database);   // mm/cm drawings (2026-12-03 review)
+        var criteria = new VerticalCriteria(maxGrade, minGrade, minKValue, maxGradeBreak, designSpeed, mph, ground, lengthScale);
         var findings = GeometricDesignChecks.CheckVertical(pieces, criteria);
 
         return new Dictionary<string, object?>
@@ -371,7 +377,8 @@ public static class QcCommands
             ["minKValue"] = minKValue,
             ["designSpeed"] = designSpeed,
             ["speedUnit"] = DesignMath.SpeedUnit(linearUnits),
-            ["minimumCurveLength"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumVerticalCurveLength(speed, mph), 2) : null,
+            ["minimumCurveLength"] = designSpeed is { } speed ? Math.Round(DesignMath.MinimumVerticalCurveLength(speed, mph) * lengthScale, 2) : null,
+            ["lengthScale"] = lengthScale == 1.0 ? null : lengthScale,
             ["basis"] = designSpeed.HasValue ? DesignMath.AashtoBasis : null,
             ["skipped"] = ground ? "A ground (EG) profile: grade breaks and the minimum grade aren't checked." : null,
           },

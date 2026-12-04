@@ -97,14 +97,18 @@ public static class PipeNetworkCommands
   /// Checks network <c>networkName</c> against <c>targetName</c> (<c>targetType</c>):
   /// <list type="bullet">
   /// <item><c>pipe_network</c>: every pipe of one against every pipe of the other, the clearance between their
-  /// outsides (the 3D distance between centerlines less both outside radii, PipeMath.SegmentDistance). A pair closer
+  /// outsides (the 3D distance between centerlines less half of each pipe's larger outside size, PipeMath.SegmentDistance;
+  /// <see cref="HalfExtent"/>). A pair closer
   /// than <c>minClearance</c> (drawing units, default 0: touching or crossing) is a conflict.</item>
-  /// <item><c>surface</c>: the cover over each pipe (surface elevation less the pipe's outside top), sampled along it
+  /// <item><c>surface</c>: the cover over each pipe (surface elevation less the pipe's outside top, from its outside
+  /// height), sampled along it
   /// every <c>sampleSpacing</c> drawing units (default 5; PipeMath.SampleParameters). A pipe with less cover than
   /// <c>minClearance</c> anywhere (default 0: out of the ground) is a conflict, at its worst sample. Points off the
   /// surface are skipped and counted.</item>
   /// </list>
-  /// Pipes only; structures aren't checked. The answer lists each conflict with where it is. Read only.
+  /// Pipes only; structures aren't checked. The answer lists each conflict with where it is, the first
+  /// <see cref="MaxConflictsListed"/> of them (<c>totalConflicts</c> counts all, <c>conflictsOmitted</c> the rest).
+  /// Read only.
   /// <c>networkName</c>, <c>targetType</c> and <c>targetName</c> are required; another <c>targetType</c> is
   /// CIVIL3D.INVALID_INPUT, and an unknown network or surface is CIVIL3D.OBJECT_NOT_FOUND.
   /// </summary>
@@ -124,6 +128,7 @@ public static class PipeNetworkCommands
       var conflicts = new List<Dictionary<string, object?>>();
       var checkedCount = 0;
       var offSurface = 0;
+      var totalConflicts = 0;
 
       if (string.Equals(targetType, "pipe_network", StringComparison.OrdinalIgnoreCase))
       {
@@ -143,9 +148,11 @@ public static class PipeNetworkCommands
             var (distance, onA, onB) = PipeMath.SegmentDistance(
               (a.StartPoint.X, a.StartPoint.Y, a.StartPoint.Z), (a.EndPoint.X, a.EndPoint.Y, a.EndPoint.Z),
               (b.StartPoint.X, b.StartPoint.Y, b.StartPoint.Z), (b.EndPoint.X, b.EndPoint.Y, b.EndPoint.Z));
-            var clearance = distance - a.OuterDiameterOrWidth / 2.0 - b.OuterDiameterOrWidth / 2.0;
+            var clearance = distance - HalfExtent(a) - HalfExtent(b);
             if (clearance < minClearance)
             {
+              totalConflicts++;
+              if (conflicts.Count >= MaxConflictsListed) continue;
               var at = a.StartPoint + (a.EndPoint - a.StartPoint) * onA;
               conflicts.Add(new Dictionary<string, object?>
               {
@@ -185,7 +192,7 @@ public static class PipeNetworkCommands
               continue;
             }
 
-            var cover = ground - (at.Z + pipe.OuterDiameterOrWidth / 2.0);
+            var cover = ground - (at.Z + HalfHeight(pipe));
             if (worst == null || cover < worst)
             {
               worst = cover;
@@ -195,6 +202,8 @@ public static class PipeNetworkCommands
 
           if (worst is double least && least < minClearance)
           {
+            totalConflicts++;
+            if (conflicts.Count >= MaxConflictsListed) continue;
             conflicts.Add(new Dictionary<string, object?>
             {
               ["pipe"] = pipe.Name,
@@ -221,11 +230,25 @@ public static class PipeNetworkCommands
         ["checked"] = checkedCount,
         ["samplesOffSurface"] = offSurface,
         ["interferences"] = conflicts,
-        ["totalConflicts"] = conflicts.Count,
-        ["note"] = "Pipes only (outside diameters); structures aren't checked.",
+        ["totalConflicts"] = totalConflicts,
+        ["conflictsOmitted"] = totalConflicts - conflicts.Count,
+        ["note"] = "Pipes only (outside sizes: a box or elliptical pipe's outside height for cover, the larger of its height and width for clearance); structures aren't checked."
+          + (totalConflicts > conflicts.Count ? $" Only the first {MaxConflictsListed} conflicts are listed." : string.Empty),
       };
     });
   }
+
+  /// <summary>The most conflicts one interference check lists; the rest are counted (2026-12-03 review: a network
+  /// against itself with a large clearance listed every pair, an answer in the hundreds of thousands of rows).</summary>
+  private const int MaxConflictsListed = 500;
+
+  /// <summary>Half a pipe's outside height, for its top above the centerline: a box or elliptical pipe's height, not its
+  /// width (2026-12-03 review: OuterDiameterOrWidth is the width), falling back to the width when no height is given.</summary>
+  private static double HalfHeight(Pipe pipe) => (pipe.OuterHeight > 0 ? pipe.OuterHeight : pipe.OuterDiameterOrWidth) / 2.0;
+
+  /// <summary>Half the larger of a pipe's outside height and width: the centerline distance this never misses a clash
+  /// for, whichever way two pipes pass (a box's flat side may report a little early).</summary>
+  private static double HalfExtent(Pipe pipe) => Math.Max(pipe.OuterHeight, pipe.OuterDiameterOrWidth) / 2.0;
 
   /// <summary>True when two pipes of one network meet at a structure (an end of each at the same structure).</summary>
   private static bool SharesStructure(Pipe a, Pipe b)
@@ -236,7 +259,8 @@ public static class PipeNetworkCommands
 
   /// <summary>
   /// Creates gravity network <c>name</c> with parts list <c>partsList</c> (required), and optional <c>layer</c>,
-  /// <c>style</c> (ignored when not found), <c>referenceSurface</c> and <c>referenceAlignment</c>. Civil 3D may adjust
+  /// <c>style</c> (not applied when not found, which is always the case in Civil 3D 2027: the answer's
+  /// <c>styleApplied</c> false and <c>warning</c> say so), <c>referenceSurface</c> and <c>referenceAlignment</c>. Civil 3D may adjust
   /// the name if it is taken; the answer gives the name actually used. Changes the drawing (one undo step).
   /// Throws CIVIL3D.CONFLICT when a network of that name already exists, and CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// parts list, reference surface or reference alignment.
@@ -268,13 +292,21 @@ public static class PipeNetworkCommands
       var partsListId = FindPartsListId(civilDoc, transaction, partsListName);
       network.PartsListId = partsListId;
 
+      // 2026-12-03 review: Civil 3D 2027 has no pipe network style collection, so the style was never found and was
+      // dropped while the answer said "created" with no word about it. It is still tried (a later release may have
+      // one), and the answer says when it wasn't applied.
       var styleName = PluginRuntime.GetOptionalString(parameters, "style");
+      string? styleWarning = null;
       if (!string.IsNullOrWhiteSpace(styleName))
       {
         var styleId = FindStyleId(civilDoc, transaction, styleName!, "PipeNetworkStyles", "NetworkStyles");
         if (styleId != ObjectId.Null)
         {
           network.StyleId = styleId;
+        }
+        else
+        {
+          styleWarning = $"Style '{styleName}' wasn't applied: a pipe network has no style of its own in Civil 3D; pipes and structures take their styles from the parts list (or set them per part).";
         }
       }
 
@@ -298,6 +330,8 @@ public static class PipeNetworkCommands
         ["handle"] = CivilObjectUtils.GetHandle(network),
         ["partsList"] = ResolveObjectName(transaction, partsListId),
         ["created"] = true,
+        ["styleApplied"] = string.IsNullOrWhiteSpace(styleName) ? null : styleWarning == null,
+        ["warning"] = styleWarning,
       };
     });
   }
@@ -765,6 +799,7 @@ public static class PipeNetworkCommands
   /// Adds a straight pipe with design rules off. An end without a point starts on its structure's sump and is raised
   /// half the inner height to the centerline; an end with neither point nor structure is CIVIL3D.INVALID_INPUT. The
   /// ends are then connected to the named structures. A part whose inner diameter isn't <paramref name="diameter"/>
+  /// (within 0.1 %, PipeMath.SameDiameter)
   /// throws CIVIL3D.INVALID_INPUT after the pipe was added, which rolls the whole write back. Returns the pipe's id.
   /// </summary>
   private static ObjectId AddPipeToNetwork(Network network, Transaction transaction, string partName, double? diameter, Point3d? startPoint, Point3d? endPoint, ObjectId startStructureId, ObjectId endStructureId)
@@ -788,7 +823,7 @@ public static class PipeNetworkCommands
       pipe.ConnectToStructure(ConnectorPositionType.Start, startStructureId, force: startPoint != null);
     if (endStructureId != ObjectId.Null)
       pipe.ConnectToStructure(ConnectorPositionType.End, endStructureId, force: endPoint != null);
-    if (diameter.HasValue && Math.Abs(pipe.InnerDiameterOrWidth - diameter.Value) > 1.0e-6)
+    if (diameter.HasValue && !PipeMath.SameDiameter(pipe.InnerDiameterOrWidth, diameter.Value))   // within 0.1 % (2026-12-03 review)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Part size '{partName}' has inner diameter/width {pipe.InnerDiameterOrWidth}, not the requested {diameter.Value}. The pipe was not committed.");
     return createdId;
   }

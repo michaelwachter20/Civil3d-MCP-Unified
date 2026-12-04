@@ -1,26 +1,37 @@
-// StmCommands.cs - starts Civil 3D's Storm and Sanitary Analysis / Hydraflow (.STM) dialogs. Methods
-// (CommandDispatcher.cs): exportStm, importStm, openStormSanitaryAnalysis, listSsaCapabilities. Caller:
-// src/tools/domains/hydrologyDomain.ts (civil3d_hydrology). Each handler runs an AutoCAD command (ExportSSA,
-// ImportSSA, AnalyzeGravityNetwork) with Editor.CommandAsync inside CivilExecution.ExecuteInCommandContextAsync (the
+// StmCommands.cs - starts Civil 3D's Hydraflow Storm Sewers (.STM) export/import dialogs and Analyze Gravity Network.
+// Methods (CommandDispatcher.cs): exportStm, importStm, openStormSanitaryAnalysis, listSsaCapabilities. Caller:
+// src/tools/domains/hydrologyDomain.ts (civil3d_hydrology). Each handler runs an AutoCAD command
+// (AeccExportStormSewerData, AeccImportStormSewerData, AeccAnalyzeNetwork: the names in Civil 3D 2027's civil.cuix;
+// 2026-12-03 review: the ExportSSA, ImportSSA and AnalyzeGravityNetwork used before aren't commands in 2027, so these
+// calls failed) with Editor.CommandAsync inside CivilExecution.ExecuteInCommandContextAsync (the
 // host gate, command context, the verified drawing) and answers when the user has closed its dialog; the user picks
-// the file there. So no caller-supplied path is accepted (nothing to send through FileBoundary), and whatever ImportSSA
+// the file there. So no caller-supplied path is accepted (nothing to send through FileBoundary), and whatever the import
 // or the analysis changes happens inside the request as one undo step, not behind the host gate's back.
 using System.Text.Json.Nodes;
 
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// Backend commands for STM (Storm and Sanitary Analysis) import/export.
-/// Runs Civil 3D's built-in Storm and Sanitary Analysis dialog commands through
-/// the host gate (Editor.CommandAsync in command context) and waits for them.
+/// Backend commands for Hydraflow Storm Sewers (.STM) export/import and Analyze Gravity Network.
+/// Runs Civil 3D's built-in dialog commands through the host gate (Editor.CommandAsync in command context) and waits
+/// for them.
 /// </summary>
 public static class StmCommands
 {
+  /// <summary>Export Data to Storm Sewers (civil.cuix macro AECC_ExportStormSewerData).</summary>
+  private const string ExportCommand = "_AeccExportStormSewerData";
+
+  /// <summary>Import Data From Storm Sewers (civil.cuix macro AECC_ImportStormSewerData).</summary>
+  private const string ImportCommand = "_AeccImportStormSewerData";
+
+  /// <summary>Analyze Gravity Network (civil.cuix macro AECC_ANALYZE_NETWORK).</summary>
+  private const string AnalyzeCommand = "_AeccAnalyzeNetwork";
+
   // ──────────────────────────────────────────────
   //  Export to STM (Hydraflow Storm Sewers file)
   // ──────────────────────────────────────────────
-  /// <summary><c>exportStm</c>: runs ExportSSA, which opens Civil 3D's export dialog, and answers when the user has
-  /// closed it (<see cref="RunDialogCommandAsync"/>). <c>filePath</c> must be absent (CIVIL3D.INVALID_INPUT otherwise:
+  /// <summary><c>exportStm</c>: runs Export Data to Storm Sewers (<see cref="ExportCommand"/>), which opens Civil 3D's
+  /// export dialog, and answers when the user has closed it (<see cref="RunDialogCommandAsync"/>). <c>filePath</c> must be absent (CIVIL3D.INVALID_INPUT otherwise:
   /// the dialog can't take one). Returns status "completed" and notes; the drawing isn't changed.
   /// CIVIL3D.COMMAND_FAILED when the command fails.</summary>
   public static Task<object?> ExportStmAsync(JsonObject? parameters)
@@ -30,20 +41,20 @@ public static class StmCommands
     {
       throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        "ExportSSA is an interactive dialog and cannot bind a caller-supplied filePath. Omit filePath and choose the destination in Civil 3D.");
+        "Export Data to Storm Sewers is an interactive dialog and cannot bind a caller-supplied filePath. Omit filePath and choose the destination in Civil 3D.");
     }
 
-    // The ExportSSA command opens the Storm and Sanitary Analysis export dialog.
+    // Export Data to Storm Sewers opens Civil 3D's Hydraflow (.STM) export dialog.
     // The user chooses the destination in the dialog (a filePath was refused above).
-    return RunDialogCommandAsync("ExportSSA", "Failed to execute ExportSSA command", () =>
+    return RunDialogCommandAsync(ExportCommand, "Failed to run Export Data to Storm Sewers", () =>
       new Dictionary<string, object?>
       {
-        ["command"] = "ExportSSA",
+        ["command"] = ExportCommand,
         ["status"] = "completed",
-        ["message"] = "The ExportSSA dialog was shown and closed; the .STM file is wherever the user saved it (or nowhere if they cancelled).",
+        ["message"] = "The Export Data to Storm Sewers dialog was shown and closed; the .STM file is wherever the user saved it (or nowhere if they cancelled).",
         ["notes"] = new List<string>
         {
-          "The ExportSSA command opens a dialog for exporting pipe network and catchment data to a Hydraflow Storm Sewers (.STM) file.",
+          "The export command opens a dialog for exporting pipe network and catchment data to a Hydraflow Storm Sewers (.STM) file.",
           "The export includes pipe sizes, invert elevations, structure data, and catchment parameters.",
           "After export, the .STM file can be opened in Hydraflow Storm Sewers for detailed analysis.",
         },
@@ -53,7 +64,7 @@ public static class StmCommands
   // ──────────────────────────────────────────────
   //  Import from STM
   // ──────────────────────────────────────────────
-  /// <summary><c>importStm</c>: runs ImportSSA, which opens Civil 3D's import dialog; the user picks the .STM file and
+  /// <summary><c>importStm</c>: runs Import Data From Storm Sewers (<see cref="ImportCommand"/>), which opens Civil 3D's import dialog; the user picks the .STM file and
   /// the import (which can change pipes and catchments) runs inside this request, through the host gate, and is one
   /// undo step (<see cref="RunDialogCommandAsync"/>). <c>filePath</c> must be absent (CIVIL3D.INVALID_INPUT).
   /// CIVIL3D.COMMAND_FAILED when the command fails.</summary>
@@ -64,19 +75,19 @@ public static class StmCommands
     {
       throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        "ImportSSA is an interactive dialog and cannot bind a caller-supplied filePath. Omit filePath and choose the source in Civil 3D.");
+        "Import Data From Storm Sewers is an interactive dialog and cannot bind a caller-supplied filePath. Omit filePath and choose the source in Civil 3D.");
     }
 
-    // The ImportSSA command opens the Storm and Sanitary Analysis import dialog.
-    return RunDialogCommandAsync("ImportSSA", "Failed to execute ImportSSA command", () =>
+    // Import Data From Storm Sewers opens Civil 3D's Hydraflow (.STM) import dialog.
+    return RunDialogCommandAsync(ImportCommand, "Failed to run Import Data From Storm Sewers", () =>
       new Dictionary<string, object?>
       {
-        ["command"] = "ImportSSA",
+        ["command"] = ImportCommand,
         ["status"] = "completed",
-        ["message"] = "The ImportSSA dialog was shown and closed. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
+        ["message"] = "The Import Data From Storm Sewers dialog was shown and closed. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
         ["notes"] = new List<string>
         {
-          "The ImportSSA command opens a dialog for importing Hydraflow Storm Sewers (.STM) analysis results back into Civil 3D.",
+          "The import command opens a dialog for importing Hydraflow Storm Sewers (.STM) analysis results back into Civil 3D.",
           "Imported data updates pipe network sizes, invert elevations, and catchment parameters.",
           "Part matching settings should be configured before importing to ensure correct pipe/structure mapping.",
         },
@@ -84,10 +95,11 @@ public static class StmCommands
   }
 
   // ──────────────────────────────────────────────
-  //  Open Storm and Sanitary Analysis
+  //  Analyze Gravity Network (method name kept from Storm and Sanitary Analysis)
   // ──────────────────────────────────────────────
   /// <summary><c>openStormSanitaryAnalysis</c>: takes no file (<c>filePath</c> is CIVIL3D.INVALID_INPUT, as on the
-  /// TypeScript side). Runs AnalyzeGravityNetwork (the analysis dialog, which can resize pipes and change their results
+  /// TypeScript side). Runs Analyze Gravity Network (<see cref="AnalyzeCommand"/>; no Storm and Sanitary Analysis
+  /// command is in Civil 3D 2027's menus), the analysis dialog, which can resize pipes and change their results
   /// in the drawing) inside this request through the host gate, and answers status "completed" when the user has
   /// closed it (<see cref="RunDialogCommandAsync"/>). CIVIL3D.COMMAND_FAILED when the command fails.</summary>
   public static Task<object?> OpenStormSanitaryAnalysisAsync(JsonObject? parameters)
@@ -99,10 +111,10 @@ public static class StmCommands
         "The analysis dialog works on the drawing's gravity networks and takes no file. Leave out filePath (to bring in an .stm file, use import_stm).");
     }
 
-    return RunDialogCommandAsync("AnalyzeGravityNetwork", "Failed to open Storm and Sanitary Analysis", () =>
+    return RunDialogCommandAsync(AnalyzeCommand, "Failed to run Analyze Gravity Network", () =>
       new Dictionary<string, object?>
       {
-        ["command"] = "AnalyzeGravityNetwork",
+        ["command"] = AnalyzeCommand,
         ["status"] = "completed",
         ["message"] = "The gravity network analysis dialog was shown and closed. Anything it changed in the drawing is one undo step.",
         ["notes"] = new List<string>
@@ -154,7 +166,7 @@ public static class StmCommands
         new()
         {
           ["name"] = "export_stm",
-          ["command"] = "ExportSSA",
+          ["command"] = ExportCommand,
           ["status"] = "implemented",
           ["description"] = "Exports pipe network and catchment data to Hydraflow Storm Sewers (.STM) file format.",
           ["dialogRequired"] = true,
@@ -162,17 +174,17 @@ public static class StmCommands
         new()
         {
           ["name"] = "import_stm",
-          ["command"] = "ImportSSA",
+          ["command"] = ImportCommand,
           ["status"] = "implemented",
-          ["description"] = "Imports Storm and Sanitary Analysis results from .STM file back into Civil 3D.",
+          ["description"] = "Imports Hydraflow Storm Sewers results from an .STM file back into Civil 3D.",
           ["dialogRequired"] = true,
         },
         new()
         {
           ["name"] = "open_ssa",
-          ["command"] = "AnalyzeGravityNetwork",
+          ["command"] = AnalyzeCommand,
           ["status"] = "implemented",
-          ["description"] = "Opens the Storm and Sanitary Analysis dialog for gravity network analysis.",
+          ["description"] = "Runs Analyze Gravity Network (Civil 3D's hydraulic analysis, which can resize pipes and change inverts).",
           ["dialogRequired"] = true,
         },
       },

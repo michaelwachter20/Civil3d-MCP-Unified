@@ -288,6 +288,7 @@ const PlanProductionPublishArgsSchema = z.object({
   layoutNames: z.array(z.string()).min(1).optional(),
   plotStyleTable: z.string().optional(),
   paperSize: z.string().optional(),
+  overwrite: z.boolean().optional().describe("Replace an existing PDF at outputPath (default false)"),
 }).superRefine((value, ctx) => {
   if (!value.sheetSetName && (!value.layoutNames || value.layoutNames.length === 0)) {
     ctx.addIssue({
@@ -655,6 +656,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           layoutNames: args.layoutNames,
           plotStyleTable: args.plotStyleTable,
           paperSize: args.paperSize,
+          overwrite: args.overwrite ?? false,
         }),
       ),
     },
@@ -1079,6 +1081,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
         layoutNames: z.array(z.string()).optional(),
         plotStyleTable: z.string().optional(),
         paperSize: z.string().optional(),
+        overwrite: z.boolean().optional().describe("Replace an existing PDF at outputPath (default false)"),
       },
       supportedActions: ["plan_production_publish"],
       resolveAction: (rawArgs) => ({
@@ -1090,6 +1093,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           layoutNames: rawArgs.layoutNames,
           plotStyleTable: rawArgs.plotStyleTable,
           paperSize: rawArgs.paperSize,
+          overwrite: rawArgs.overwrite,
         },
       }),
     },

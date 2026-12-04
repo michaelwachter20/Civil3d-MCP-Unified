@@ -19,8 +19,9 @@ namespace Civil3DMcpPlugin;
 /// <c>getProfile</c>, <c>getProfileElevation</c>, <c>sampleProfileElevations</c>, <c>createProfileFromSurface</c>,
 /// <c>createLayoutProfile</c> and <c>deleteProfile</c>. PVI and curve editing is in ProfileEditCommands.cs.
 /// <para>
-/// A profile is found by alignment name and profile name. Stations and elevations are in the drawing's units, and
-/// grades are as Civil 3D returns them (<c>Profile.GradeAt</c>, <c>ProfileTangent.Grade</c>).
+/// A profile is found by alignment name and profile name. Stations and elevations are in the drawing's units; stations
+/// are raw (measured) stations, so on an alignment with station equations the elevation answers carry
+/// <c>stationNote</c> (AlignmentCommands.RawStationNote). Grades are as Civil 3D returns them (<c>Profile.GradeAt</c>, <c>ProfileTangent.Grade</c>).
 /// </para>
 /// </summary>
 public static class ProfileCommands
@@ -119,6 +120,7 @@ public static class ProfileCommands
         ["elevation"] = elevation,
         ["grade"] = grade,
         ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = AlignmentCommands.RawStationNote(alignment),
       };
     });
   }
@@ -183,6 +185,7 @@ public static class ProfileCommands
         ["interval"] = interval,
         ["samples"] = samples,
         ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = AlignmentCommands.RawStationNote(alignment),
       };
     });
   }
@@ -273,9 +276,10 @@ public static class ProfileCommands
   }
 
   /// <summary>
-  /// Erases one profile of an alignment. Anything that depends on it (profile view graphs, corridor baselines) is
-  /// Civil 3D's to handle; the approval policy requires an approval token for this delete. Writes to the drawing.
-  /// <c>alignmentName</c> and <c>profileName</c> required; CIVIL3D.OBJECT_NOT_FOUND when either is missing.
+  /// Erases one profile of an alignment. A profile a corridor uses (a baseline's profile or a region's elevation
+  /// target) is refused with CIVIL3D.CONFLICT naming the corridors; profile view graphs are Civil 3D's to handle. The
+  /// approval policy requires an approval token for this delete. Writes to the drawing. <c>alignmentName</c> and
+  /// <c>profileName</c> required; CIVIL3D.OBJECT_NOT_FOUND when either is missing.
   /// </summary>
   public static Task<object?> DeleteProfileAsync(JsonObject? parameters)
   {
@@ -285,7 +289,17 @@ public static class ProfileCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
-      var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForWrite);
+      var profile = CivilObjectUtils.FindProfileByName(alignment, transaction, profileName, OpenMode.ForRead);
+
+      // 2026-12-03 review: erasing a corridor's baseline profile left the corridor without a vertical design.
+      var corridors = CorridorsUsingProfile(civilDoc, transaction, profile.ObjectId);
+      if (corridors.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Profile '{profile.Name}' is used by corridor {string.Join(", ", corridors)}. Change the corridor's baseline profile or targets first.");
+      }
+
+      profile.UpgradeOpen();
       profile.Erase();
 
       return new Dictionary<string, object?>
@@ -295,6 +309,26 @@ public static class ProfileCommands
         ["deleted"] = true,
       };
     });
+  }
+
+  /// <summary>The corridors with a baseline on this profile or a region target mapped to it.</summary>
+  private static List<string> CorridorsUsingProfile(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId profileId)
+  {
+    var names = new List<string>();
+    foreach (ObjectId corridorId in civilDoc.CorridorCollection)
+    {
+      var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, corridorId, OpenMode.ForRead);
+      var usesIt = corridor.Baselines.Any(baseline => baseline.ProfileId == profileId)
+        || corridor.Baselines.SelectMany(baseline => baseline.BaselineRegions)
+          .SelectMany(region => region.GetTargets())
+          .Any(target => target.TargetIds.Cast<ObjectId>().Contains(profileId));
+      if (usesIt)
+      {
+        names.Add(corridor.Name);
+      }
+    }
+
+    return names;
   }
 
   /// <summary>The listProfiles row for one profile.</summary>

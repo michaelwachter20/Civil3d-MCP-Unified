@@ -85,6 +85,7 @@ const canonicalGradingInputShape = {
   targetLayer: z.string().optional(),
   points: z.array(FeatureLinePointSchema).optional(),
   layer: z.string().optional(),
+  site: z.string().optional().describe("feature_line_create: the site to put it in; left out, the feature line is siteless (a feature line in a site can split its parcels and share elevation points)"),
   surfaceName: z.string().optional().describe("feature_line_elevations_from_surface: the surface to drape the feature line on."),
   includeIntermediate: z.boolean().optional().describe(
     "feature_line_elevations_from_surface: add an elevation point wherever the line crosses a triangle edge (default true), so it follows the ground between its PIs.",
@@ -178,6 +179,7 @@ const FeatureLineCreateArgsSchema = z.object({
   points: z.array(FeatureLinePointSchema).min(2),
   name: z.string().optional(),
   layer: z.string().optional(),
+  site: z.string().optional().describe("feature_line_create: the site to put it in; left out, the feature line is siteless (a feature line in a site can split its parcels and share elevation points)"),
 });
 
 /** Drapes an existing feature line on a surface (Civil 3D's Elevations From Surface). */
@@ -413,6 +415,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
           points: args.points,
           name: args.name ?? null,
           layer: args.layer ?? "0",
+          site: args.site ?? null,
         }),
       ),
     },
@@ -511,6 +514,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
         points: z.array(FeatureLinePointSchema).min(2),
         name: z.string().optional(),
         layer: z.string().optional(),
+        site: z.string().optional().describe("feature_line_create: the site to put it in; left out, the feature line is siteless (a feature line in a site can split its parcels and share elevation points)"),
       },
       supportedActions: ["feature_line_create"],
       resolveAction: (rawArgs) => ({
@@ -520,6 +524,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
           points: rawArgs.points,
           name: rawArgs.name,
           layer: rawArgs.layer,
+          site: rawArgs.site,
         },
       }),
     },

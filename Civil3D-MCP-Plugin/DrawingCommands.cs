@@ -335,7 +335,8 @@ public static class DrawingCommands
   /// document lock but outside any transaction: saving inside one let the commit afterwards mark the just-saved
   /// drawing as changed again. The answer's <c>verified</c> says the file was written now, and for a save that the
   /// drawing shows no unsaved changes, or for a copy that the drawing is still on its own file. FileBoundary's path and
-  /// CIVIL3D.CONFLICT errors apply to saveAs.
+  /// CIVIL3D.CONFLICT errors apply to saveAs. Saving in place is refused for a drawing open read-only or a read-only
+  /// file (CIVIL3D.CONFLICT) and for a file that isn't a .dwg, such as a .dxf (CIVIL3D.INVALID_INPUT).
   /// </summary>
   public static async Task<object?> SaveDrawingAsync(JsonObject? parameters)
   {
@@ -369,6 +370,23 @@ public static class DrawingCommands
       targetPath = string.IsNullOrWhiteSpace(saveAs)
         ? Path.GetFullPath(targetPath)
         : FileBoundary.ResolveExportPath(targetPath, overwrite, ".dwg");
+
+      // 2026-12-03 review: an in-place save didn't check that the drawing may be saved there. A drawing opened read-only
+      // (or a read-only file) is someone else's to change, and a .dxf would get DWG data under its .dxf name.
+      if (string.IsNullOrWhiteSpace(saveAs))
+      {
+        if (doc.IsReadOnly || (File.Exists(targetPath) && new FileInfo(targetPath).IsReadOnly))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+            $"'{targetPath}' is open read-only (or the file is read-only), so it can't be saved in place. Nothing was saved. Ask the user; with their go-ahead, save a copy with saveAs.");
+        }
+
+        if (!string.Equals(Path.GetExtension(targetPath), ".dwg", StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"'{targetPath}' isn't a .dwg; saving it in place would write DWG data under that name. Nothing was saved. Give saveAs with a .dwg path.");
+        }
+      }
 
       using var documentLock = doc.LockDocument();
       var ownFile = database.Filename;

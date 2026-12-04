@@ -216,6 +216,7 @@ const CorridorTargetSchema = z.object({
   subassemblyName: z.string().optional().describe("Only this subassembly's target of that name (for example the left or the right lane)."),
   targetType: z.enum(["surface", "alignment", "profile", "feature_line", "polyline"]),
   targetName: z.string().describe("The object's name; a polyline's handle."),
+  alignmentName: z.string().optional().describe("For a profile target: the alignment the profile belongs to (a profile name used on two alignments is refused without it)."),
 });
 
 const CorridorTargetMappingSetArgsSchema = z.object({

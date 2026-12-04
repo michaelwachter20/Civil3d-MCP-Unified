@@ -110,7 +110,11 @@ public static class AssemblyCreationCommands
     var insertY = PluginRuntime.GetRequiredDouble(parameters, "insertY");
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? string.Empty;
     var assemblyTypeText = PluginRuntime.GetRequiredString(parameters, "assemblyType");
-    if (!Enum.TryParse<AssemblyType>(assemblyTypeText, ignoreCase: true, out var assemblyType))
+    // 2026-12-03 review: Enum.TryParse also takes numbers, so "99" became an AssemblyType no name stands for. Only a
+    // defined name is accepted.
+    if (!Enum.TryParse<AssemblyType>(assemblyTypeText, ignoreCase: true, out var assemblyType)
+      || !Enum.IsDefined(assemblyType)
+      || assemblyTypeText.Trim().Length == 0 || char.IsDigit(assemblyTypeText.Trim()[0]) || assemblyTypeText.Trim()[0] is '-' or '+')
     {
       throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",

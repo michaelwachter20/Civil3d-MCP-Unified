@@ -286,8 +286,9 @@ public static class ProfileEditCommands
 
   /// <summary>profileAddCurve (changes the drawing, one undo step): adds a free symmetric parabola of
   /// <c>length</c> at the PVI within 1 unit of <c>pviStation</c> (with <c>alignmentName</c>, <c>profileName</c>; all
-  /// required). <c>curveType</c> other than symmetric_parabola (the default) is refused with CIVIL3D.INVALID_INPUT.
-  /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, profile or PVI.</summary>
+  /// required). <c>curveType</c> other than symmetric_parabola (the default) and a length that isn't positive are
+  /// refused with CIVIL3D.INVALID_INPUT. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, profile or PVI,
+  /// CIVIL3D.API_ERROR when Civil 3D can't fit the curve.</summary>
   public static Task<object?> AddCurveAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
@@ -295,6 +296,10 @@ public static class ProfileEditCommands
     var pviStation = PluginRuntime.GetRequiredDouble(parameters, "pviStation");
     var length = PluginRuntime.GetRequiredDouble(parameters, "length");
     var curveType = PluginRuntime.GetOptionalString(parameters, "curveType") ?? "symmetric_parabola";
+    if (!(length > 0) || double.IsInfinity(length))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"length must be a positive curve length in drawing units, not {length}.");
+    }
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -318,7 +323,19 @@ public static class ProfileEditCommands
           $"No PVI found near station {pviStation} in profile '{profileName}'.");
       }
 
-      profile.Entities.AddFreeSymmetricParabolaByPVIAndCurveLength(targetPvi, length);
+      // 2026-12-03 review: Civil 3D's refusal (a curve already at the PVI, a length that overlaps the next curve or
+      // runs past a profile end, the first or last PVI) came back as an internal error.
+      try
+      {
+        profile.Entities.AddFreeSymmetricParabolaByPVIAndCurveLength(targetPvi, length);
+      }
+      catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or ArgumentException or InvalidOperationException)
+      {
+        throw new JsonRpcDispatchException(
+          "CIVIL3D.API_ERROR",
+          $"Civil 3D could not add a {length} long curve at the PVI at station {targetPvi.RawStation} of profile '{profile.Name}' ({exception.Message}). " +
+          "Check that the PVI is an interior one with no curve on it already, and that the curve fits between its neighbouring PVIs and curves (try a shorter length). Nothing was changed.");
+      }
 
       return new Dictionary<string, object?>
       {
@@ -609,8 +626,11 @@ public static class ProfileEditCommands
     var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(
       transaction, blockTable[BlockTableRecord.ModelSpace], OpenMode.ForRead);
 
+    // 2026-12-03 review: the class is checked on the id, so only profile views are opened (it opened every entity).
+    var profileViewClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(ProfileView));
     foreach (ObjectId objectId in modelSpace)
     {
+      if (!objectId.ObjectClass.IsDerivedFrom(profileViewClass)) continue;
       var obj = transaction.GetObject(objectId, OpenMode.ForRead);
       if (obj is ProfileView pv
         && string.Equals(pv.Name, name, StringComparison.OrdinalIgnoreCase))

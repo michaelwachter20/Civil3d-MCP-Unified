@@ -105,7 +105,7 @@ public static class DataShortcutCommands
 
   /// <summary>
   /// Puts the shortcut working folder and current project back to <paramref name="workingFolder"/> /
-  /// <paramref name="current"/> when they differ now, so a list leaves the user's Data Shortcuts setup as it found it.
+  /// <paramref name="current"/> when they differ now, so a list (or a publish or reference that failed) leaves the user's Data Shortcuts setup as it found it.
   /// (Loading the project to read what it has published sets the same values again; this only acts if Civil 3D moved
   /// them.) Best effort: a failure here is logged, not thrown over the list's answer.
   /// </summary>
@@ -129,6 +129,26 @@ public static class DataShortcutCommands
     }
   }
 
+  /// <summary>
+  /// Runs <paramref name="action"/> and, when it throws, puts the shortcut working folder and current project back as
+  /// they were before it (<see cref="RestoreProject"/>). 2026-12-03 review: a publish or reference that failed after
+  /// switching to <c>projectFolder</c> left the user's Data Shortcuts pointing at that project.
+  /// </summary>
+  private static T WithProjectRestoredOnFailure<T>(Func<T> action)
+  {
+    var workingFolder = Shortcuts.GetWorkingFolder();
+    var (current, _) = Projects();
+    try
+    {
+      return action();
+    }
+    catch
+    {
+      RestoreProject(workingFolder, current);
+      throw;
+    }
+  }
+
   /// <summary>The current shortcut project, and the working folder's other ones.</summary>
   private static (string Current, List<string> Others) Projects()
   {
@@ -142,6 +162,9 @@ public static class DataShortcutCommands
   /// Makes a project current: <paramref name="project"/> is a name in the working folder, or a full path, which also
   /// moves the working folder to the project's parent. <paramref name="create"/> makes one that isn't there.
   /// Without <paramref name="create"/>, an unknown project is CIVIL3D.OBJECT_NOT_FOUND listing the ones there are.
+  /// A path goes through FileBoundary.ResolveDirectory first (export roots when <paramref name="create"/>, since
+  /// publishing writes there; import roots otherwise). Callers put the user's folder and project back with
+  /// <see cref="RestoreProject"/> when the request then fails.
   /// </summary>
   private static void UseProject(string? project, bool create)
   {
@@ -150,11 +173,19 @@ public static class DataShortcutCommands
       return;
     }
 
-    var name = project.TrimEnd('\\', '/');
+    var name = project.Trim().TrimEnd('\\', '/');
     if (Path.IsPathRooted(name))
     {
-      Shortcuts.SetWorkingFolder(Path.GetDirectoryName(name)!);
-      name = Path.GetFileName(name);
+      // 2026-12-03 review: the path skipped FileBoundary, so a publish could write shortcut files anywhere.
+      var folder = FileBoundary.ResolveDirectory(name, forWriting: create);
+      var parent = Path.GetDirectoryName(folder);
+      if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(Path.GetFileName(folder)))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{folder}' isn't a project folder inside a working folder; give the project's own folder.");
+      }
+
+      Shortcuts.SetWorkingFolder(parent);
+      name = Path.GetFileName(folder);
     }
 
     var (current, others) = Projects();
@@ -195,13 +226,45 @@ public static class DataShortcutCommands
   /// <summary>
   /// The dry-run form of <see cref="RequireShortcutFolder"/>: on the main thread through the host gate (ReadAsync), it
   /// only checks that a shortcut project is current and changes nothing (no project is loaded). Returns workingFolder
-  /// and currentProject; CIVIL3D.INVALID_INPUT as RequireShortcutFolder when none is current.
+  /// and currentProject; CIVIL3D.INVALID_INPUT as RequireShortcutFolder when none is current. With
+  /// <paramref name="projectFolder"/> it checks that project instead (a path through FileBoundary.ResolveDirectory, as a
+  /// publish would take it) and answers <c>project</c> and <c>projectExists</c> (a missing one would be made).
   /// </summary>
-  internal static Task<object?> CheckShortcutFolderAsync()
+  internal static Task<object?> CheckShortcutFolderAsync(string? projectFolder = null)
   {
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var (current, others) = Projects();
+
+      // 2026-12-03 review: a dry run with projectFolder checked the current project instead of the one the publish
+      // would use. That one is checked now, as UseProject would take it, without switching to it or making it.
+      if (!string.IsNullOrWhiteSpace(projectFolder))
+      {
+        var name = projectFolder.Trim().TrimEnd('\\', '/');
+        var workingFolder = Shortcuts.GetWorkingFolder();
+        bool exists;
+        if (Path.IsPathRooted(name))
+        {
+          var folder = FileBoundary.ResolveDirectory(name, forWriting: true);
+          workingFolder = Path.GetDirectoryName(folder) ?? workingFolder;
+          name = Path.GetFileName(folder);
+          exists = Directory.Exists(folder);
+        }
+        else
+        {
+          exists = string.Equals(current, name, StringComparison.OrdinalIgnoreCase) || others.Contains(name, StringComparer.OrdinalIgnoreCase);
+        }
+
+        return new Dictionary<string, object?>
+        {
+          ["workingFolder"] = workingFolder,
+          ["currentProject"] = current,
+          ["project"] = name,
+          ["projectExists"] = exists,
+          ["note"] = exists ? null : $"Project '{name}' isn't there yet: publishing would make it in '{workingFolder}'.",
+        };
+      }
+
       if (current.Length == 0)
       {
         throw NoCurrentProject(others);
@@ -346,7 +409,7 @@ public static class DataShortcutCommands
     var objectName = PluginRuntime.GetRequiredString(parameters, "objectName");
     var projectFolder = PluginRuntime.GetOptionalString(parameters, "projectFolder");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) => WithProjectRestoredOnFailure(() =>
     {
       if (!Path.IsPathRooted(doc.Name))
       {
@@ -413,7 +476,7 @@ public static class DataShortcutCommands
       {
         manager.Dispose();
       }
-    });
+    }));
   }
 
   /// <summary>
@@ -429,7 +492,7 @@ public static class DataShortcutCommands
     var shortcutType = PluginRuntime.GetRequiredString(parameters, "shortcutType");
     var layer = PluginRuntime.GetOptionalString(parameters, "layer");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) => WithProjectRestoredOnFailure(() =>
     {
       UseProject(projectFolder, create: false);
       RequireShortcutFolder();
@@ -490,7 +553,7 @@ public static class DataShortcutCommands
       {
         manager.Dispose();
       }
-    });
+    }));
   }
 
   /// <summary>
@@ -694,9 +757,11 @@ public static class DataShortcutCommands
     });
   }
 
+  /// <summary>Whether a reference of this type is listed as incoming. 2026-12-03 review: referenced pressure networks
+  /// and corridors weren't, so they were listed as the drawing's own and sync answered "up_to_date" over stale ones.</summary>
   private static bool IsIncomingSupportedType(string objectType)
   {
-    return objectType is "surface" or "alignment" or "profile" or "pipe_network";
+    return objectType is "surface" or "alignment" or "profile" or "pipe_network" or "pressure_network" or "corridor";
   }
 
   private static IEnumerable<ObjectId> GetPipeNetworkIds(CivilDocument civilDoc)

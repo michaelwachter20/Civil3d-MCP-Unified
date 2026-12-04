@@ -42,11 +42,46 @@
     - NaN in an answer failed a committed write.
     - Undo counted blank steps as AI changes.
     - A few error codes.
-  - **Not done yet** (listed in the review notes):
-    - storm sewer command names on 2027
-    - dependency checks before deleting profiles, alignments and surfaces
-    - caps on very large surface outputs
-    - stations with station equations
+  - **Second round (2026-12-04), not yet tested live:**
+    - **Storm sewer:** STM export and import and Analyze Gravity Network use 2027's real command names
+      (`_AeccExportStormSewerData`, `_AeccImportStormSewerData`, `_AeccAnalyzeNetwork`). The old ones don't exist
+      in 2027.
+    - **Deletes:**
+      - Deleting a profile used by a corridor is refused.
+      - Deleting an alignment that a corridor targets, or that has offset alignments, is refused.
+      - A surface's dependents now include volume surfaces, pastes and sample line groups.
+    - **Feature lines** are siteless unless a `site` is named.
+    - **Corridors:**
+      - A profile target name used on two alignments needs `alignmentName`.
+      - New regions are checked for station order and overlap and get an unused name.
+      - Erased targets are skipped.
+      - A call whose targets all resolve to nothing is refused.
+    - **Caps:**
+      - surface sampling 100,000 points
+      - point lists 10,000
+      - contour levels 2,000
+      - point export 50,000
+      - hydrology grids, which can also be cancelled
+    - **Hydrology:** the automatic watershed outlet moves down to the pit.
+    - **Pipes:**
+      - Box and elliptical pipes use their real height.
+      - The interference list is capped at 500.
+      - Diameters match within 0.1 %.
+      - A network style that wasn't applied says so.
+    - **Drawings and files:**
+      - Saving in place is refused for read-only drawings and for files that aren't .dwg.
+      - A data shortcut `projectFolder` goes through the file checks; the user's project is put back when a call
+        fails.
+      - Sheet sets the user has open are left open.
+      - An old PDF no longer counts as published, and `plan_production_publish` takes `overwrite`.
+    - **Results that weren't true:**
+      - Drape verification can now fail.
+      - `set_station` with no slope written is refused.
+      - Catchments take `groupName` when a name is used in two groups.
+      - Design limits scale to millimetre drawings.
+      - Station arguments are documented as raw, with a `stationNote` where an alignment has equations.
+      - Two new drawings from one template no longer share an identity.
+      - Large shortened answers pass every tool's output check.
 
 - **From the review of arihov/civil3d-mcp-bridge (MIT): bugs it showed, fixed, and its design checks, built.**
   - **Minimum radius:** `civil3d_qc check_alignment` used a "rough" radius with e + f fixed at 0.118, about twice too

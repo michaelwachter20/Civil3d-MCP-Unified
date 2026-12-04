@@ -96,8 +96,9 @@ public static class PlanProductionCommands
   /// which must be saved, since a sheet is a reference to a layout in a file.
   /// createSheetSet: <c>name</c> and <c>outputPath</c> (.dst, export roots) required; <c>description</c>,
   /// <c>layoutNames</c> and <c>overwrite</c> (default false) optional. Writes the file; the drawing is not changed.
-  /// Throws CIVIL3D.INVALID_INPUT for an unsaved drawing (when layouts are named), CIVIL3D.OBJECT_NOT_FOUND for a
-  /// missing layout, and FileBoundary's errors (an existing file without overwrite included).
+  /// Throws CIVIL3D.INVALID_INPUT for an unsaved drawing or one with unsaved changes (when layouts are named; checked
+  /// before the file is written), CIVIL3D.OBJECT_NOT_FOUND for a missing layout, CIVIL3D.CONFLICT for a set open in
+  /// Sheet Set Manager, and FileBoundary's errors (an existing file without overwrite included).
   /// </summary>
   public static Task<object?> CreateSheetSetAsync(JsonObject? parameters)
   {
@@ -114,6 +115,14 @@ public static class PlanProductionCommands
     return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
       RequireSheetLayouts(doc, layoutNames);
+      // 2026-12-03 review: sheets are read from the saved file, so a layout made since the last save failed only after
+      // CreateDatabase had already written (or overwritten) the .dst. Refused before anything is written.
+      if (layoutNames.Count > 0 && (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("DBMOD") ?? 0) & ~16) != 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          "The drawing has unsaved changes, and a sheet points at a layout in the saved file. Save the drawing first (ask the user), then create the sheet set. Nothing was written.");
+      }
+
       return SheetSetCom.Create(outputPath, name, description, doc.Name, layoutNames, overwrite);
     });
   }

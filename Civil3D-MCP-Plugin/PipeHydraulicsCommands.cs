@@ -97,7 +97,7 @@ public static class PipeHydraulicsCommands
       {
         var (pipe, qFull, headLoss) = byName[hglNode.Name];
         var upstreamInvert = Math.Max(pipe.InvertIn, pipe.InvertOut);
-        var isSurcharged = hglNode.HglUpstream > upstreamInvert + pipe.Diameter;
+        var isSurcharged = hglNode.HglUpstream > upstreamInvert + pipe.Rise;
         var startDown = pipe.InvertIn >= pipe.InvertOut;
         nodes.Add(new Dictionary<string, object?>
         {
@@ -146,6 +146,7 @@ public static class PipeHydraulicsCommands
         ["pipeCount"] = pipes.Count,
         ["surchargedCount"] = nodes.Count(n => (bool)(n["surcharged"] ?? false)),
         ["nodes"] = nodes,
+        ["nonCircularNote"] = NonCircularNote(pipes),
       };
     });
   }
@@ -262,6 +263,7 @@ public static class PipeHydraulicsCommands
         ["pipes"] = results,
         ["violations"] = violations,
         ["structures"] = structureSummary,
+        ["nonCircularNote"] = NonCircularNote(pipes),
       };
     });
   }
@@ -325,11 +327,24 @@ public static class PipeHydraulicsCommands
 
   // ─── Private helpers ─────────────────────────────────────────────────────────
 
+  /// <summary>Null when every pipe is round; otherwise names the box, elliptical or other pipes, whose capacity and
+  /// velocities here are worked as round pipes of their width (2026-12-03 review: said nowhere before).</summary>
+  private static string? NonCircularNote(IReadOnlyList<PipeInfo> pipes)
+  {
+    var others = pipes.Where(pipe => !pipe.Circular).Select(pipe => pipe.Name).ToList();
+    return others.Count == 0
+      ? null
+      : $"{others.Count} pipe(s) aren't round ({string.Join(", ", others.Take(10))}{(others.Count > 10 ? ", ..." : "")}): their capacity, velocity and head loss are worked as round pipes as wide as they are, so check them by hand (the HGL's surcharge check does use their real height).";
+  }
+
   /// <summary>A pipe as the hydraulics need it. StartNode / EndNode name what each end connects to: the structure's
   /// handle, or a key of its own for an end with no structure; StartStructure / EndStructure are the structures'
-  /// names (null for a free end).</summary>
+  /// names (null for a free end).
+  /// Rise is the inner height (a box's or ellipse's height; the diameter of a round pipe) and Circular says whether
+  /// the section is round, as the Manning's capacity assumes (2026-12-03 review: a box pipe's width was used as its
+  /// height for the surcharge check).</summary>
   private sealed record PipeInfo(string Name, double Diameter, double Length, double Slope, double InvertIn, double InvertOut,
-    double? Cover, string StartNode, string EndNode, string? StartStructure, string? EndStructure);
+    double? Cover, string StartNode, string EndNode, string? StartStructure, string? EndStructure, double Rise, bool Circular);
   private sealed record StructureInfo(string Name, double RimElevation, double SumpElevation, List<string> ConnectedPipes);
 
   /// <summary>The network named <paramref name="name"/> (case-insensitive), found through whichever of several
@@ -427,8 +442,11 @@ public static class PipeHydraulicsCommands
       var endStructureId = pipe is Pipe connectedEnd ? connectedEnd.EndStructureId : ObjectId.Null;
       var startNode = startStructureId.IsNull ? $"free:{objectId.Handle}:start" : $"structure:{startStructureId.Handle}";
       var endNode = endStructureId.IsNull ? $"free:{objectId.Handle}:end" : $"structure:{endStructureId.Handle}";
+      var rise = pipe is Pipe sized && sized.InnerHeight > 0 ? sized.InnerHeight : diameter;
+      var circular = pipe is not Pipe shaped || shaped.CrossSectionalShape is Autodesk.Civil.DatabaseServices.SweptShapeType.Circular or Autodesk.Civil.DatabaseServices.SweptShapeType.Undefined;
       results.Add(new PipeInfo(CivilObjectUtils.GetName(pipe) ?? objectId.Handle.ToString(), diameter, length, slope, invertIn, invertOut,
-        CoverOf(pipe), startNode, endNode, ResolveObjectName(transaction, startStructureId), ResolveObjectName(transaction, endStructureId)));
+        CoverOf(pipe), startNode, endNode, ResolveObjectName(transaction, startStructureId), ResolveObjectName(transaction, endStructureId),
+        rise, circular));
     }
     return results;
   }

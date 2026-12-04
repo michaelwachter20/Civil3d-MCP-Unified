@@ -3,7 +3,8 @@
 // src/tools/domains/planProductionDomain.ts); DataShortcutCommands uses SameFile. Callers resolve every path through
 // FileBoundary (ResolveExportPath / ResolveImportPath) before it gets here. It changes .dst files, never the drawing;
 // the COM object is created through Civil3DCompatibility (the one place for late binding). Rule: every path out
-// unlocks and closes the sheet set database, or the .dst stays locked until Civil 3D closes.
+// unlocks and closes the sheet set database it opened, or the .dst stays locked until Civil 3D closes; a set the user
+// already has open in Sheet Set Manager is used as it is and left open.
 using System.Runtime.InteropServices;
 using Autodesk.AutoCAD.Interop;
 
@@ -12,7 +13,8 @@ namespace Civil3DMcpPlugin;
 /// <summary>
 /// Sheet sets through AutoCAD's sheet set library (AcSmComponents). A sheet set is a .dst file, not an object in the
 /// drawing, so .NET's drawing API has nothing for it. A database must be locked to change it, and every path out
-/// unlocks and closes it, or the file stays locked until Civil 3D closes.
+/// unlocks it and closes one opened here, or the file stays locked until Civil 3D closes (a set the user has open in
+/// Sheet Set Manager is left open).
 /// </summary>
 internal static class SheetSetCom
 {
@@ -27,11 +29,18 @@ internal static class SheetSetCom
     Civil3DCompatibility.CreateComObject<T>($"AcSmComponents.{className}.{ProgIdVersion}");
 
   /// <summary>Makes the file, and a sheet for each layout of <paramref name="drawingPath"/>; the file on disk is the result.
-  /// Sheets are numbered 1, 2, ... and titled with the layout name. Throws CIVIL3D.API_ERROR when a layout isn't in the
-  /// saved drawing.</summary>
+  /// Sheets are numbered 1, 2, ... and titled with the layout name. Throws CIVIL3D.CONFLICT when the set is open in Sheet
+  /// Set Manager (nothing written), CIVIL3D.API_ERROR when a layout isn't in the saved drawing.</summary>
   public static Dictionary<string, object?> Create(string path, string name, string? description, string drawingPath, List<string> layoutNames, bool overwrite)
   {
     var manager = Make<IAcSmSheetSetMgr>("AcSmSheetSetMgr");
+    // 2026-12-03 review: overwriting a set the user has open in Sheet Set Manager replaced it under them.
+    if (FindOpen(manager, path) != null)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+        $"Sheet set '{path}' is open in Sheet Set Manager. Ask the user to close it there (or choose another outputPath); nothing was written.");
+    }
+
     var database = manager.CreateDatabase(path, "", overwrite);
     var committed = false;
     database.LockDb(database);
@@ -64,7 +73,7 @@ internal static class SheetSetCom
   public static Dictionary<string, object?> AddSheet(string path, string sheetName, string? sheetNumber, string drawingPath, string layoutName)
   {
     var manager = Make<IAcSmSheetSetMgr>("AcSmSheetSetMgr");
-    var database = manager.OpenDatabase(path, false);
+    var (database, openedHere) = Open(manager, path);
     try
     {
       var sheetSet = database.GetSheetSet();
@@ -99,7 +108,7 @@ internal static class SheetSetCom
     }
     finally
     {
-      manager.Close(database);
+      if (openedHere) manager.Close(database);
     }
   }
 
@@ -107,7 +116,7 @@ internal static class SheetSetCom
   public static Dictionary<string, object?> Read(string path)
   {
     var manager = Make<IAcSmSheetSetMgr>("AcSmSheetSetMgr");
-    var database = manager.OpenDatabase(path, false);
+    var (database, openedHere) = Open(manager, path);
     try
     {
       var sheetSet = database.GetSheetSet();
@@ -127,7 +136,7 @@ internal static class SheetSetCom
     }
     finally
     {
-      manager.Close(database);
+      if (openedHere) manager.Close(database);
     }
   }
 
@@ -135,14 +144,38 @@ internal static class SheetSetCom
   public static List<Sheet> Sheets(string path)
   {
     var manager = Make<IAcSmSheetSetMgr>("AcSmSheetSetMgr");
-    var database = manager.OpenDatabase(path, false);
+    var (database, openedHere) = Open(manager, path);
     try
     {
       return Walk(database.GetSheetSet().GetSheetEnumerator()).Select(Describe).ToList();
     }
     finally
     {
-      manager.Close(database);
+      if (openedHere) manager.Close(database);
+    }
+  }
+
+  /// <summary>
+  /// The sheet set at <paramref name="path"/>: the one already open in the session (the user's Sheet Set Manager
+  /// shares this manager) when there is one, else opened here. 2026-12-03 review: every read closed the database
+  /// afterwards, which closed a set the user had open in Sheet Set Manager; now only a set opened here is closed.
+  /// </summary>
+  private static (AcSmDatabase Database, bool OpenedHere) Open(IAcSmSheetSetMgr manager, string path)
+  {
+    var open = FindOpen(manager, path);
+    return open != null ? (open, false) : (manager.OpenDatabase(path, false), true);
+  }
+
+  /// <summary>The session's open database for <paramref name="path"/>, or null (also when the lookup itself fails).</summary>
+  private static AcSmDatabase? FindOpen(IAcSmSheetSetMgr manager, string path)
+  {
+    try
+    {
+      return manager.FindOpenDatabase(path);
+    }
+    catch (COMException)
+    {
+      return null;
     }
   }
 

@@ -2,7 +2,7 @@
 // SurveyCommands (civil3d_survey, src/tools/domains/surveyDomain.ts). The COM application is found by LandCom.
 // Survey databases are files in the survey working folder, not drawing objects, so work here does not go through a
 // drawing transaction; SurveyCommands still runs it inside the host gate. A database the user already has open is
-// never closed on them, and ReleaseObjects must run between calls so a read sees the write before it.
+// never closed on them (another one isn't opened over it), and ReleaseObjects must run between calls so a read sees the write before it.
 using System.Runtime.InteropServices;
 
 namespace Civil3DMcpPlugin;
@@ -43,7 +43,8 @@ internal static class SurveyCom
   /// <summary>
   /// Runs an action with a survey database open. One the user already has open in the Survey tab is left open; closing
   /// it would pull it out from under them. Opened for write (<c>Open</c>) or read-only (<c>OpenEx(true)</c>). Throws
-  /// CIVIL3D.OBJECT_NOT_FOUND when no survey database has that name.
+  /// CIVIL3D.OBJECT_NOT_FOUND when no survey database has that name, CIVIL3D.CONFLICT when the user has another one open
+  /// (opening this one would close it).
   /// </summary>
   public static T WithDatabase<T>(string name, bool forWrite, Func<dynamic, T> action)
   {
@@ -52,6 +53,16 @@ internal static class SurveyCom
       ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Survey database '{name}' was not found in the survey working folder.");
 
     var alreadyOpen = IsCurrent(document, name);
+
+    // 2026-12-03 review: Civil 3D keeps one survey database open at a time, so opening this one closed the one the
+    // user had open in the Survey tab, and closing it afterwards left none open. Refused instead.
+    string? other = CurrentName(document);
+    if (!alreadyOpen && other != null)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+        $"Survey database '{other}' is open in the Survey tab; opening '{name}' would close it on the user. Ask the user to close '{other}' (or to open '{name}') first. Nothing was read or changed.");
+    }
+
     if (!alreadyOpen)
     {
       if (forWrite) project.Open();
@@ -71,15 +82,22 @@ internal static class SurveyCom
   /// <summary>Whether the named database is the one currently open in the survey document.</summary>
   private static bool IsCurrent(dynamic document, string name)
   {
+    string? current = CurrentName(document);
+    return current != null && string.Equals(current, name, StringComparison.OrdinalIgnoreCase);
+  }
+
+  /// <summary>The name of the database open in the survey document, or null when none is.</summary>
+  private static string? CurrentName(dynamic document)
+  {
     try
     {
       var current = document.CurrentProject;
-      return current != null && string.Equals((string)current.Name, name, StringComparison.OrdinalIgnoreCase);
+      return current == null ? null : (string?)current.Name;
     }
     catch (COMException)
     {
       // Civil 3D answers with an error, not null, when no database is open.
-      return false;
+      return null;
     }
   }
 

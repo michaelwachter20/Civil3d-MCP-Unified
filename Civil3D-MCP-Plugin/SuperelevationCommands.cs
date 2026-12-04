@@ -106,7 +106,9 @@ public static class SuperelevationCommands
   /// SuperelevationCriticalStationType name, default Manual), <c>region</c> (entry or exit of the curve; normal crown,
   /// level crown, reverse crown and full super stations need it, which this didn't pass before) and at least one of <c>leftLaneSlope</c>,
   /// <c>rightLaneSlope</c>, <c>leftShoulderSlope</c>, <c>rightShoulderSlope</c>. Changes the drawing (WriteAsync, one
-  /// undo step). CIVIL3D.INVALID_INPUT (bad type, no slope, station off the alignment), CIVIL3D.OBJECT_NOT_FOUND.
+  /// undo step). A slope with no segment on this road is named in <c>slopesNotWritten</c> with a <c>warning</c>.
+  /// CIVIL3D.INVALID_INPUT (bad type, no slope, station off the alignment, no slope written at all: nothing changed),
+  /// CIVIL3D.OBJECT_NOT_FOUND. The station is a raw (measured) station, not one after station equations.
   /// </summary>
   public static Task<object?> SetSuperelevationStationAsync(JsonObject? parameters)
   {
@@ -136,7 +138,7 @@ public static class SuperelevationCommands
       ("leftShoulderSlope", [SuperelevationCrossSegmentType.LeftOutShoulderCrossSlope, SuperelevationCrossSegmentType.LeftInShoulderCrossSlope]),
       ("rightShoulderSlope", [SuperelevationCrossSegmentType.RightOutShoulderCrossSlope, SuperelevationCrossSegmentType.RightInShoulderCrossSlope]),
     }
-      .Select(slope => (slope.Segments, Percent: PluginRuntime.GetOptionalDouble(parameters, slope.Name)))
+      .Select(slope => (slope.Name, slope.Segments, Percent: PluginRuntime.GetOptionalDouble(parameters, slope.Name)))
       .Where(slope => slope.Percent.HasValue)
       .ToList();
     if (slopes.Count == 0)
@@ -172,20 +174,34 @@ public static class SuperelevationCommands
       var critical = stations.GetCriticalStationAt(station, tolerance);
 
       var written = 0;
-      foreach (var (segments, percent) in slopes)
+      var notWritten = new List<string>();
+      foreach (var (slopeName, segments, percent) in slopes)
       {
+        var writtenForSlope = 0;
         foreach (var segment in segments)
         {
           try
           {
             critical.SetSlope(segment, percent!.Value / 100.0);
             written++;
+            writtenForSlope++;
           }
           catch (InvalidOperationException)
           {
             // This road has no such segment.
           }
         }
+
+        if (writtenForSlope == 0) notWritten.Add(slopeName);
+      }
+
+      // 2026-12-03 review: a call that wrote no slope at all answered as a success. Refused now, so the write (and a
+      // station it added) is rolled back; a slope that found no segment is named in the answer.
+      if (written == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Alignment '{alignmentName}' has none of the cross segments for {string.Join(", ", notWritten)} at station {station}, so no slope was written and nothing was changed. " +
+          "Check that the alignment has superelevation data with those lanes or shoulders (civil3d_superelevation action=get lists them).");
       }
 
       return new Dictionary<string, object?>
@@ -195,6 +211,8 @@ public static class SuperelevationCommands
         ["stationType"] = critical.StationType.ToString(),
         ["added"] = added,
         ["segmentsWritten"] = written,
+        ["slopesNotWritten"] = notWritten,
+        ["warning"] = notWritten.Count > 0 ? $"No segment for {string.Join(", ", notWritten)} on this road, so those slopes weren't written." : null,
         ["leftOutLaneSlope"] = TryGetSlopePercent(critical, SuperelevationCrossSegmentType.LeftOutLaneCrossSlope),
         ["rightOutLaneSlope"] = TryGetSlopePercent(critical, SuperelevationCrossSegmentType.RightOutLaneCrossSlope),
       };

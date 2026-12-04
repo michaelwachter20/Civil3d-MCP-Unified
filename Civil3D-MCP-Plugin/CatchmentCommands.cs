@@ -17,6 +17,8 @@ namespace Civil3DMcpPlugin;
 /// Backend commands for Civil 3D catchment management.
 /// Uses the verified Autodesk.Civil.DatabaseServices.Catchment class from AeccDbMgd.dll.
 /// CatchmentGroup collection access uses reflection for forward-compatibility with 2023+ API.
+/// A catchment is found by <c>catchmentName</c> in any group, or in <c>groupName</c> when given; a name used in more
+/// than one group without <c>groupName</c> is CIVIL3D.INVALID_INPUT (<see cref="FindCatchmentByName"/>).
 /// </summary>
 public static class CatchmentCommands
 {
@@ -151,7 +153,7 @@ public static class CatchmentCommands
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead);
+      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead, PluginRuntime.GetOptionalString(parameters, "groupName"));
       return ToCatchmentDetail(catchment, transaction);
     });
   }
@@ -181,7 +183,7 @@ public static class CatchmentCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForWrite);
+      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForWrite, PluginRuntime.GetOptionalString(parameters, "groupName"));
       var changes = new List<string>();
       var notChanged = new List<string>();
 
@@ -258,7 +260,7 @@ public static class CatchmentCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead);
+      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead, PluginRuntime.GetOptionalString(parameters, "groupName"));
       var targetGroupId = FindCatchmentGroupByName(civilDoc, database, transaction, targetGroupName);
 
       // Catchment.CreateCopy is a static method: Catchment.CreateCopy(ObjectId catchmentId, ObjectId groupId)
@@ -289,7 +291,7 @@ public static class CatchmentCommands
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead);
+      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead, PluginRuntime.GetOptionalString(parameters, "groupName"));
 
       List<Dictionary<string, double>> points;
       List<Dictionary<string, object?>> segments;
@@ -350,7 +352,7 @@ public static class CatchmentCommands
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead);
+      var catchment = FindCatchmentByName(civilDoc, database, transaction, catchmentName, OpenMode.ForRead, PluginRuntime.GetOptionalString(parameters, "groupName"));
 
       var points2d = new List<Dictionary<string, double>>();
       try
@@ -489,15 +491,20 @@ public static class CatchmentCommands
   }
 
   /// <summary>
-  /// The catchment named <paramref name="name"/> (case-insensitive) in any group, opened with
-  /// <paramref name="openMode"/>. CIVIL3D.OBJECT_NOT_FOUND when there is none.
+  /// The catchment named <paramref name="name"/> (case-insensitive), in group <paramref name="groupName"/> when
+  /// given, else in any group, opened with <paramref name="openMode"/>. CIVIL3D.OBJECT_NOT_FOUND when there is none;
+  /// CIVIL3D.INVALID_INPUT, naming the groups, when the name is in more than one group and no group is given
+  /// (2026-12-03 review: names are unique only within a group, and the first group's was used).
   /// </summary>
-  private static Catchment FindCatchmentByName(object civilDoc, Database database, Transaction transaction, string name, OpenMode openMode)
+  private static Catchment FindCatchmentByName(object civilDoc, Database database, Transaction transaction, string name, OpenMode openMode, string? groupName = null)
   {
+    var matches = new List<(Catchment Catchment, string? Group)>();
     var groupIds = GetCatchmentGroupIds(civilDoc, database);
     foreach (var gId in groupIds)
     {
       var groupObj = transaction.GetObject(gId, OpenMode.ForRead);
+      var group = CivilObjectUtils.GetName(groupObj);
+      if (!string.IsNullOrWhiteSpace(groupName) && !string.Equals(group, groupName, StringComparison.OrdinalIgnoreCase)) continue;
       var catchmentIds = GetCatchmentIdsInGroup(groupObj);
 
       foreach (var cId in catchmentIds)
@@ -506,13 +513,25 @@ public static class CatchmentCommands
         var catchment = CivilObjectUtils.GetRequiredObject<Catchment>(transaction, cId, OpenMode.ForRead);
         if (string.Equals(catchment.Name, name, StringComparison.OrdinalIgnoreCase))
         {
-          if (openMode == OpenMode.ForWrite) catchment.UpgradeOpen();
-          return catchment;
+          matches.Add((catchment, group));
         }
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Catchment '{name}' was not found in any group.");
+    if (matches.Count > 1)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"Catchment '{name}' is in more than one group ({string.Join(", ", matches.Select(match => match.Group ?? "?"))}). Send groupName to say which. Nothing was changed.");
+    }
+
+    if (matches.Count == 1)
+    {
+      if (openMode == OpenMode.ForWrite) matches[0].Catchment.UpgradeOpen();
+      return matches[0].Catchment;
+    }
+
+    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+      string.IsNullOrWhiteSpace(groupName) ? $"Catchment '{name}' was not found in any group." : $"Catchment '{name}' was not found in group '{groupName}'.");
   }
 
   /// <summary>A catchment's short answer shape; each value is null when Civil 3D can't give it.</summary>

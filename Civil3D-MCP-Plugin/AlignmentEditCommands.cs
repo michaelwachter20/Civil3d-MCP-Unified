@@ -4,7 +4,8 @@
 // alignmentWidenTransition. Called by src/tools/domains/alignmentDomain.ts (civil3d_alignment edit actions).
 // Every method except alignmentGetStationOffset (CivilExecution.ReadAsync) is a CivilExecution.WriteAsync: one
 // transaction, one undo step. Entity indexes are the alignment's own entity order (creation order), the same index
-// getAlignment reports. No file access, no reflection.
+// getAlignment reports. Stations are raw (measured) stations, never converted through station equations. No file
+// access, no reflection.
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.DatabaseServices;
@@ -170,8 +171,8 @@ public static class AlignmentEditCommands
   /// curve, <c>length</c> the spiral in and <c>lengthOut</c> the spiral out (default the same). Two tangents with a
   /// curve between them are refused by Civil 3D: delete_entity the curve first. <c>spiralType</c> is clothoid
   /// (default), cubic or biquadratic. A write (one undo step); returns the new entity's index and the alignment's new
-  /// length. CIVIL3D.INVALID_INPUT for an unknown spiral type or an index out of range, CIVIL3D.OBJECT_NOT_FOUND for
-  /// an unknown alignment.
+  /// length. CIVIL3D.INVALID_INPUT for an unknown spiral type, an index out of range or a radius or length that isn't
+  /// positive, CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, CIVIL3D.API_ERROR when Civil 3D can't fit it.
   /// </summary>
   public static Task<object?> AddSpiralAsync(JsonObject? parameters)
   {
@@ -204,7 +205,26 @@ public static class AlignmentEditCommands
         }
       }
 
-      var spiral = alignment.Entities.AddFreeSCS(entities[fromIndex].EntityId, entities[toIndex].EntityId, length, lengthOut, Autodesk.Civil.DatabaseServices.SpiralParamType.Length, radius, false, spiralType);
+      if (!(radius > 0) || !(length > 0) || !(lengthOut > 0) || double.IsInfinity(radius) || double.IsInfinity(length) || double.IsInfinity(lengthOut))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"radius ({radius}), length ({length}) and lengthOut ({lengthOut}) must be positive distances in drawing units.");
+      }
+
+      // 2026-12-03 review: Civil 3D's refusal (tangents not neighbours, a curve already between, spirals too long for
+      // the deflection) came back as an internal error; it is a plain API_ERROR naming the usual causes, as add_curve.
+      AlignmentSCS spiral;
+      try
+      {
+        spiral = alignment.Entities.AddFreeSCS(entities[fromIndex].EntityId, entities[toIndex].EntityId, length, lengthOut, Autodesk.Civil.DatabaseServices.SpiralParamType.Length, radius, false, spiralType);
+      }
+      catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or ArgumentException or InvalidOperationException)
+      {
+        throw new JsonRpcDispatchException(
+          "CIVIL3D.API_ERROR",
+          $"Civil 3D could not fit a spiral-curve-spiral between entities {fromIndex} and {toIndex} of alignment '{alignment.Name}' ({exception.Message}). " +
+          "Check that they are neighbouring tangents with no curve between them already, and that the spirals and radius fit the angle between them (try shorter spirals or a smaller radius). Nothing was changed.");
+      }
+
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
@@ -333,6 +353,7 @@ public static class AlignmentEditCommands
         ["offset"] = offset,
         ["distanceFromAlignment"] = Math.Abs(offset),
         ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = AlignmentCommands.RawStationNote(alignment),   // raw station (2026-12-03 review)
       };
     });
   }

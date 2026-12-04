@@ -138,9 +138,10 @@ public static class WorkflowCommands
       });
   }
 
-  /// <summary>Publishes object <c>objectName</c> of <c>objectType</c> as a data shortcut (named <c>shortcutName</c>,
-  /// default the object's name), then synchronizes shortcuts. With <c>dryRun</c> the publish step is skipped (only the
-  /// shortcut folder is checked) and the sync runs as a dry run.</summary>
+  /// <summary>Publishes object <c>objectName</c> of <c>objectType</c> as a data shortcut (under the object's own name:
+  /// a different <c>shortcutName</c> is CIVIL3D.INVALID_INPUT; <c>description</c> isn't applied and the answer's note
+  /// says so), then synchronizes shortcuts. With <c>dryRun</c> the publish step is skipped (only the project it would
+  /// use is checked, <c>projectFolder</c> when given) and the sync runs as a dry run.</summary>
   public static async Task<object?> DataShortcutPublishSyncWorkflowAsync(JsonObject? parameters)
   {
     var objectType = PluginRuntime.GetRequiredString(parameters, "objectType");
@@ -150,13 +151,23 @@ public static class WorkflowCommands
     var projectFolder = PluginRuntime.GetOptionalString(parameters, "projectFolder");
     var dryRun = PluginRuntime.GetOptionalBool(parameters, "dryRun") ?? false;
 
-    // A dry run stops short of publishing and only checks it could: through the host gate, loading nothing.
-    if (dryRun)
+    // 2026-12-03 review: Civil 3D publishes a shortcut under the object's own name, so a different shortcutName was
+    // never used for the publish and made the sync step look for a shortcut that doesn't exist.
+    if (!string.Equals(shortcutName, objectName, StringComparison.OrdinalIgnoreCase))
     {
-      await DataShortcutCommands.CheckShortcutFolderAsync();
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"A data shortcut takes its object's name: '{objectName}' would be published as '{objectName}', not '{shortcutName}'. Leave shortcutName out, or rename the object first (ask the user). Nothing was published.");
     }
 
-    var publishResult = dryRun ? new Dictionary<string, object?> { ["dryRun"] = true, ["status"] = "skipped" } : await RequireDictionary(
+    // A dry run stops short of publishing and only checks it could: through the host gate, loading nothing. It checks
+    // the project the publish would use (projectFolder when given), not just the current one.
+    object? dryRunCheck = null;
+    if (dryRun)
+    {
+      dryRunCheck = await DataShortcutCommands.CheckShortcutFolderAsync(projectFolder);
+    }
+
+    var publishResult = dryRun ? new Dictionary<string, object?> { ["dryRun"] = true, ["status"] = "skipped", ["projectCheck"] = dryRunCheck } : await RequireDictionary(
       DataShortcutCommands.CreateDataShortcutAsync(new JsonObject
       {
         ["objectType"] = objectType,
@@ -190,6 +201,8 @@ public static class WorkflowCommands
         ["publish"] = publishResult,
         ["sync"] = syncResult,
         ["shortcutName"] = shortcutName,
+        // Civil 3D's publish call takes no description; said rather than dropped silently (2026-12-03 review).
+        ["note"] = string.IsNullOrWhiteSpace(description) ? null : "description wasn't applied: Civil 3D's publish call takes none. Add it in Prospector's Data Shortcuts if wanted.",
       });
   }
 
@@ -464,7 +477,8 @@ public static class WorkflowCommands
   }
 
   /// <summary>Exports sheet set <c>sheetSetName</c> when given, otherwise publishes the named <c>layoutNames</c> to a
-  /// PDF at <c>outputPath</c> (paths checked by FileBoundary in PlanProductionCommands).</summary>
+  /// PDF at <c>outputPath</c> (paths checked by FileBoundary in PlanProductionCommands). An existing PDF is replaced
+  /// only with <c>overwrite</c> (default false; CIVIL3D.CONFLICT otherwise).</summary>
   public static async Task<object?> PlanProductionPublishWorkflowAsync(JsonObject? parameters)
   {
     var outputPath = PluginRuntime.GetRequiredString(parameters, "outputPath");
@@ -472,6 +486,9 @@ public static class WorkflowCommands
     var plotStyleTable = PluginRuntime.GetOptionalString(parameters, "plotStyleTable");
     var paperSize = PluginRuntime.GetOptionalString(parameters, "paperSize");
     var layoutNames = ParseStringArray(parameters, "layoutNames");
+    // 2026-12-03 review: not passed on, so the steps always refused an existing PDF (or, if they had defaulted the
+    // other way, would have replaced it unasked). Passed through; default false.
+    var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
 
     object? publishResult;
     List<Dictionary<string, object?>> steps;
@@ -486,6 +503,7 @@ public static class WorkflowCommands
           ["outputPath"] = outputPath,
           ["plotStyleTable"] = plotStyleTable,
           ["paperSize"] = paperSize,
+          ["overwrite"] = overwrite,
         }),
         "exportSheetSet");
 
@@ -504,6 +522,7 @@ public static class WorkflowCommands
           ["outputPath"] = outputPath,
           ["plotStyleTable"] = plotStyleTable,
           ["paperSize"] = paperSize,
+          ["overwrite"] = overwrite,
         }),
         "publishSheetPdf");
 
@@ -523,15 +542,19 @@ public static class WorkflowCommands
 
   /// <summary>
   /// Layer standards audit, fix (QcFixDrawingStandardsAsync, which applies a given color or lineweight to every layer
-  /// except 0 and Defpoints), and a second audit to show what is left. With <c>dryRun</c> the fix step only lists its
-  /// changes.
+  /// except 0 and Defpoints, and RENAMES layers: <c>layerPrefix</c> in front of every name without it, spaces to
+  /// underscores only with <c>fixSpaces</c>, default false here), and a second audit to show what is left. With
+  /// <c>dryRun</c> the fix step only lists its changes.
   /// </summary>
   public static async Task<object?> QcFixAndVerifyWorkflowAsync(JsonObject? parameters)
   {
     var layerPrefix = PluginRuntime.GetOptionalString(parameters, "layerPrefix");
     var checkLineweights = PluginRuntime.GetOptionalBool(parameters, "checkLineweights");
     var checkColors = PluginRuntime.GetOptionalBool(parameters, "checkColors");
-    var fixSpaces = PluginRuntime.GetOptionalBool(parameters, "fixSpaces");
+    // 2026-12-03 review: left out, the fix step's own default (on) renamed every layer with a space; this workflow's
+    // default is off, as workflowDomain.ts sends it. layerPrefix renaming every layer without it is this workflow's
+    // documented fix (QC_FIX_LAYER_PREFIX_NOTE there): run it with dryRun first.
+    var fixSpaces = PluginRuntime.GetOptionalBool(parameters, "fixSpaces") ?? false;
     var maxNameLength = PluginRuntime.GetOptionalInt(parameters, "maxNameLength");
     var colorIndex = PluginRuntime.GetOptionalInt(parameters, "colorIndex");
     var lineweight = PluginRuntime.GetOptionalInt(parameters, "lineweight");

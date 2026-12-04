@@ -68,7 +68,7 @@ public static class CorridorCommands
           regions.Add(new Dictionary<string, object?>
           {
             ["name"] = region.Name,
-            ["assemblyName"] = CivilObjectUtils.GetName(transaction.GetObject(region.AssemblyId, OpenMode.ForRead)) ?? string.Empty,
+            ["assemblyName"] = NameOrEmpty(transaction, region.AssemblyId),
             ["startStation"] = region.StartStation,
             ["endStation"] = region.EndStation,
             ["frequency"] = region.AppliedAssemblySetting.FrequencyAlongTangents,
@@ -78,8 +78,8 @@ public static class CorridorCommands
         baselines.Add(new Dictionary<string, object?>
         {
           ["name"] = baseline.Name,
-          ["alignmentName"] = CivilObjectUtils.GetName(transaction.GetObject(baseline.AlignmentId, OpenMode.ForRead)) ?? string.Empty,
-          ["profileName"] = CivilObjectUtils.GetName(transaction.GetObject(baseline.ProfileId, OpenMode.ForRead)) ?? string.Empty,
+          ["alignmentName"] = NameOrEmpty(transaction, baseline.AlignmentId),
+          ["profileName"] = NameOrEmpty(transaction, baseline.ProfileId),
           ["regions"] = regions,
         });
       }
@@ -100,6 +100,14 @@ public static class CorridorCommands
       };
     });
   }
+
+  /// <summary>
+  /// The name of the object behind <paramref name="id"/>, or empty for a null or erased id: a feature-line baseline
+  /// has no alignment or profile, and an erased assembly or alignment made GetObject throw and fail the whole read
+  /// (2026-12-03 review).
+  /// </summary>
+  private static string NameOrEmpty(Transaction transaction, ObjectId id) =>
+    id.IsNull || id.IsErased ? string.Empty : CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead)) ?? string.Empty;
 
   /// <summary>
   /// Starts rebuilding corridor <c>name</c> as a background job and answers at once with its <c>jobId</c> (state

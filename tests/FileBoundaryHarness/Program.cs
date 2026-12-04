@@ -119,6 +119,14 @@ try
   File.WriteAllText(notStandards, "dwg");
   ExpectCode("CIVIL3D.PATH_NOT_ALLOWED", () => FileBoundary.ResolveReferencePath(notStandards, ".dwg"));
   Assert(FileBoundary.ResolveImportPath(importPath, ".dem") == Path.GetFullPath(importPath), "An import next to the shared folder was rejected.");
+  // 2026-12-03 review: a data shortcut project folder goes through FileBoundary too: inside the roots, not the shared
+  // folder, absolute only; a trailing separator is dropped.
+  var shortcutProject = Path.Combine(allowedRoot, "Shortcuts", "Elm Street Drainage");
+  Assert(FileBoundary.ResolveDirectory(shortcutProject + Path.DirectorySeparatorChar, forWriting: true) == Path.GetFullPath(shortcutProject),
+    "A shortcut project folder inside the roots was refused.");
+  ExpectCode("CIVIL3D.PATH_NOT_ALLOWED", () => FileBoundary.ResolveDirectory(Path.Combine(outsideRoot, "Shortcuts", "Elm"), forWriting: true));
+  ExpectCode("CIVIL3D.PATH_NOT_ALLOWED", () => FileBoundary.ResolveDirectory(Path.Combine(sharedRoot, "projects", "elm-street"), forWriting: false));
+  ExpectCode("CIVIL3D.INVALID_INPUT", () => FileBoundary.ResolveDirectory("Shortcuts\\Elm", forWriting: true));
   Environment.SetEnvironmentVariable("PROJECT_KNOWLEDGE_DIR", null);
 
   var scriptsRoot = Path.Combine(testRoot, "scripts");

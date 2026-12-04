@@ -31,7 +31,8 @@ internal static class PdfPublisher
   /// the PDF's size in bytes. <paramref name="paperSize"/> is part of a media name ("ANSI_D"); <paramref
   /// name="plotStyleTable"/> a .ctb/.stb name. Throws CIVIL3D.HOST_BUSY when AutoCAD is already plotting,
   /// CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown layout or paper size, and
-  /// CIVIL3D.API_ERROR when the engine finishes but no file (or an empty one) exists.
+  /// CIVIL3D.API_ERROR when the engine finishes but no file (or an empty one) exists, or the file there wasn't written by
+  /// this plot (an old one kept because the new one couldn't replace it).
   /// </summary>
   public static long Publish(Document document, Transaction transaction, IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable)
   {
@@ -40,6 +41,9 @@ internal static class PdfPublisher
       throw new JsonRpcDispatchException("CIVIL3D.HOST_BUSY", "Civil 3D is already plotting. Try again when that finishes.");
     }
 
+    // 2026-12-03 review: with overwrite, a PDF left from an earlier run passed the check below even when this plot
+    // wrote nothing. The file must be written after this moment (a little slack for file-system time resolution).
+    var started = DateTime.UtcNow.AddSeconds(-2);
     var manager = LayoutManager.Current;
     var previousLayout = manager.CurrentLayout;
     var previousBackground = App.GetSystemVariable("BACKGROUNDPLOT");
@@ -79,6 +83,12 @@ internal static class PdfPublisher
     if (!written.Exists || written.Length == 0)
     {
       throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D finished plotting but wrote no file at {outputPath}.");
+    }
+
+    if (written.LastWriteTimeUtc < started)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+        $"Civil 3D finished plotting, but the file at {outputPath} is the old one (last written {written.LastWriteTime:yyyy-MM-dd HH:mm:ss}): this plot didn't write it. Check that the PDF isn't open in a viewer, then try again.");
     }
 
     return written.Length;

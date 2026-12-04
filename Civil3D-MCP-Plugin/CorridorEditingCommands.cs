@@ -342,10 +342,12 @@ public static class CorridorEditingCommands
   /// <summary>
   /// setCorridorTargetMappings: on corridor <c>corridorName</c> (required), baseline <c>baselineIndex</c> and region
   /// <c>regionIndex</c> (both default 0), points each target named in <c>targets</c> (required array of
-  /// <c>{parameterName, targetType surface|alignment|profile, targetName}</c>; incomplete entries are skipped) at that
-  /// object, then rebuilds the corridor. Changes the drawing. Returns how many targets were set. Throws
-  /// CIVIL3D.INVALID_INPUT for a missing targets array, an index out of range or a target name the region doesn't
-  /// have (message lists its targets), CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor or target object (or type).
+  /// <c>{parameterName, targetType surface|alignment|profile, targetName}</c>, optional <c>alignmentName</c> for a
+  /// profile whose name is on several alignments; incomplete entries are skipped and counted in
+  /// <c>entriesSkipped</c>) at that object, then rebuilds the corridor. Changes the drawing. Returns how many targets
+  /// were set. Throws CIVIL3D.INVALID_INPUT for a missing targets array, no complete entry at all (nothing changed),
+  /// an index out of range, an ambiguous profile name or a target name the region doesn't have (message lists its
+  /// targets), CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor or target object (or type).
   /// </summary>
   public static Task<object?> SetCorridorTargetMappingsAsync(JsonObject? parameters)
   {
@@ -366,6 +368,7 @@ public static class CorridorEditingCommands
 
       var region = baseline.BaselineRegions[regionIndex];
       var appliedCount = 0;
+      var skipped = 0;
       var targetInfos = region.GetTargets();
       var applied = new List<Dictionary<string, object?>>();
 
@@ -376,11 +379,16 @@ public static class CorridorEditingCommands
         var targetType = t["targetType"]?.GetValue<string>();
         var targetName = t["targetName"]?.GetValue<string>();
         var subassemblyName = t["subassemblyName"]?.GetValue<string>();
+        var targetAlignmentName = t["alignmentName"]?.GetValue<string>();
         int? targetIndex = t["targetIndex"] is JsonValue indexValue && indexValue.TryGetValue<int>(out var parsedIndex) ? parsedIndex : null;
-        if ((string.IsNullOrWhiteSpace(paramName) && targetIndex is null) || string.IsNullOrWhiteSpace(targetType) || string.IsNullOrWhiteSpace(targetName)) continue;
+        if ((string.IsNullOrWhiteSpace(paramName) && targetIndex is null) || string.IsNullOrWhiteSpace(targetType) || string.IsNullOrWhiteSpace(targetName))
+        {
+          skipped++;
+          continue;
+        }
 
         // Find the Civil 3D object to use as target
-        var targetId = ResolveTargetObjectId(civilDoc, database, transaction, targetType!, targetName!);
+        var targetId = ResolveTargetObjectId(civilDoc, database, transaction, targetType!, targetName!, targetAlignmentName);
         if (targetId == null)
           throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
             $"Target object '{targetName}' of type '{targetType}' was not found." +
@@ -427,6 +435,14 @@ public static class CorridorEditingCommands
         }
       }
 
+      // 2026-12-03 review: with every entry incomplete it answered "Applied 0 target mapping(s)" as a success and
+      // still rebuilt the corridor. Nothing is changed now.
+      if (appliedCount == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"None of the {targetsNode.Count} target entr{(targetsNode.Count == 1 ? "y" : "ies")} could be applied: each needs parameterName (or targetIndex), targetType and targetName. Nothing was changed.");
+      }
+
       region.SetTargets(targetInfos);
 
       // Rebuild corridor to apply changes
@@ -439,7 +455,9 @@ public static class CorridorEditingCommands
         ["regionIndex"] = regionIndex,
         ["targetsApplied"] = appliedCount,
         ["applied"] = applied,
-        ["message"] = $"Applied {appliedCount} target mapping(s) and rebuilt corridor '{corridorName}'.",
+        ["entriesSkipped"] = skipped,
+        ["message"] = $"Applied {appliedCount} target mapping(s) and rebuilt corridor '{corridorName}'."
+          + (skipped > 0 ? $" {skipped} incomplete entr{(skipped == 1 ? "y was" : "ies were")} skipped (each needs parameterName or targetIndex, targetType and targetName)." : string.Empty),
       };
     });
   }
@@ -449,14 +467,17 @@ public static class CorridorEditingCommands
   // -------------------------------------------------------------------------
 
   /// <summary>
-  /// addCorridorRegion: adds region "Region n" with assembly <c>assemblyName</c> from <c>startStation</c> to
-  /// <c>endStation</c> (all required, with <c>corridorName</c>) on baseline <c>baselineIndex</c> (default 0), sets
+  /// addCorridorRegion: adds region "Region n" (the first number not already a region name; the answer's
+  /// <c>regionName</c>) with assembly <c>assemblyName</c> from <c>startStation</c> to <c>endStation</c> (raw stations,
+  /// all required, with <c>corridorName</c>; on the baseline and not over another region) on baseline
+  /// <c>baselineIndex</c> (default 0), sets
   /// <c>frequency</c> along tangents (default 10), <c>frequencyAtCurves</c> (along horizontal curves) and
   /// <c>frequencyAlongProfileCurves</c> (along vertical curves; both default to frequency) and, when given,
   /// <c>frequencyAlongSpirals</c>, then rebuilds the corridor. Changes the drawing. <c>frequencyAtKneePoints</c> is
   /// refused (CIVIL3D.INVALID_INPUT): Civil 3D has no frequency at knee points, and it used to be applied silently as the
   /// profile-curve frequency. CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor or assembly, CIVIL3D.INVALID_INPUT for a
-  /// bad baseline index or a frequency that isn't positive.
+  /// bad baseline index, a frequency that isn't positive, or stations reversed or off the baseline; CIVIL3D.CONFLICT
+  /// for stations overlapping an existing region.
   /// </summary>
   public static Task<object?> AddCorridorRegionAsync(JsonObject? parameters)
   {
@@ -508,9 +529,36 @@ public static class CorridorEditingCommands
       if (assemblyId.IsNull)
         throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Assembly '{assemblyName}' was not found.");
 
+      // 2026-12-03 review: stations were passed to Civil 3D unchecked (a region past the baseline's ends or over
+      // another region), and "Region {Count+1}" repeated a name left after a delete.
+      const double tolerance = 0.001;
+      if (!(endStation > startStation + tolerance))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"endStation ({endStation}) must be greater than startStation ({startStation}). Nothing was changed.");
+      }
+      if (startStation < baseline.StartStation - tolerance || endStation > baseline.EndStation + tolerance)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Stations {startStation} to {endStation} are off baseline {baselineIndex} of corridor '{corridorName}', which runs from {baseline.StartStation} to {baseline.EndStation} (raw stations). Nothing was changed.");
+      }
+      var existingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      for (var ri = 0; ri < baseline.BaselineRegions.Count; ri++)
+      {
+        var existing = baseline.BaselineRegions[ri];
+        existingNames.Add(existing.Name);
+        if (startStation < existing.EndStation - tolerance && endStation > existing.StartStation + tolerance)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+            $"Stations {startStation} to {endStation} overlap region {ri} '{existing.Name}' ({existing.StartStation} to {existing.EndStation}). " +
+            "Choose stations outside it, or change or delete that region first. Nothing was changed.");
+        }
+      }
+
       // Add region via baseline API
       var newRegionIndex = baseline.BaselineRegions.Count;
-      var added = baseline.BaselineRegions.Add($"Region {newRegionIndex + 1}", assemblyId, startStation, endStation);
+      var regionNumber = newRegionIndex + 1;
+      while (existingNames.Contains($"Region {regionNumber}")) regionNumber++;
+      var added = baseline.BaselineRegions.Add($"Region {regionNumber}", assemblyId, startStation, endStation);
       added.AppliedAssemblySetting.FrequencyAlongTangents = frequency;
       added.AppliedAssemblySetting.FrequencyAlongCurves = frequencyAtCurves;
       added.AppliedAssemblySetting.FrequencyAlongProfileCurves = frequencyAlongProfileCurves;
@@ -527,6 +575,7 @@ public static class CorridorEditingCommands
         ["corridorName"] = corridorName,
         ["baselineIndex"] = baselineIndex,
         ["regionIndex"] = newRegionIndex,
+        ["regionName"] = added.Name,
         ["assemblyName"] = assemblyName,
         ["startStation"] = startStation,
         ["endStation"] = endStation,
@@ -607,9 +656,10 @@ public static class CorridorEditingCommands
     var index = 0;
     foreach (var info in region.GetTargets())
     {
-      // A polyline has no name: it is named by its handle, which is how set_target_mappings takes it back.
+      // A polyline has no name: it is named by its handle, which is how set_target_mappings takes it back. An erased
+      // target (deleted after it was mapped) is skipped: opening it threw and failed the whole read (2026-12-03 review).
       var targetNames = info.TargetIds.Cast<ObjectId>()
-        .Where(id => !id.IsNull)
+        .Where(id => !id.IsNull && !id.IsErased)
         .Select(id => transaction.GetObject(id, OpenMode.ForRead))
         .Select(target => CivilObjectUtils.GetName(target) ?? CivilObjectUtils.GetHandle(target))
         .ToList();
@@ -622,6 +672,7 @@ public static class CorridorEditingCommands
         ["targetType"] = info.TargetType.ToString(),
         ["targetName"] = targetNames.FirstOrDefault(),
         ["targetNames"] = targetNames,
+        ["erasedTargets"] = info.TargetIds.Cast<ObjectId>().Count(id => !id.IsNull && id.IsErased),
       });
     }
 
@@ -676,13 +727,15 @@ public static class CorridorEditingCommands
   }
 
   /// <summary>
-  /// The target object named <paramref name="targetName"/>, by <paramref name="targetType"/>: a surface, alignment or
-  /// profile (any alignment's) by name, a model-space feature line by name, or a polyline (2D, light or 3D) by handle.
-  /// Null when not found or the type is something else.
+  /// The target object named <paramref name="targetName"/>, by <paramref name="targetType"/>: a surface or alignment
+  /// by name, a profile by name (on <paramref name="alignmentName"/> when given), a model-space feature line by name,
+  /// or a polyline (2D, light or 3D) by handle. Null when not found or the type is something else. A profile name
+  /// found on more than one alignment without <paramref name="alignmentName"/> is CIVIL3D.INVALID_INPUT naming them
+  /// (2026-12-03 review: the first one found was used, often on the wrong alignment).
   /// </summary>
   private static ObjectId? ResolveTargetObjectId(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database,
-    Transaction transaction, string targetType, string targetName)
+    Transaction transaction, string targetType, string targetName, string? alignmentName = null)
   {
     switch (NormalizeTargetType(targetType))
     {
@@ -719,16 +772,24 @@ public static class CorridorEditingCommands
         }
         break;
       case "profile":
+        var found = new List<(ObjectId Id, string AlignmentName)>();
         foreach (ObjectId aid in civilDoc.GetAlignmentIds())
         {
           var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, aid, OpenMode.ForRead);
+          if (!string.IsNullOrWhiteSpace(alignmentName) && !string.Equals(alignment.Name, alignmentName, StringComparison.OrdinalIgnoreCase)) continue;
           foreach (ObjectId pid in alignment.GetProfileIds())
           {
             var p = CivilObjectUtils.GetRequiredObject<Profile>(transaction, pid, OpenMode.ForRead);
-            if (string.Equals(p.Name, targetName, StringComparison.OrdinalIgnoreCase)) return pid;
+            if (string.Equals(p.Name, targetName, StringComparison.OrdinalIgnoreCase)) found.Add((pid, alignment.Name));
           }
         }
-        break;
+        if (found.Count > 1)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Profile '{targetName}' is on more than one alignment ({string.Join(", ", found.Select(item => item.AlignmentName).Distinct())}). " +
+            "Send alignmentName with the target to say whose profile it is. Nothing was changed.");
+        }
+        return found.Count == 1 ? found[0].Id : null;
     }
     return null;
   }

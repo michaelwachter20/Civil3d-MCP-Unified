@@ -305,11 +305,13 @@ const ListCatchmentsArgsSchema = z.object({
 const GetCatchmentPropertiesArgsSchema = z.object({
   action: z.literal("get_catchment_properties"),
   catchmentName: z.string(),
+  groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
 });
 
 const SetCatchmentPropertiesArgsSchema = z.object({
   action: z.literal("set_catchment_properties"),
   catchmentName: z.string(),
+  groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
   runoffCoefficient: z.number().min(0).max(1).optional(),
   manningsCoefficient: z.number().positive().optional(),
   curveNumber: z.number().min(0).max(100).optional(),
@@ -320,17 +322,20 @@ const SetCatchmentPropertiesArgsSchema = z.object({
 const CopyCatchmentToGroupArgsSchema = z.object({
   action: z.literal("copy_catchment_to_group"),
   catchmentName: z.string(),
+  groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
   targetGroupName: z.string(),
 });
 
 const GetCatchmentFlowPathArgsSchema = z.object({
   action: z.literal("get_catchment_flow_path"),
   catchmentName: z.string(),
+  groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
 });
 
 const GetCatchmentBoundaryArgsSchema = z.object({
   action: z.literal("get_catchment_boundary"),
   catchmentName: z.string(),
+  groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
 });
 
 const ListTcMethodsArgsSchema = z.object({
@@ -620,7 +625,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       safeForRetry: true,
       pluginMethods: ["getCatchmentProperties"],
       execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("getCatchmentProperties", { catchmentName: args.catchmentName }),
+        async (appClient) => await appClient.sendCommand("getCatchmentProperties", { catchmentName: args.catchmentName, groupName: args.groupName ?? null }),
       ),
     },
     set_catchment_properties: {
@@ -634,6 +639,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("setCatchmentProperties", {
           catchmentName: args.catchmentName,
+          groupName: args.groupName ?? null,
           runoffCoefficient: args.runoffCoefficient,
           manningsCoefficient: args.manningsCoefficient,
           curveNumber: args.curveNumber,
@@ -653,6 +659,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("copyCatchmentToGroup", {
           catchmentName: args.catchmentName,
+          groupName: args.groupName ?? null,
           targetGroupName: args.targetGroupName,
         }),
       ),
@@ -666,7 +673,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       safeForRetry: true,
       pluginMethods: ["getCatchmentFlowPath"],
       execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("getCatchmentFlowPath", { catchmentName: args.catchmentName }),
+        async (appClient) => await appClient.sendCommand("getCatchmentFlowPath", { catchmentName: args.catchmentName, groupName: args.groupName ?? null }),
       ),
     },
     get_catchment_boundary: {
@@ -678,7 +685,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       safeForRetry: true,
       pluginMethods: ["getCatchmentBoundary"],
       execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("getCatchmentBoundary", { catchmentName: args.catchmentName }),
+        async (appClient) => await appClient.sendCommand("getCatchmentBoundary", { catchmentName: args.catchmentName, groupName: args.groupName ?? null }),
       ),
     },
     // Time of concentration and hydrographs: formulas only (requiresActiveDrawing is false), no drawing data.

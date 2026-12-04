@@ -74,6 +74,28 @@ internal static class FileBoundary
   }
 
   /// <summary>
+  /// A folder the caller names for Civil 3D to work in (a data shortcut project or its working folder): absolute,
+  /// canonical, no links or junctions, short names or streams on the way, and inside the export roots when Civil 3D
+  /// will write there (<paramref name="forWriting"/>: publishing, making a project), else the import roots. Never the
+  /// suite's shared knowledge folder. Checks only; creates nothing. 2026-12-03 review: a data shortcut projectFolder
+  /// given as a path went straight to Civil 3D, which then wrote shortcut files wherever it pointed.
+  /// </summary>
+  public static string ResolveDirectory(string rawPath, bool forWriting)
+  {
+    var trimmed = rawPath?.Trim().TrimEnd('\\', '/') ?? string.Empty;
+    var path = ResolvePath(trimmed, forWriting ? ExportRoots.Value : ImportRoots.Value, forWriting ? "export" : "import", Array.Empty<string>());
+    RefuseAliasedPath(path);
+    if (IsInSharedKnowledgeFolder(path))
+    {
+      throw new JsonRpcDispatchException(
+        "CIVIL3D.PATH_NOT_ALLOWED",
+        $"'{path}' is in the suite's shared knowledge folder, which is for reference only and never a data shortcut project. Use the job's own data shortcut folder.");
+    }
+
+    return path;
+  }
+
+  /// <summary>
   /// The canonical path for a file to write, inside the export roots with an allowed extension. Writes nothing.
   /// Throws CIVIL3D.PATH_NOT_ALLOWED inside the suite's shared knowledge folder (the default export root, Documents,
   /// contains it; the plugin's own saved scripts are written there through <see cref="WriteFileWithinDirectoryAtomic"/>,

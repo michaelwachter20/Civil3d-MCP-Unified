@@ -30,7 +30,8 @@ public static class ViewImageCommands
   /// 1600: the image's longer side at most) and <c>plotStyleTable</c> (optional .ctb/.stb). Returns the image (as
   /// <c>mcpImages</c>, which the MCP server turns into an image block) and its size, media and area. Throws
   /// CIVIL3D.HOST_BUSY while another plot runs, CIVIL3D.INVALID_INPUT for bad arguments, CIVIL3D.API_ERROR when the
-  /// device is missing or writes nothing, CIVIL3D.INVALID_INPUT when the picture would be over 4 MB.
+  /// device is missing or writes nothing, CIVIL3D.INVALID_INPUT when the picture would be over 4 MB or a window is asked
+  /// for in a twisted view. The extents picture isn't cropped to the extents' shape (their stored size can be stale).
   /// </summary>
   public static Task<object?> GetViewImageAsync(JsonObject? parameters)
   {
@@ -72,8 +73,21 @@ public static class ViewImageCommands
 
       validator.SetPlotConfigurationName(settings, Device, null);
       validator.RefreshLists(settings);
-      var aspect = AreaAspect(document, database, area, window);
-      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels, aspect);
+
+      // 2026-12-03 review: in a twisted view the plot reads the window in the view's own (display) coordinates, not the
+      // drawing's, so a window in drawing units pictured somewhere else. Refused rather than guessed.
+      if (window != null && CurrentViewTwist(document) is { } twist && Math.Abs(twist) > 1e-9)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"The current view is twisted ({twist * 180 / Math.PI:0.##} degrees), so a window in drawing coordinates can't be pictured reliably. Use area=display after zooming to the place (or ask the user to set the view twist to 0).");
+      }
+
+      var (pageAspect, aspectExact) = AreaAspect(document, database, area, window);
+      var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels, pageAspect);
+      // Cropped only to a shape known exactly (a window, the view on screen): the drawing's stored extents can be stale
+      // (EXTMIN/EXTMAX change only on a regen) or in the wrong space, and a crop to a wrong shape cut part of the
+      // picture away (2026-12-03 review). A null aspect leaves the picture uncropped.
+      var aspect = aspectExact ? pageAspect : null;
       validator.SetPlotConfigurationName(settings, Device, media);
       if (window is Extents2d box)
       {
@@ -175,20 +189,38 @@ public static class ViewImageCommands
   }
 
   /// <summary>The width-to-height ratio of the area to picture: the window, the drawing's extents, or the current view;
-  /// null when it can't be told (then no crop, and a landscape size).</summary>
-  private static double? AreaAspect(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? window)
+  /// null when it can't be told (then no crop, and a landscape size). <c>Exact</c> is false for the extents, which come
+  /// from the stored EXTMIN/EXTMAX (model space, possibly stale, and in world coordinates while the plot works in the
+  /// view's): good enough to choose a page shape, not to crop by.</summary>
+  private static (double? Aspect, bool Exact) AreaAspect(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? window)
   {
     try
     {
       double? Ratio(double width, double height) => width > 0 && height > 0 ? width / height : null;
-      if (window is Extents2d box) return Ratio(box.MaxPoint.X - box.MinPoint.X, box.MaxPoint.Y - box.MinPoint.Y);
-      if (area == "extents" && database.Extmax.X > database.Extmin.X)
+      if (window is Extents2d box) return (Ratio(box.MaxPoint.X - box.MinPoint.X, box.MaxPoint.Y - box.MinPoint.Y), true);
+      if (area == "extents")
       {
-        return Ratio(database.Extmax.X - database.Extmin.X, database.Extmax.Y - database.Extmin.Y);
+        return database.Extmax.X > database.Extmin.X
+          ? (Ratio(database.Extmax.X - database.Extmin.X, database.Extmax.Y - database.Extmin.Y), false)
+          : (null, false);
       }
 
       using var view = document.Editor.GetCurrentView();
-      return Ratio(view.Width, view.Height);
+      return (Ratio(view.Width, view.Height), true);
+    }
+    catch (Exception)
+    {
+      return (null, false);
+    }
+  }
+
+  /// <summary>The current view's twist in radians, or null when it can't be read.</summary>
+  private static double? CurrentViewTwist(Autodesk.AutoCAD.ApplicationServices.Document document)
+  {
+    try
+    {
+      using var view = document.Editor.GetCurrentView();
+      return view.ViewTwist;
     }
     catch (Exception)
     {

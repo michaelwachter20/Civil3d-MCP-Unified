@@ -17,6 +17,34 @@ public static class DesignCheckChecks
     CheckEarthwork();
     CheckSmallFixes();
     CheckDetentionBasin();
+    CheckUnitsAndContours();
+  }
+
+  private static void CheckUnitsAndContours()
+  {
+    // 2026-12-03 review: design limits scaled into the drawing's units; feet, metres and unitless stay as they were.
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Millimeters"), 1000, 1e-9, "mm per metre");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Centimeters"), 100, 1e-9, "cm per metre");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Meters"), 1, 1e-12, "Metres unscaled");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Feet"), 1, 1e-12, "Feet unscaled");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("USSurveyFeet"), 1, 1e-12, "Survey feet unscaled");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Undefined"), 1, 1e-12, "Unitless unscaled");
+    Near(DesignMath.DrawingUnitsPerDesignUnit("Inches"), 39.3700787, 1e-6, "Inches per metre");
+
+    // 80 km/h: R min 229.1 m = 229,100 mm. A 200,000 mm curve in a mm drawing is flagged; it wasn't before.
+    HorizontalPiece Arc(int i, double s, double e, double r) => new(i, 0, "Arc", "arc", s, e, e - s, r, true, 0);
+    var mm = GeometricDesignChecks.CheckHorizontal(new[] { Arc(0, 0, 100_000, 200_000), Arc(1, 100_000, 200_000, 300_000) },
+      new HorizontalCriteria(80, false, 8, null, 6, true, true, true, LengthScale: 1000));
+    Assert(mm.Count(f => (string?)f["type"] == "curve_radius_below_design_minimum") == 1, "In mm only the 200 m curve is under 229 m.");
+    var mmCurve = GeometricDesignChecks.CheckVertical(new[] { new VerticalPiece(false, 0, 40_000, 40_000, 0.02, -0.02) },
+      new VerticalCriteria(null, null, null, 0.5, 80, false, false, LengthScale: 1000));
+    Assert(mmCurve.Any(f => (string?)f["type"] == "vertical_curve_too_short"), "40,000 mm is under 48 m.");
+
+    // Contours every 1 from 10.5 to 20.2: 11 to 20, ten elevations; every 0.5 from 10 to 12: 10, 10.5, ..., 12.
+    Near(DesignMath.ContourLevelCount(10.5, 20.2, 1), 10, 1e-12, "Contours 11..20");
+    Near(DesignMath.ContourLevelCount(10, 12, 0.5), 5, 1e-12, "Contours on the ends count");
+    Near(DesignMath.ContourLevelCount(10.1, 10.2, 1), 0, 1e-12, "No contour inside a thin range");
+    Assert(DesignMath.ContourLevelCount(0, 100, 0.001) > 2000, "A tiny interval gives a huge count.");
   }
 
   private static void CheckDetentionBasin()

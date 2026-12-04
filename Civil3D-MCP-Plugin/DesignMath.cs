@@ -2,10 +2,10 @@
 // the drawing's own units: AASHTO 2018 geometric limits (minimum radius from the side friction table, superelevation
 // runoff, minimum vertical curve length, broken-back tangent length; tables from arihov/civil3d-mcp-bridge's review,
 // checked against AASHTO), detention storage, basin volume and depth, and orifice size, area conversions, pay-item unit names, and RFC 4180
-// CSV fields with dot decimals.
+// CSV fields with dot decimals, the drawing-units scale for those limits and the contour count for an interval.
 // Used by QcCommands (qcCheckAlignment, qcCheckProfile), SuperelevationCommands (checkSuperelevationDesign), DetentionCommands (calculateDetentionBasinSize), ParcelEditingCommands
 // (reportParcels), QuantityCommands (qtyParcelAreas, qtyExportToCsv) and CostEstimationCommands (exportPayItems,
-// calculateMaterialCostEstimate). Serves no JSON-RPC method itself.
+// calculateMaterialCostEstimate) and SurfaceCommands (extractSurfaceContours). Serves no JSON-RPC method itself.
 // No Autodesk types, no drawing or file access: tests/FileBoundaryHarness compiles and tests it without Civil 3D.
 using System;
 using System.Collections.Generic;
@@ -151,6 +151,40 @@ public static class DesignMath
   /// </summary>
   public static double TravelDistance(double designSpeed, bool mph, double seconds) =>
     mph ? designSpeed * 5280.0 / 3600.0 * seconds : designSpeed / 3.6 * seconds;
+
+  /// <summary>
+  /// How many drawing units make one unit of the design limits above (a foot in a feet drawing, a metre otherwise),
+  /// from the INSUNITS name (<c>UnitsValue.ToString()</c>): 1000 for Millimeters, 100 for Centimeters, 39.37 for
+  /// Inches, and so on; 1 for Feet, USSurveyFeet, Meters and anything unknown or unitless (Undefined), which is how
+  /// they were worked before. 2026-12-03 review: in a millimetre drawing a 229 m minimum radius was compared with radii
+  /// in millimetres, so no curve was ever flagged. The callers multiply AASHTO-derived lengths by this.
+  /// </summary>
+  public static double DrawingUnitsPerDesignUnit(string insunitsName) => insunitsName switch
+  {
+    "Millimeters" => 1000.0,
+    "Centimeters" => 100.0,
+    "Decimeters" => 10.0,
+    "Kilometers" => 0.001,
+    "Inches" => 1.0 / 0.0254,
+    "USSurveyInch" => 39.37,                 // 1 survey foot = 1200/3937 m, so 39.37 survey inches per metre
+    "Yards" => 1.0 / 0.9144,
+    "USSurveyYard" => 39.37 / 36.0,
+    "Miles" => 1.0 / 1609.344,
+    "USSurveyMile" => 39.37 / 63360.0,
+    _ => 1.0,
+  };
+
+  /// <summary>
+  /// How many contour elevations a surface from <paramref name="minimumElevation"/> to <paramref name="maximumElevation"/>
+  /// has at <paramref name="interval"/>: the multiples of the interval inside the range (0 when none). Lets
+  /// extractSurfaceContours refuse an interval that would draw an unbounded number of contours.
+  /// </summary>
+  public static double ContourLevelCount(double minimumElevation, double maximumElevation, double interval)
+  {
+    if (!(interval > 0) || double.IsInfinity(interval) || maximumElevation < minimumElevation) return 0;
+    var count = Math.Floor(maximumElevation / interval + 1e-9) - Math.Ceiling(minimumElevation / interval - 1e-9) + 1;
+    return Math.Max(0, count);
+  }
 
   /// <summary>
   /// An azimuth in decimal degrees as DDD°MM'SS.S" text. Worked in tenths of a second and rounded once, so seconds

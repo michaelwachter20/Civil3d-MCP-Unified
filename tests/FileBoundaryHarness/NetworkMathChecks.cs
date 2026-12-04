@@ -14,6 +14,16 @@ public static class NetworkMathChecks
     CheckHglWalk();
     CheckUnits();
     CheckCsv();
+    CheckDiameterMatch();
+  }
+
+  private static void CheckDiameterMatch()
+  {
+    // 2026-12-03 review: an 8 in pipe (0.666667 ft) asked for as 0.6667 ft is the same size; 0.75 ft (9 in) isn't.
+    Assert(PipeMath.SameDiameter(8.0 / 12.0, 0.6667), "8 in matches 0.6667 ft.");
+    Assert(!PipeMath.SameDiameter(8.0 / 12.0, 0.75), "8 in isn't 9 in.");
+    Assert(PipeMath.SameDiameter(0.2, 0.2), "Equal sizes match.");
+    Assert(!PipeMath.SameDiameter(200, 201), "200 mm isn't 201 mm.");
   }
 
   private static void CheckHglWalk()

@@ -137,7 +137,19 @@ public static class SectionCommands
       var stations = new List<double>();
       if (stationsNode != null && stationsNode.Count > 0)
       {
-        stations.AddRange(stationsNode.Select(node => node?.GetValue<double>() ?? 0));
+        // 2026-12-03 review: a null or non-numeric entry became station 0, a sample line nobody asked for (or a
+        // refusal naming a station the caller never sent).
+        for (var index = 0; index < stationsNode.Count; index++)
+        {
+          if (stationsNode[index] is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number))
+          {
+            stations.Add(number);
+            continue;
+          }
+
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"stations[{index}] is not a number. Send raw (measured) stations as numbers. Nothing was created.");
+        }
       }
       else if (interval.HasValue && interval.Value > 0)
       {

@@ -549,6 +549,7 @@ describe("workflow domain execution", () => {
       layoutNames: undefined,
       plotStyleTable: undefined,
       paperSize: undefined,
+      overwrite: false,
     });
     expect(result.status).toBe("completed");
     expect(result.steps).toHaveLength(1);

@@ -273,8 +273,9 @@ public static class HydrologyCommands
   }
 
   /// <summary>The lowest elevation found by sampling surface <c>surfaceName</c> on a grid of <c>sampleSpacing</c>
-  /// (default 25) over its extents. A grid sample, so the true low point can lie between samples. Read only.
-  /// CIVIL3D.INVALID_INPUT for a non-positive spacing, CIVIL3D.TRANSACTION_FAILED when extents or every sample are
+  /// (default 25) over its extents. A grid sample, so the true low point can lie between samples. Read only; stops
+  /// when the request is cancelled. CIVIL3D.INVALID_INPUT for a non-positive spacing or more than
+  /// <see cref="MaxLowPointSamples"/> samples, CIVIL3D.TRANSACTION_FAILED when extents or every sample are
   /// unavailable.</summary>
   public static Task<object?> FindLowPointAsync(JsonObject? parameters)
   {
@@ -286,6 +287,8 @@ public static class HydrologyCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "findHydrologyLowPoint requires a positive sampleSpacing.");
     }
 
+    // Taken here: the main-thread callback doesn't see the request's context.
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
@@ -295,11 +298,15 @@ public static class HydrologyCommands
         throw new JsonRpcDispatchException("CIVIL3D.TRANSACTION_FAILED", $"Surface extents are not available for surface '{surface.Name}'.");
       }
 
+      RequireGridSize(extents.Value.MaxPoint.X - extents.Value.MinPoint.X, extents.Value.MaxPoint.Y - extents.Value.MinPoint.Y,
+        sampleSpacing, "sampleSpacing", $"surface '{surface.Name}'", MaxLowPointSamples);
+
       FlowPoint? bestPoint = null;
       var sampledPointCount = 0;
 
       for (var sampleX = extents.Value.MinPoint.X; sampleX <= extents.Value.MaxPoint.X; sampleX += sampleSpacing)
       {
+        cancellation.ThrowIfCancellationRequested();
         for (var sampleY = extents.Value.MinPoint.Y; sampleY <= extents.Value.MaxPoint.Y; sampleY += sampleSpacing)
         {
           double elevation;
@@ -492,12 +499,36 @@ public static class HydrologyCommands
 
   private sealed record FlowPoint(double X, double Y, double Elevation);
 
+  /// <summary>The most grid points findHydrologyLowPoint samples (one elevation each).</summary>
+  private const int MaxLowPointSamples = 1_000_000;
+
+  /// <summary>The most grid points delineateWatershed and calculateCatchmentArea trace downhill (each up to hundreds of
+  /// elevation reads on Civil 3D's main thread).</summary>
+  private const int MaxTracedCells = 20_000;
+
+  /// <summary>
+  /// Refuses a grid of more than <paramref name="max"/> points over <paramref name="width"/> x <paramref name="height"/>
+  /// at <paramref name="spacing"/> (CIVIL3D.INVALID_INPUT naming the spacing to raise). 2026-12-03 review: the grids
+  /// had no limit and no way to stop, so a small spacing held Civil 3D's main thread for as long as it took; the loops
+  /// now also stop when the request is cancelled.
+  /// </summary>
+  private static void RequireGridSize(double width, double height, double spacing, string spacingName, string over, int max)
+  {
+    var points = (Math.Floor(Math.Max(0, width) / spacing) + 1) * (Math.Floor(Math.Max(0, height) / spacing) + 1);
+    if (points > max)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"{spacingName} {spacing} gives about {points:0} grid points over {over}, more than {max}: use a larger {spacingName} (or a smaller area).");
+    }
+  }
+
   /// <summary>
   /// Approximate watershed of an outlet (<c>outletX</c>, <c>outletY</c>) on surface <c>surfaceName</c>: every point of a
   /// <c>gridSpacing</c> grid (default 10) in a square of half-width <c>searchRadius</c> (default 100) around the outlet
   /// is traced downhill, and points whose path ends near the outlet contribute. The boundary is the convex hull of
   /// those points, so <c>approximateArea</c> overstates a watershed with a concave outline, and nothing beyond the
-  /// search square is found. Read only. CIVIL3D.INVALID_INPUT for a non-positive spacing or radius,
+  /// search square is found. Read only; stops when the request is cancelled. CIVIL3D.INVALID_INPUT for a non-positive
+  /// spacing or radius, or more than <see cref="MaxTracedCells"/> grid points,
   /// CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
   public static Task<object?> DelineateWatershedAsync(JsonObject? parameters)
@@ -518,6 +549,8 @@ public static class HydrologyCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "delineateWatershed requires a positive searchRadius.");
     }
 
+    RequireGridSize(2 * searchRadius, 2 * searchRadius, gridSpacing, "gridSpacing", $"a search square of half-width {searchRadius}", MaxTracedCells);
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
@@ -534,6 +567,7 @@ public static class HydrologyCommands
 
       for (var testX = minX; testX <= maxX; testX += gridSpacing)
       {
+        cancellation.ThrowIfCancellationRequested();
         for (var testY = minY; testY <= maxY; testY += gridSpacing)
         {
           var key = (Math.Round(testX / gridSpacing) * gridSpacing, Math.Round(testY / gridSpacing) * gridSpacing);
@@ -603,8 +637,8 @@ public static class HydrologyCommands
   /// Catchment area of an outlet as the number of contributing grid cells times the cell area: the same tracing as
   /// DelineateWatershedAsync on a <c>sampleSpacing</c> grid (default 15) within <c>maxDistance</c> (default 200) of the
   /// outlet, plus the contributing points' elevation range. Counting cells gives a better area than the watershed's
-  /// convex hull; the area is in drawing units squared. Read only. CIVIL3D.INVALID_INPUT for a non-positive spacing or
-  /// distance, CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
+  /// convex hull; the area is in drawing units squared. Read only; stops when the request is cancelled.
+  /// CIVIL3D.INVALID_INPUT for a non-positive spacing or distance, or more than <see cref="MaxTracedCells"/> grid points, CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
   public static Task<object?> CalculateCatchmentAreaAsync(JsonObject? parameters)
   {
@@ -624,6 +658,8 @@ public static class HydrologyCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "calculateCatchmentArea requires a positive maxDistance.");
     }
 
+    RequireGridSize(2 * maxDistance, 2 * maxDistance, sampleSpacing, "sampleSpacing", $"a square of half-width {maxDistance}", MaxTracedCells);
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
@@ -637,6 +673,7 @@ public static class HydrologyCommands
 
       for (var sampleX = minX; sampleX <= maxX; sampleX += sampleSpacing)
       {
+        cancellation.ThrowIfCancellationRequested();
         for (var sampleY = minY; sampleY <= maxY; sampleY += sampleSpacing)
         {
           double elevation;
@@ -691,13 +728,13 @@ public static class HydrologyCommands
   }
 
   /// <summary>
-  /// Watershed to runoff in one call: the outlet is (<c>outletX</c>, <c>outletY</c>) or, when both are omitted, the
-  /// surface's sampled low point; then the watershed, the catchment area, the area converted from square drawing units
+  /// Watershed to runoff in one call: the outlet is (<c>outletX</c>, <c>outletY</c>) or, when both are omitted, the pit
+  /// the surface's sampled low point drains to (<c>outlet.sampledLowPoint</c> is the sample); then the watershed, the catchment area, the area converted from square drawing units
   /// to acres or hectares (feet or meters drawings only), and the Rational runoff. The runoff uses the catchment
   /// area, not the watershed's hull area. Each step is its own read on the host queue, not one transaction. Required:
   /// <c>surfaceName</c>, <c>runoffCoefficient</c>, <c>rainfallIntensity</c>, <c>intensityUnits</c>; the step settings
-  /// and <c>runoffAreaUnits</c> are optional. CIVIL3D.INVALID_INPUT for only one outlet coordinate or unsupported
-  /// drawing units, plus every step's errors.
+  /// and <c>runoffAreaUnits</c> are optional. CIVIL3D.INVALID_INPUT for only one outlet coordinate, unsupported
+  /// drawing units or no catchment traced to the outlet, plus every step's errors.
   /// </summary>
   public static async Task<object?> WatershedRunoffWorkflowAsync(JsonObject? parameters)
   {
@@ -744,11 +781,20 @@ public static class HydrologyCommands
         "findHydrologyLowPoint");
 
       var lowPoint = RequireDictionary(lowPointResult["lowPoint"], "findHydrologyLowPoint.lowPoint");
+
+      // 2026-12-03 review: the lowest grid sample can be up to 0.7 x the spacing from the real pit, farther than the
+      // tracing's reach, so no cell drained to it and the workflow failed on a zero drainage area. The outlet is moved
+      // downhill from the sample to the pit it drains to, in the tracing's own step.
+      var tracingStep = Math.Min(gridSpacing, catchmentSampleSpacing) * 0.5;
+      var pit = (FlowPoint)(await DescendToPitAsync(surfaceName,
+        RequireDouble(lowPoint["x"], "findHydrologyLowPoint.lowPoint.x"),
+        RequireDouble(lowPoint["y"], "findHydrologyLowPoint.lowPoint.y"), tracingStep))!;
       outlet = new Dictionary<string, object?>
       {
-        ["x"] = RequireDouble(lowPoint["x"], "findHydrologyLowPoint.lowPoint.x"),
-        ["y"] = RequireDouble(lowPoint["y"], "findHydrologyLowPoint.lowPoint.y"),
-        ["elevation"] = RequireDouble(lowPoint["elevation"], "findHydrologyLowPoint.lowPoint.elevation"),
+        ["x"] = pit.X,
+        ["y"] = pit.Y,
+        ["elevation"] = pit.Elevation,
+        ["sampledLowPoint"] = lowPoint,
         ["source"] = "auto_low_point",
         ["sampleSpacing"] = RequireDouble(lowPointResult["sampleSpacing"], "findHydrologyLowPoint.sampleSpacing"),
         ["sampledPointCount"] = RequireInteger(lowPointResult["sampledPointCount"], "findHydrologyLowPoint.sampledPointCount"),
@@ -779,6 +825,14 @@ public static class HydrologyCommands
         ["maxDistance"] = maxDistance,
       }),
       "calculateCatchmentArea");
+
+    // A zero area failed later as a bad drainageArea, which isn't what went wrong.
+    if (RequireDouble(catchment["catchmentArea"], "calculateCatchmentArea.catchmentArea") <= 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"No grid point within {maxDistance} of the outlet ({outletPointX:0.###}, {outletPointY:0.###}) was traced down to it, so there is no catchment to work runoff from. " +
+        "Give outletX/outletY at the low point the area drains to, or a smaller catchmentSampleSpacing or larger maxDistance.");
+    }
 
     var drainageArea = ConvertCatchmentAreaForRunoff(
       RequireDouble(catchment["catchmentArea"], "calculateCatchmentArea.catchmentArea"),
@@ -998,6 +1052,25 @@ public static class HydrologyCommands
       ["hydraulicAnalysis"] = hydraulicAnalysis,
     };
   }
+
+  /// <summary>
+  /// The pit a point drains to on surface <paramref name="surfaceName"/>: steepest descent in steps of
+  /// <paramref name="stepDistance"/> until no neighbour is lower (at most 2,000 steps), as a FlowPoint. Read only.
+  /// </summary>
+  private static Task<object?> DescendToPitAsync(string surfaceName, double x, double y, double stepDistance) =>
+    CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
+      var current = new FlowPoint(x, y, GetSurfaceElevation(surface, x, y));
+      for (var step = 0; step < 2000; step++)
+      {
+        var next = FindSteepestDescentPoint(surface, current.X, current.Y, current.Elevation, stepDistance);
+        if (next == null) break;
+        current = next;
+      }
+
+      return current;
+    });
 
   /// <summary>Traces steepest descent from a start point and says whether it comes within two steps of the outlet
   /// before stopping (pit, flat, off the surface, or maxSteps).</summary>

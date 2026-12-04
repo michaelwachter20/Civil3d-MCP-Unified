@@ -214,12 +214,13 @@ public static class CivilObjectUtils
     }
   }
 
-  /// <summary>The drawing's linear units as a word ("feet", "meters", or "other"; survey feet count as feet), as reported in every answer's units.</summary>
+  /// <summary>The drawing's linear units as a word ("feet", "meters", or "other"; US survey feet count as feet, survey inches, yards and miles don't), as reported in every answer's units. Read from INSUNITS.</summary>
   public static string LinearUnits(Database database)
   {
     if (database.Insunits == UnitsValue.Meters) return "meters";
     if (database.Insunits == UnitsValue.Feet) return "feet";
-    if (database.Insunits.ToString().Contains("Survey", StringComparison.OrdinalIgnoreCase)) return "feet";
+    // 2026-12-03 review: only the US survey foot is a foot; USSurveyInch/Yard/Mile matched "Survey" and were called feet.
+    if (database.Insunits == UnitsValue.USSurveyFeet) return "feet";
     return "other";
   }
 
@@ -340,12 +341,16 @@ public static class CivilObjectUtils
     try { return Convert.ToBoolean(raw); } catch { return null; }
   }
 
+  /// <summary>Drawing units per foot (feet drawings) or metre (all others) for AASHTO-derived design lengths
+  /// (DesignMath.DrawingUnitsPerDesignUnit); 1 for feet, metres and unitless drawings.</summary>
+  public static double DesignLengthScale(Database database) => DesignMath.DrawingUnitsPerDesignUnit(database.Insunits.ToString());
+
   /// <summary>The drawing's volume units as words ("cubic feet", "cubic meters", or "cubic units"), matching <see cref="LinearUnits"/>.</summary>
   public static string VolumeUnits(Database database)
   {
     if (database.Insunits == UnitsValue.Meters) return "cubic meters";
     if (database.Insunits == UnitsValue.Feet) return "cubic feet";
-    if (database.Insunits.ToString().Contains("Survey", StringComparison.OrdinalIgnoreCase)) return "cubic feet";
+    if (database.Insunits == UnitsValue.USSurveyFeet) return "cubic feet";   // survey inch/yard/mile aren't feet
     return "cubic units";
   }
 

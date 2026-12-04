@@ -393,12 +393,14 @@ public static class PluginRuntime
   }
 
   /// <summary>A drawing's identity for "is this still the same drawing" checks: its full file name, or its document
-  /// name ("Drawing1.dwg") when it has never been saved. Null for no document.</summary>
+  /// name ("Drawing1.dwg") when it has never been saved. Null for no document.
+  /// 2026-12-03 review: a drawing never saved reports its template as Database.Filename, so two new drawings from one
+  /// template had the same identity and a job or approval for one passed on the other. IsNamedDrawing tells them apart.</summary>
   internal static string? GetDrawingIdentity(Autodesk.AutoCAD.ApplicationServices.Document? document)
   {
     if (document == null) return null;
     var fileName = document.Database.Filename;
-    return string.IsNullOrWhiteSpace(fileName) ? document.Name : fileName;
+    return !document.IsNamedDrawing || string.IsNullOrWhiteSpace(fileName) ? document.Name : fileName;
   }
 
   /// <summary>The drawing background work was started for (set by <see cref="RunWithRequestContextAsync"/>), or null

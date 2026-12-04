@@ -250,9 +250,10 @@ public static class GradingCommands
 
   /// <summary>
   /// createFeatureLine: a feature line through <c>points</c> (required, at least two <c>{x, y, z}</c>; z is required,
-  /// never assumed 0), optional <c>name</c> and <c>layer</c>, in the drawing's first site (siteless when there is none).
-  /// Made from a temporary 3D polyline in model space, which is erased. Changes the drawing. CIVIL3D.INVALID_INPUT for
-  /// too few or malformed points, CIVIL3D.OBJECT_NOT_FOUND for an unknown layer.
+  /// never assumed 0), optional <c>name</c> and <c>layer</c>, siteless unless <c>site</c> names one (the answer's
+  /// <c>site</c> is null for siteless). Made from a temporary 3D polyline in model space, which is erased. Changes the
+  /// drawing. CIVIL3D.INVALID_INPUT for too few or malformed points, CIVIL3D.OBJECT_NOT_FOUND for an unknown layer or
+  /// site.
   /// </summary>
   public static Task<object?> CreateFeatureLineAsync(JsonObject? parameters)
   {
@@ -277,11 +278,13 @@ public static class GradingCommands
       return new Point3d(x, y, z);
     }).ToList();
 
+    var siteName = PluginRuntime.GetOptionalString(parameters, "site");
+
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      // Get or find a site to add the feature line to
-      var siteIds = civilDoc.GetSiteIds().Cast<ObjectId>();
-      var firstSiteId = siteIds.FirstOrDefault();
+      // 2026-12-03 review: it went into the drawing's first site, where it could split or join the feature lines,
+      // parcels and alignments already there. Siteless unless a site is named.
+      var siteId = LookupUtils.GetSiteId(civilDoc, transaction, siteName);
 
       // Build a Point3dCollection for the feature line
       var pointCollection = new Point3dCollection();
@@ -297,10 +300,16 @@ public static class GradingCommands
       using var sourcePolyline = new Polyline3d(Poly3dType.SimplePoly, pointCollection, false);
       var sourceId = modelSpace.AppendEntity(sourcePolyline);
       transaction.AddNewlyCreatedDBObject(sourcePolyline, true);
-      var newObjectId = firstSiteId.IsNull
+      var newObjectId = siteId.IsNull
         ? Autodesk.Civil.DatabaseServices.FeatureLine.Create(name, sourceId)
-        : Autodesk.Civil.DatabaseServices.FeatureLine.Create(name, sourceId, firstSiteId);
+        : Autodesk.Civil.DatabaseServices.FeatureLine.Create(name, sourceId, siteId);
       sourcePolyline.Erase();
+      if (siteId.IsNull
+        && CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.FeatureLine>(transaction, newObjectId, OpenMode.ForRead).SiteId is { IsNull: false })
+      {
+        // The two-argument Create isn't documented as siteless; make sure it is.
+        Autodesk.Civil.DatabaseServices.FeatureLine.MoveToNoneSite(newObjectId);
+      }
       var fl = transaction.GetObject(newObjectId, OpenMode.ForWrite);
 
       // Set name and layer
@@ -315,6 +324,7 @@ public static class GradingCommands
         ["handle"] = CivilObjectUtils.GetHandle(fl),
         ["name"] = CivilObjectUtils.GetName(fl) ?? name,
         ["layer"] = layer,
+        ["site"] = siteId.IsNull ? null : CivilObjectUtils.GetName(transaction.GetObject(siteId, OpenMode.ForRead)),
         ["pointCount"] = points.Count,
         ["created"] = true,
       };
@@ -358,10 +368,23 @@ public static class GradingCommands
       featureLine.AssignElevationsFromSurface(surface.ObjectId, includeIntermediate);
       var after = GetFeatureLineVertices(featureLine);
 
+      // 2026-12-03 review: the check used the surface object of this (by then closed) transaction, so every elevation
+      // read failed, every point looked off the surface and the check always passed. It reopens the surface by id.
+      var surfaceId = surface.ObjectId;
       PostCommitVerification.ExpectFact<Autodesk.Civil.DatabaseServices.FeatureLine>(
         featureLine.ObjectId, "points on the surface take its elevation",
-        line => GetFeatureLineVertices(line).Where(point => SurfaceElevationAt(surface, point.X, point.Y).HasValue)
-          .All(point => Math.Abs(point.Z - SurfaceElevationAt(surface, point.X, point.Y)!.Value) < 1e-3),
+        line =>
+        {
+          using var reader = line.Database.TransactionManager.StartOpenCloseTransaction();
+          var reread = (Autodesk.Civil.DatabaseServices.Surface)reader.GetObject(surfaceId, OpenMode.ForRead);
+          var onSurface = GetFeatureLineVertices(line)
+            .Select(point => (Point: point, Elevation: SurfaceElevationAt(reread, point.X, point.Y)))
+            .Where(sample => sample.Elevation.HasValue)
+            .ToList();
+          var holds = onSurface.Count > 0 && onSurface.All(sample => Math.Abs(sample.Point.Z - sample.Elevation!.Value) < 1e-3);
+          reader.Commit();
+          return holds;
+        },
         "a point on the surface doesn't have the surface's elevation");
 
       return new Dictionary<string, object?>
@@ -412,8 +435,12 @@ public static class GradingCommands
       yield break;
     }
 
+    // 2026-12-03 review: the class is checked on the id first, so only feature lines are opened (it opened every
+    // entity in model space).
+    var featureLineClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.FeatureLine));
     foreach (ObjectId id in modelSpace)
     {
+      if (!id.ObjectClass.IsDerivedFrom(featureLineClass)) continue;
       var obj = transaction.GetObject(id, OpenMode.ForRead) as DBObject;
       if (obj?.GetType().FullName == "Autodesk.Civil.DatabaseServices.FeatureLine")
       {
@@ -436,8 +463,10 @@ public static class GradingCommands
     if (btr == null) return null;
 
     var featureLineTypeName = "Autodesk.Civil.DatabaseServices.FeatureLine";
+    var featureLineClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.FeatureLine));
     foreach (ObjectId id in btr)
     {
+      if (!id.ObjectClass.IsDerivedFrom(featureLineClass)) continue;   // opens only feature lines (2026-12-03 review)
       var obj = transaction.GetObject(id, OpenMode.ForRead);
       if (obj.GetType().FullName == featureLineTypeName)
       {

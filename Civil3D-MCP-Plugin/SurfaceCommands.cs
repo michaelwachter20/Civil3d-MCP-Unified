@@ -61,8 +61,9 @@ public static class SurfaceCommands
 
   /// <summary>
   /// One surface's detail for <c>name</c>: style, layer, elevation and area statistics, triangle count (TIN only),
-  /// bounding box and drawing units. <c>dependentAlignments</c> and <c>dependentCorridors</c> list what uses the surface
-  /// (see <see cref="Dependents"/>); for a surface with no points they are empty, with zero statistics and a note.
+  /// bounding box and drawing units. <c>dependentAlignments</c>, <c>dependentCorridors</c>, <c>dependentSurfaces</c>
+  /// and <c>dependentSampleLineGroups</c> list what uses the surface (see <see cref="Dependents"/>); a surface with no
+  /// points has zero statistics and a note.
   /// Read-only. CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
   /// </summary>
   public static Task<object?> GetSurfaceAsync(JsonObject? parameters)
@@ -71,6 +72,8 @@ public static class SurfaceCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
+      // An empty surface can still be used (a corridor target, a volume surface's base), so it is read for both.
+      var dependents = Dependents(civilDoc, transaction, surface.ObjectId);
       if (IsEmpty(surface))
       {
         return new Dictionary<string, object?>
@@ -84,8 +87,10 @@ public static class SurfaceCommands
           ["boundingBox"] = new Dictionary<string, object?> { ["minX"] = 0.0, ["minY"] = 0.0, ["maxX"] = 0.0, ["maxY"] = 0.0 },
           ["units"] = CivilObjectUtils.LinearUnits(database),
           ["isReference"] = surface.IsReferenceObject,
-          ["dependentAlignments"] = new List<string>(),
-          ["dependentCorridors"] = new List<string>(),
+          ["dependentAlignments"] = dependents.Alignments,
+          ["dependentCorridors"] = dependents.Corridors,
+          ["dependentSurfaces"] = dependents.Surfaces,
+          ["dependentSampleLineGroups"] = dependents.SampleLineGroups,
           ["note"] = "This surface has no points yet.",
         };
       }
@@ -120,17 +125,23 @@ public static class SurfaceCommands
         },
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["isReference"] = surface.IsReferenceObject,
-        ["dependentAlignments"] = Dependents(civilDoc, transaction, surface.ObjectId).Alignments,
-        ["dependentCorridors"] = Dependents(civilDoc, transaction, surface.ObjectId).Corridors,
+        // 2026-12-03 review: one Dependents pass (it walked every alignment, corridor and network twice), and the
+        // surfaces and sample line groups that use this one are listed too.
+        ["dependentAlignments"] = dependents.Alignments,
+        ["dependentCorridors"] = dependents.Corridors,
+        ["dependentSurfaces"] = dependents.Surfaces,
+        ["dependentSampleLineGroups"] = dependents.SampleLineGroups,
       };
     });
   }
 
   /// <summary>
   /// What uses a surface: alignments with a profile sampled from it, corridors with a target on it, pipe networks with
-  /// it as their reference.
+  /// it as their reference, other surfaces built from it (a TIN volume surface with it as base or comparison, a
+  /// surface with a paste-surface operation of it), and sample line groups that sample it for sections. Each list
+  /// holds names; a surface listed as "volume surface X" or "surface X (paste)" says how it depends.
   /// </summary>
-  private static (List<string> Alignments, List<string> Corridors, List<string> Networks) Dependents(
+  private static SurfaceDependents Dependents(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId surfaceId)
   {
     var alignments = new List<string>();
@@ -158,8 +169,80 @@ public static class SurfaceCommands
     }
 
     var networks = PipeNetworkCommands.NetworksOnSurface(civilDoc, transaction, surfaceId);
-    return (alignments, corridors, networks);
+
+    // 2026-12-03 review: deleting a surface that a volume surface compares, or that another surface pastes in, left
+    // that surface broken or silently changed; both now count as uses.
+    var surfaces = new List<string>();
+    foreach (ObjectId otherId in civilDoc.GetSurfaceIds())
+    {
+      if (otherId == surfaceId || otherId.IsErased) continue;
+      var other = CivilObjectUtils.GetRequiredObject<CivilSurface>(transaction, otherId, OpenMode.ForRead);
+      if (other is TinVolumeSurface volumeSurface)
+      {
+        try
+        {
+          var volume = volumeSurface.GetVolumeProperties();
+          if (volume.BaseSurface == surfaceId || volume.ComparisonSurface == surfaceId)
+          {
+            surfaces.Add($"volume surface {other.Name}");
+          }
+        }
+        catch (Exception exception) when (exception is not JsonRpcDispatchException)
+        {
+          // Unreadable (an empty or broken volume surface): named as a possible user rather than failing the read.
+          surfaces.Add($"volume surface {other.Name} (its base and comparison couldn't be read)");
+        }
+
+        continue;
+      }
+
+      try
+      {
+        var operations = other.Operations;
+        for (var index = 0; index < (operations?.Count ?? 0); index++)
+        {
+          if (operations![index] is SurfaceOperationPasteSurface paste && paste.SurfaceId == surfaceId)
+          {
+            surfaces.Add($"surface {other.Name} (paste)");
+            break;
+          }
+        }
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        // A surface whose definition can't be read (a data reference has none here) is reported, not counted as a
+        // user: the read must not fail over it.
+        PluginLog.Warn("SurfaceCommands", $"Couldn't read the definition of surface '{other.Name}' for its uses: {exception.Message}");
+      }
+    }
+
+    // Sections sampled from the surface: erasing it leaves the sample line group's source dangling.
+    var sampleLineGroups = new List<string>();
+    foreach (ObjectId alignmentId in civilDoc.GetAlignmentIds())
+    {
+      var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignmentId, OpenMode.ForRead);
+      foreach (ObjectId groupId in alignment.GetSampleLineGroupIds())
+      {
+        if (groupId.IsNull || groupId.IsErased) continue;
+        var group = CivilObjectUtils.GetRequiredObject<SampleLineGroup>(transaction, groupId, OpenMode.ForRead);
+        var sources = group.GetSectionSources();
+        for (var index = 0; index < sources.Count; index++)
+        {
+          if (sources[index].SourceId == surfaceId && sources[index].IsSampled)
+          {
+            sampleLineGroups.Add($"{group.Name} (alignment {alignment.Name})");
+            break;
+          }
+        }
+      }
+    }
+
+    return new SurfaceDependents(alignments, corridors, networks, surfaces, sampleLineGroups);
   }
+
+  /// <summary>The names of what uses a surface (see <see cref="Dependents"/>).</summary>
+  private sealed record SurfaceDependents(
+    List<string> Alignments, List<string> Corridors, List<string> Networks, List<string> Surfaces, List<string> SampleLineGroups);
 
   /// <summary>Whether a surface has no points: its statistics and extents throw then ("no point or triangle").</summary>
   internal static bool IsEmpty(CivilSurface surface)
@@ -208,24 +291,22 @@ public static class SurfaceCommands
   }
 
   /// <summary>Elevations of surface <c>name</c> at each of <c>points</c> ([{x, y}]). A point off the surface keeps its
-  /// row with elevation null and status "outside_surface" (it used to fail the whole call); <c>outside</c> counts them.</summary>
+  /// row with elevation null and status "outside_surface" (it used to fail the whole call); <c>outside</c> counts them.
+  /// More than <see cref="MaxListedSamples"/> points, or a point without numeric x/y, is CIVIL3D.INVALID_INPUT.</summary>
   public static Task<object?> GetSurfaceElevationsAlongAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
-    var pointsNode = PluginRuntime.GetParameter(parameters, "points") as JsonArray;
-    if (pointsNode == null || pointsNode.Count == 0)
-    {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "getSurfaceElevationsAlong requires 'points'.");
-    }
+    // Read and checked before the host queue (2026-12-03 review): a point that wasn't an object was dropped, a
+    // missing coordinate was a NullReferenceException, and the list had no limit.
+    var points = StationMath.ReadVertices(PluginRuntime.GetParameter(parameters, "points") as JsonArray,
+      "getSurfaceElevationsAlong", minimumCount: 1, maximumCount: MaxListedSamples);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
-      var samples = new List<Dictionary<string, object?>>();
-      foreach (var point in pointsNode.OfType<JsonObject>())
+      var samples = new List<Dictionary<string, object?>>(points.Count);
+      foreach (var (x, y, _) in points)
       {
-        var x = point["x"]!.GetValue<double>();
-        var y = point["y"]!.GetValue<double>();
         samples.Add(SampleRow(surface, x, y));
       }
 
@@ -321,16 +402,22 @@ public static class SurfaceCommands
   }
 
   /// <summary>Erases surface <c>name</c> (one undo step). Approval-gated on the TypeScript side. Refuses with
-  /// CIVIL3D.CONFLICT, naming them, when alignments (EG profiles), corridors (targets) or pipe networks use it;
-  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown name.</summary>
+  /// CIVIL3D.CONFLICT, naming them, when alignments (EG profiles), corridors (targets), pipe networks, other surfaces
+  /// (volume base/comparison, paste) or sample line groups (section sources) use it; CIVIL3D.OBJECT_NOT_FOUND for an
+  /// unknown name.</summary>
   public static Task<object?> DeleteSurfaceAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForWrite);
-      var (alignments, corridors, networks) = Dependents(civilDoc, transaction, surface.ObjectId);
-      var users = alignments.Select(item => $"alignment {item}").Concat(corridors.Select(item => $"corridor {item}")).Concat(networks.Select(item => $"pipe network {item}")).ToList();
+      var dependents = Dependents(civilDoc, transaction, surface.ObjectId);
+      var users = dependents.Alignments.Select(item => $"alignment {item}")
+        .Concat(dependents.Corridors.Select(item => $"corridor {item}"))
+        .Concat(dependents.Networks.Select(item => $"pipe network {item}"))
+        .Concat(dependents.Surfaces)
+        .Concat(dependents.SampleLineGroups.Select(item => $"sample line group {item}"))
+        .ToList();
       if (users.Count > 0)
       {
         throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Surface '{surface.Name}' is used by {string.Join(", ", users)}. Change those first.");
@@ -919,13 +1006,15 @@ public static class SurfaceCommands
 
   /// <summary>
   /// Sets the minor and major contour intervals on surface <c>name</c>'s style. The change is to the style, so every
-  /// surface that uses the same style changes too. Changes the drawing (one undo step).
+  /// surface that uses the same style changes too. Changes the drawing (one undo step). CIVIL3D.INVALID_INPUT for an
+  /// interval that isn't positive or a major interval smaller than the minor one.
   /// </summary>
   public static Task<object?> SetSurfaceContourIntervalAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var minorInterval = PluginRuntime.GetRequiredDouble(parameters, "minorInterval");
     var majorInterval = PluginRuntime.GetRequiredDouble(parameters, "majorInterval");
+    RequireContourIntervals(minorInterval, majorInterval);
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -995,8 +1084,12 @@ public static class SurfaceCommands
   }
 
   /// <summary>The most grid points one sampleSurfaceElevations call samples: every one is a surface lookup on the host
-  /// queue and a row in the answer.</summary>
-  private const int MaxGridSamples = 1_000_000;
+  /// queue and a row in the answer. 2026-12-03 review: it was 1,000,000, an answer of some 70 MB that held Civil 3D
+  /// for minutes; 100,000 rows is still about 7 MB.</summary>
+  private const int MaxGridSamples = 100_000;
+
+  /// <summary>The most points one call samples by list (method points, getSurfaceElevationsAlong) or transect.</summary>
+  private const int MaxListedSamples = 10_000;
 
   /// <summary>
   /// Samples surface <c>name</c> by <c>method</c>: <c>grid</c> (every <c>gridSpacing</c> over the surface extents,
@@ -1004,7 +1097,8 @@ public static class SurfaceCommands
   /// default 50, evenly spaced from <c>startPoint</c> to <c>endPoint</c>, with the distance as <c>station</c>).
   /// Points off the surface are left out instead of failing the call, so a sample may have fewer points than asked.
   /// A small grid spacing over a large surface can return a very large answer; a spacing that isn't positive, or one
-  /// giving more than <see cref="MaxGridSamples"/> grid points, is CIVIL3D.INVALID_INPUT.
+  /// giving more than <see cref="MaxGridSamples"/> grid points, is CIVIL3D.INVALID_INPUT, and so are more than
+  /// <see cref="MaxListedSamples"/> points or transect samples and a point (or boundary vertex) without numeric x/y.
   /// </summary>
   public static Task<object?> SampleSurfaceElevationsAsync(JsonObject? parameters)
   {
@@ -1050,18 +1144,19 @@ public static class SurfaceCommands
             $"gridSpacing {gridSpacing} gives about {gridPoints:0} grid points over surface '{name}' ({maxX - minX:0.##} x {maxY - minY:0.##} {units}), more than {MaxGridSamples}: use a larger spacing.");
         }
 
+        // Read once, checked (a missing x was a NullReferenceException), and one collection for every grid point (a
+        // new one was built per point). 2026-12-03 review.
         var boundaryNode = PluginRuntime.GetParameter(parameters, "boundary") as JsonArray;
         var boundaryPoints = boundaryNode != null
-          ? boundaryNode.OfType<JsonObject>()
-            .Select(p => new Point2d(p["x"]!.GetValue<double>(), p["y"]!.GetValue<double>()))
-            .ToList()
-          : (List<Point2d>?)null;
+          ? new Point2dCollection(StationMath.ReadVertices(boundaryNode, "sampleSurfaceElevations boundary", minimumCount: 3)
+            .Select(vertex => new Point2d(vertex.X, vertex.Y)).ToArray())
+          : null;
 
         for (var x = minX; x <= maxX; x += gridSpacing)
         {
           for (var y = minY; y <= maxY; y += gridSpacing)
           {
-            if (boundaryPoints != null && !IsPointInPolygon(x, y, new Point2dCollection(boundaryPoints.ToArray())))
+            if (boundaryPoints != null && !IsPointInPolygon(x, y, boundaryPoints))
             {
               continue;
             }
@@ -1092,10 +1187,10 @@ public static class SurfaceCommands
         var pointsNode = PluginRuntime.GetParameter(parameters, "points") as JsonArray
           ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "sampleSurfaceElevations with method=points requires 'points' array.");
 
-        foreach (var pointNode in pointsNode.OfType<JsonObject>())
+        // Checked and capped (2026-12-03 review): a point that wasn't an object was dropped without a word, a missing
+        // coordinate was a NullReferenceException, and the list had no limit.
+        foreach (var (x, y, _) in StationMath.ReadVertices(pointsNode, "sampleSurfaceElevations", minimumCount: 1, maximumCount: MaxListedSamples))
         {
-          var x = pointNode["x"]!.GetValue<double>();
-          var y = pointNode["y"]!.GetValue<double>();
           // Every asked point keeps its row (a point off the surface used to vanish, which hid a gap in as-built checks).
           samples.Add(SampleRow(surface, x, y));
         }
@@ -1108,11 +1203,14 @@ public static class SurfaceCommands
           ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "sampleSurfaceElevations with method=transect requires 'endPoint'.");
         var numSamples = (int?)((PluginRuntime.GetParameter(parameters, "numSamples") as JsonNode)?.GetValue<int>()) ?? 50;
         if (numSamples < 2) numSamples = 2;
+        if (numSamples > MaxListedSamples)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"numSamples is at most {MaxListedSamples}, not {numSamples}.");
+        }
 
-        var x0 = startNode["x"]!.GetValue<double>();
-        var y0 = startNode["y"]!.GetValue<double>();
-        var x1 = endNode["x"]!.GetValue<double>();
-        var y1 = endNode["y"]!.GetValue<double>();
+        var ends = StationMath.ReadVertices(new JsonArray(startNode.DeepClone(), endNode.DeepClone()), "sampleSurfaceElevations transect (startPoint, endPoint)");
+        var (x0, y0, _) = ends[0];
+        var (x1, y1, _) = ends[1];
         var totalLength = Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
 
         for (var i = 0; i < numSamples; i++)
@@ -1368,13 +1466,47 @@ public static class SurfaceCommands
     surface.Rebuild();
   }
 
+  /// <summary>The most contour elevations one extraction draws at the minor interval (each elevation can be many
+  /// polylines).</summary>
+  private const int MaxContourLevels = 2_000;
+
+  /// <summary>
+  /// Refuses contour intervals that aren't finite and positive, or a major interval smaller than the minor one
+  /// (CIVIL3D.INVALID_INPUT). Shared by extractSurfaceContours and setSurfaceContourInterval (2026-12-03 review: the
+  /// latter wrote any number, 0 or negative included, into the style).
+  /// </summary>
+  private static void RequireContourIntervals(double minorInterval, double majorInterval)
+  {
+    if (!(minorInterval > 0) || !(majorInterval > 0) || double.IsInfinity(minorInterval) || double.IsInfinity(majorInterval))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Contour intervals must be positive distances (minor {minorInterval}, major {majorInterval}). Nothing was changed.");
+    }
+
+    if (majorInterval < minorInterval - 1e-9)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"majorInterval ({majorInterval}) is smaller than minorInterval ({minorInterval}); the major interval is the larger one (often 5 x minor). Nothing was changed.");
+    }
+  }
+
   /// <summary>Extracts contour entities into the drawing at the minor interval and, when different, the major one
-  /// (TIN and grid surfaces only, CIVIL3D.API_ERROR otherwise); CIVIL3D.INVALID_INPUT for a non-positive interval.</summary>
+  /// (TIN and grid surfaces only, CIVIL3D.API_ERROR otherwise); CIVIL3D.INVALID_INPUT for bad intervals (see
+  /// <see cref="RequireContourIntervals"/>), an empty surface, or more than <see cref="MaxContourLevels"/> elevations.</summary>
   private static List<ObjectId> ExtractContourEntities(CivilSurface surface, double minorInterval, double majorInterval)
   {
-    if (minorInterval <= 0 || majorInterval <= 0)
+    RequireContourIntervals(minorInterval, majorInterval);
+    if (IsEmpty(surface))
     {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Contour intervals must be greater than zero.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Surface '{surface.Name}' has no points yet, so it has no contours. Nothing was drawn.");
+    }
+
+    // 2026-12-03 review: no limit, so a tiny interval drew hundreds of thousands of polylines in one undo step.
+    var general = surface.GetGeneralProperties();
+    var levels = DesignMath.ContourLevelCount(general.MinimumElevation, general.MaximumElevation, minorInterval);
+    if (levels > MaxContourLevels)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"minorInterval {minorInterval} gives {levels:0} contour elevations over surface '{surface.Name}' ({general.MinimumElevation:0.###} to {general.MaximumElevation:0.###}), more than {MaxContourLevels}. Use a larger interval. Nothing was drawn.");
     }
     var minorContours = surface switch
     {
