@@ -172,7 +172,8 @@ public static class ScriptCommands
   /// drawing. Command-line output isn't captured; when the command is still waiting for input after the answers, the
   /// answer has completed=false, stillRunning (the command names) and lastCommandLines. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
   /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
-  /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points.
+  /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points or write files
+  /// (CIVIL3D.USER_DECLINED when they don't allow it).
   /// </summary>
   public static async Task<object?> RunAcadCommandAsync(JsonObject? parameters)
   {
@@ -197,6 +198,13 @@ public static class ScriptCommands
     if (pointCommand != null)
     {
       await PointCreationGate.RequireAsync($"the Civil 3D command {pointCommand}, which creates COGO points.");
+    }
+
+    // A command that writes a file (SAVEAS, WBLOCK, EXPORT, ...) writes wherever its prompt is told, outside the
+    // allowed folders: the user is asked first, seeing the command and the path (FileWriteGate).
+    if (AcadCommandGuard.FileWriteCommand(tokens) is { } fileCommand)
+    {
+      await FileWriteGate.RequireAsync(fileCommand, tokens);
     }
 
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>

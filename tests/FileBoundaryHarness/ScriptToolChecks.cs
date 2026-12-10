@@ -156,6 +156,11 @@ internal static class ScriptToolChecks
 
   private static void AcadCommandsAreGuarded()
   {
+    // Commands that write files are found in any word, whatever their prefix; QSAVE (save in place) isn't one.
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "FILEDIA", "0", "_.SAVEAS", "", @"C:\Out\A.dwg" }) == "SAVEAS", "SAVEAS must be found.");
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.REGEN", "-EXPORT P" }) == "EXPORT", "A later -EXPORT must be found.");
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.QSAVE" }) == null && AcadCommandGuard.FileWriteCommand(new object[] { "_.LINE", "0,0", "10,0", "" }) == null,
+      "QSAVE and ordinary commands write no file of their own.");
     var pgp = AcadCommandGuard.ParsePgp(new[]
     {
       "; comment line",

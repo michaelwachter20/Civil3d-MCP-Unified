@@ -39,7 +39,8 @@ the window tab and the drawing's file change to the new file).
   old name and file (an unsaved DrawingN stays DrawingN and QSAVE still asks for a name). Use the SAVEAS command in
   each document instead.
 - `civil3d_drawing action=save saveAs=...` only writes inside the configured project roots; for other folders use
-  SAVEAS through `acad_command`.
+  SAVEAS through `acad_command`. Civil 3D then asks the user in a window before each SAVEAS (it shows the path), so tell
+  the user to expect one window per drawing; a "Don't allow" stops that drawing's save and nothing is written.
 - With FILEDIA=1 SAVEAS opens a dialog; set it to 0 for the command and back to 1 in the same command list. If the
   command stops early (a name refused, a file in use), the rest of the list never runs: `acad_command` then puts
   FILEDIA back itself and its answer says so (`systemVariablesRestored`); check FILEDIA is 1 at the end with a

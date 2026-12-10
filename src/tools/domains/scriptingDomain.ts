@@ -657,6 +657,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "Runs a native AutoCAD/Civil 3D command-line command with its prompt responses, e.g. " +
         "[\"_.-LAYER\",\"_M\",\"C-ROAD\",\"\"] or [\"_.ZOOM\",\"_E\"] or [\"_.LINE\",{\"x\":0,\"y\":0},{\"x\":10,\"y\":5},\"\"]. " +
         "Use \"\" for Enter, '_.' prefixes for language-independent names, and dash-prefixed names (-LAYER, -PURGE) to avoid dialogs. " +
+        "A command that writes a file (SAVEAS, WBLOCK, EXPORT, DXFOUT, PLOT to a file, ...) first opens a window in Civil 3D asking the user, showing the path; if they don't allow it, nothing runs (CIVIL3D.USER_DECLINED). " +
         "Answer an object prompt (\"Select a section view\") with {\"handle\":\"5687F\"} and a \"Select objects\" prompt with " +
         "{\"handles\":[\"562E0\",\"562DE\"]} followed by \"\": the objects go in directly, as a click would, without being on screen " +
         "(a typed point at an object prompt is refused or misses). Handles come from the active drawing (civil3d_query). " +

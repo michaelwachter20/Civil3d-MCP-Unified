@@ -535,6 +535,8 @@ approves, test, commit, then delete the clone.
 - **Found in ours by this review (confirmed):** `acad_command` doesn't refuse SAVEAS, WBLOCK, DXFOUT or EXPORT, so it
   can write files outside FileBoundary's roots (network shares too), and the `mass_save_as` skill tells the AI to do so
   for other folders. The C# scripts already refuse `Save`, `SaveAs`, `DxfOut` and `Wblock` for that reason.
+  **Fixed 2026-12-10:** those commands now open the same Allow / Don't allow window as the points question first,
+  showing the command and the path (FileWriteGate, ConsentWindow).
 
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 

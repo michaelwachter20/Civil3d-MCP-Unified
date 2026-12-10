@@ -76,3 +76,12 @@ describe("group 18 ideas", () => {
     }
   });
 });
+
+describe("group 19: commands that write files ask the user first", () => {
+  it("acad_command asks in a window before a file-writing command, sharing the points window", () => {
+    expect(plugin("AcadCommandGuard.cs")).toContain('"SAVEAS", "SAVE", "SAVEALL", "WBLOCK"');
+    expect(plugin("ScriptCommands.cs")).toContain("await FileWriteGate.RequireAsync(fileCommand, tokens);");
+    expect(plugin("FileWriteGate.cs")).toContain("ConsentWindow.Ask(");
+    expect(plugin("PointCreationGate.cs")).toContain("return ConsentWindow.Ask(");
+  });
+});

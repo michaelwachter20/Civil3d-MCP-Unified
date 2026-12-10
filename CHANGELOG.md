@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Commands that write files now ask you first:** `acad_command` runs SAVEAS, SAVE, WBLOCK, EXPORT, DXFOUT, PLOT,
+  ETRANSMIT and the other file-writing commands only after you click Allow in a window in Civil 3D that shows the
+  command and the path, like the window before points are made. They wrote anywhere, outside the allowed folders and
+  on network shares too (found by the review of queue group 19). QSAVE, saving the open drawing in place, doesn't ask.
 - **Ideas from the review of queue group 18 (ideas only, nothing copied):**
   - **PI table:** `civil3d_alignment action=pi_table` gives each PI's station, coordinates, deflection, radius, tangent
     and PC/PT, worked out from the alignment's pieces (spiral groups and angle points too), with Civil 3D's own PI

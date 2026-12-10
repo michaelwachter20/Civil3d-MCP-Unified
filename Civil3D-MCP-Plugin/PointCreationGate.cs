@@ -9,9 +9,6 @@
 // CIVIL3D_POINT_CREATION=ask (default) | off (always refuse) | allow (no window; unattended tests only).
 // The window is shown on the main thread (CivilExecution.OnMainThreadAsync); no drawing access here.
 using System.Text.Json.Nodes;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
@@ -126,88 +123,13 @@ public static class PointCreationGate
     }
   }
 
-  /// <summary>The question window, modal in Civil 3D: "Allow" / "Don't allow" (the default), closing as no after
-  /// TimeoutSeconds. True only for an explicit "Allow". The drawing the points would go into and any details sit in a
-  /// collapsed "Details" section, so the short summary stays the first thing read.</summary>
+  /// <summary>The question window (ConsentWindow): "Allow" / "Don't allow" (the default), no after TimeoutSeconds.
+  /// True only for an explicit "Allow". The drawing the points would go into heads the collapsed details.</summary>
   private static bool Ask(string what, string? details, string action)
   {
-    var remaining = TimeoutSeconds;
-    var countdown = new TextBlock { Margin = new Thickness(0, 8, 0, 0), Opacity = 0.7 };
-    var allow = new Button { Content = "Allow", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0) };
-    var deny = new Button { Content = "Don't allow", MinWidth = 90, IsDefault = true, IsCancel = true };
-    var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-      Margin = new Thickness(0, 14, 0, 0) };
-    buttons.Children.Add(allow);
-    buttons.Children.Add(deny);
-    var body = new StackPanel { Margin = new Thickness(16) };
-    body.Children.Add(new TextBlock
-    {
-      Text = $"The AI (Civil 3D MCP) wants to {action} points in this drawing:",
-      FontWeight = FontWeights.SemiBold,
-      TextWrapping = TextWrapping.Wrap,
-    });
-    body.Children.Add(new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, MaxWidth = 480, Margin = new Thickness(0, 6, 0, 0) });
     var drawing = App.DocumentManager.MdiActiveDocument?.Name;
     var detailText = (string.IsNullOrWhiteSpace(drawing) ? "" : $"Into drawing: {System.IO.Path.GetFileName(drawing)}\n\n")
       + (string.IsNullOrWhiteSpace(details) ? "No more detail was given." : details);
-    body.Children.Add(new Expander
-    {
-      Header = "Details: what the AI is doing",
-      IsExpanded = false,
-      Margin = new Thickness(0, 8, 0, 0),
-      MaxWidth = 560,
-      Content = new ScrollViewer
-      {
-        MaxHeight = 320,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-        Content = new TextBox
-        {
-          Text = detailText,
-          IsReadOnly = true,
-          BorderThickness = new Thickness(0),
-          FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-          TextWrapping = TextWrapping.NoWrap,
-          Margin = new Thickness(0, 4, 0, 0),
-        },
-      },
-    });
-    body.Children.Add(countdown);
-    body.Children.Add(buttons);
-    var window = new Window
-    {
-      Title = $"Civil 3D MCP: {action} points?",
-      Content = body,
-      SizeToContent = SizeToContent.WidthAndHeight,
-      ResizeMode = ResizeMode.NoResize,
-      WindowStartupLocation = WindowStartupLocation.CenterScreen,
-      Topmost = true,
-      ShowInTaskbar = false,
-    };
-
-    void Tick()
-    {
-      countdown.Text = $"Counts as \"Don't allow\" in {remaining} s.";
-    }
-
-    Tick();
-    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-    timer.Tick += (_, _) =>
-    {
-      remaining--;
-      Tick();
-      if (remaining <= 0)
-      {
-        timer.Stop();
-        window.DialogResult = false;
-      }
-    };
-    allow.Click += (_, _) => window.DialogResult = true;
-    window.Closed += (_, _) => timer.Stop();
-    timer.Start();
-    PluginLog.Info("PointCreationGate", $"Asking the user: {what}");
-    var answer = App.ShowModalWindow(window) == true;
-    PluginLog.Info("PointCreationGate", answer ? "Allowed by the user." : "Not allowed (no, or no answer).");
-    return answer;
-  }
-}
+    return ConsentWindow.Ask($"Civil 3D MCP: {action} points?", $"The AI (Civil 3D MCP) wants to {action} points in this drawing:",
+      what, detailText, TimeoutSeconds, "PointCreationGate");
+  }}

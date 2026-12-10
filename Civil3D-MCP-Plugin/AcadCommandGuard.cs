@@ -8,7 +8,8 @@
 // to a blocked command are read from that file, so a command added there later is covered too.
 // The idea (acad.pgp externals, every word, code-trust variables) comes from ctrlxbruce/Autocad-Civil3D-MCP (MIT,
 // Security.cs); reading acad.pgp itself is ours (AcadPgpFile.cs finds it; this file has no Civil 3D dependency, so the
-// .NET harness tests it). A speed bump like ScriptSandbox, not a security boundary.
+// .NET harness tests it). A speed bump like ScriptSandbox, not a security boundary. It also lists the commands that
+// write files (FileWriteCommands): those aren't refused, the user is asked first (FileWriteGate).
 namespace Civil3DMcpPlugin;
 
 /// <summary>The command, alias and system-variable checks for acad_command.</summary>
@@ -81,6 +82,28 @@ internal static class AcadCommandGuard
       }
     }
   }
+
+  /// <summary>
+  /// Commands that write a file at a path typed at their prompt, outside FileBoundary's allowed folders (network shares
+  /// too): saving under another name or a copy, writing blocks or packages out, exporting and plotting to a file. They
+  /// aren't refused: acad_command asks the user in Civil 3D first (FileWriteGate), showing the command and its answers,
+  /// so the user sees where the file would go (2026-12-10, found by the review of queue group 19; the C# scripts refuse
+  /// Database.SaveAs, DxfOut and Wblock outright). QSAVE, which saves the open drawing in place, isn't one.
+  /// </summary>
+  public static readonly IReadOnlySet<string> FileWriteCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+  {
+    "SAVEAS", "SAVE", "SAVEALL", "WBLOCK", "ETRANSMIT", "ARCHIVE", "EXPORTTOAUTOCAD",
+    "EXPORT", "DXFOUT", "EXPORTPDF", "EXPORTDWF", "EXPORTDWFX", "EXPORTLAYOUT", "PLOT",
+    "PNGOUT", "JPGOUT", "BMPOUT", "TIFOUT", "WMFOUT", "PSOUT", "ACISOUT", "STLOUT", "SAVEIMG",
+    "ATTEXT", "DATAEXTRACTION", "LANDXMLOUT", "MAPEXPORT",
+  };
+
+  /// <summary>The first word of any token that is a file-writing command (<see cref="FileWriteCommands"/>), without its
+  /// _ . - prefixes, or null. Every word, as for blocked commands: a later answer can start one.</summary>
+  public static string? FileWriteCommand(object[] tokens) => tokens.OfType<string>()
+    .SelectMany(token => token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+    .Select(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant())
+    .FirstOrDefault(word => FileWriteCommands.Contains(word));
 
   /// <summary>
   /// The names acad.pgp lines make dangerous: an external command (<c>DEL, DEL, 8, File to delete: ,</c>: the second
