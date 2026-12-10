@@ -359,6 +359,59 @@ approves, test, commit, then delete the clone.
   from a file; several tolerances and the 95th percentile in deviation answers.
 - **Not better:** COM from outside the process, retrying a whole tool (writes included) after a busy error, a confirm
   flag instead of approvals, launching Civil 3D, CSV written to any path.
+### ADN-DevTech/acad-api-skill - done 2026-12-10
+
+- <https://github.com/ADN-DevTech/acad-api-skill>, MIT ("Copyright (c) 2026 ADN-DevTech"), reviewed at commit d7543f9
+  (2026-10-31). Not an MCP server: Autodesk developer support's skills for building AutoCAD, Civil 3D and Plant 3D
+  .NET 10 plugins. Our plugin matches its guidance point by point (threading, document lock, csproj, bundle,
+  deps.json, assembly attributes, 2027 plot calls).
+- **Fixed in ours:** data shortcut references gave an empty source drawing and every object "not published" (property
+  names 2027 doesn't have); the source now comes from `GetReferenceInfo().SourceDrawing`, published from the
+  project's list; the surface list's `sourcePath` likewise.
+- **Not taken yet:** a developer script checking the plugin's late-bound property names against the 2027 DLLs;
+  compiling the plugin in CI from Autodesk's NuGet packages; drafted general API lessons for the skills library.
+
+### Ligorote72/civil3d-mcp - done 2026-12-10
+
+- <https://github.com/Ligorote72/civil3d-mcp>, MIT ("Copyright (c) 2026 AgentesDev"), reviewed at commit cd5ed66
+  (2026-12-03). Nothing was copied. Python server, 64 tools, over unauthenticated HTTP to a thin plugin; writes
+  outside command context, no undo grouping or approvals; a LiDAR DEM / contour / control-point check.
+- **Fixed in ours:** `extract_contours` drew every major contour twice and counted both.
+- **Not taken yet:** the slope at a point with `get_elevation`; a 95 % accuracy figure (1.96 x RMSE) in
+  `deviation_check`.
+- **Not better:** one build per Civil 3D version, its HTTP listener starting by itself, writes without approvals.
+
+### hellojessieluo-svg/civil3dfactory - done 2026-12-10
+
+- <https://github.com/hellojessieluo-svg/civil3dfactory>, Apache-2.0 (no NOTICE), reviewed at commit 71e142c
+  (2026-11-14). Nothing was copied. Not an MCP server: task JSON run through a C# engine in accoreconsole, about 200
+  corridor, sample line, QTO, view and style operations, and exe tools for title blocks and batch plotting.
+- **Fixed in ours:** yes/no parameters of stock subassemblies (`ParamsBool`) were never listed or set.
+- **Not taken yet:** Compute Materials (a QTO material list from criteria, per-station volumes); checks for a
+  corridor that is built but empty; which sources a sample line group samples.
+- **Not better:** the headless accoreconsole runtime, its plotting.
+
+### datatodecisions2026/civil3d-mcp - done 2026-12-10 (no license: ideas only)
+
+- <https://github.com/datatodecisions2026/civil3d-mcp>, no license, so ideas only. Reviewed at commit 71bc7b9
+  (2026-11-05). A Node server over HTTP with a token to a .NET 10 plugin that reloads its tools DLL; 15 tools, almost
+  all reads; a web viewer for cut/fill and mass curves.
+- **Not taken yet:** a read-only corridor design section at a station from the corridor's assembly; earthwork
+  against a corridor code with no corridor surface; a volume clipped to a station range.
+- **Not better:** its threading, hot reload, the plan view as raw vertices, the web pages, a COGO point made without
+  asking.
+
+### Five smaller Civil 3D projects - done 2026-12-10
+
+- rafaelcruzmartins/mcp-civil3d-2027 (no license; a thin in-process server with no approvals),
+  andyluu98/vn-civil3d-mcp (MIT; COM from outside, never run against Civil 3D per its README),
+  ajayabnave-ctrl/AJ_Civil_3D_MCP_AI (MIT; a copy of Sacred-G 1.2.1 plus an AutoCAD 2024 add-in),
+  beka-tchigladze/Civil3D-AI-CoPilot (no license; a proof of concept whose "clear model" erases every alignment and
+  corridor), hebackus/c3d-api-plugin (no license; Civil 3D API reference skills for plugin writers). None is better
+  than ours for driving a live drawing; nothing was copied.
+- **Not taken yet:** `volume_by_region` from Civil 3D's own bounded volumes (a temporary volume surface) instead of
+  sampled cells; child label styles found by name (to be checked live). Civil 3D 2027 also installs Autodesk's own
+  "AutoCAD MCP Server" bundle, which our docs don't mention.
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
@@ -368,15 +421,6 @@ Found 2026-12-10 by a second search ("civil3d", "civil 3d", "c3d", "autocad" wit
 copilot; names, descriptions, topics and READMEs). Civil 3D first, most promising first; licenses as GitHub reports
 them, to be checked:
 
-13. ADN-DevTech/acad-api-skill (MIT) - Autodesk's developer support team: AI skills for building AutoCAD, Civil 3D and
-    Plant 3D .NET 10 plugins
-14. Ligorote72/civil3d-mcp (MIT) - Civil 3D 2025-2027, 64 tools, LiDAR DEM / contour / control-point checks
-15. hellojessieluo-svg/civil3dfactory (Apache-2.0) - Civil 3D toolkit for AI agents: corridors, sections, quantities,
-    plotted sheets
-16. datatodecisions2026/civil3d-mcp (no license) - Civil 3D 2027 plugin and MCP bridge, cross sections with cut/fill
-17. rafaelcruzmartins/mcp-civil3d-2027 (no license), andyluu98/vn-civil3d-mcp (MIT),
-    ajayabnave-ctrl/AJ_Civil_3D_MCP_AI (MIT), beka-tchigladze/Civil3D-AI-CoPilot (no license),
-    hebackus/c3d-api-plugin (no license, Civil 3D API skills for Claude Code)
 18. Smaller or older Civil 3D ones, if time allows: Andy-rba30/civil3d-mcp, lpochettino-gis/CIVIL3D-MCP,
     7pka111223-jpg/C3D, kmezacivil-byte/civil3d-mcp, hjlrosales/Civil3D_MCP, SantosSjba/mcp-to-c3d,
     zymorel/autocad-mcp-community, Aaradhya-Dev-Tamrakar/autocad-mcp, peakoshi/civil3d-ai-starter (dev loop),

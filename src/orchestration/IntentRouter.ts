@@ -6,7 +6,8 @@
  * WorkflowPlanner use its types. Pure: it calls nothing outside this process and changes nothing.
  *
  * An exact tool name in the request wins outright with confidence 1. Otherwise every route is scored on its
- * keywords, title and domain words, explicit routes get a bonus, and confidence is the best score over 8, capped at 1.
+ * keywords, title and domain words, explicit routes get a bonus for the ranking, and confidence is the best score
+ * without that bonus over 8, capped at 1.
  * The best route is always returned, even when nothing matched well, so callers should look at `confidence`.
  */
 import { TOOL_CATALOG, ToolCatalogEntry } from "./ToolCatalog.js";
@@ -185,15 +186,32 @@ function extractObjectName(request: string, objectType: string): string | undefi
     return directMatch;
   }
 
+  // 2026-12-10, from the server audit: `\b` after the object type, so "show surfaces" doesn't name an "s", and a word
+  // that describes the request rather than names an object ("show surface details") is no name; delete, remove and
+  // "<type> statistics for X" name the object too, so the selection doesn't fill in another one.
   // A name never starts with a linking word: without this, "create profile from surface EG" names the profile "from".
-  const verbMatch = new RegExp(`\\b(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i")
-    .exec(request)?.[1]?.trim();
+  const verbMatch = notAName(new RegExp(`\\b(?:get|show|inspect|rebuild|update|refresh|sample|analyze|check|create|delete|remove)\\s+(?:the\\s+)?${objectType}\\b(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i")
+    .exec(request)?.[1]?.trim());
   if (verbMatch) {
     return verbMatch;
   }
 
-  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
-  return forMatch;
+  const aboutMatch = new RegExp(`\\b${objectType}\\s+(?:statistics|stats|details|info|properties)\\s+(?:for|of)\\s+["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i")
+    .exec(request)?.[1]?.trim();
+  if (aboutMatch) {
+    return aboutMatch;
+  }
+
+  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}\\b(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
+  return notAName(forMatch);
+}
+
+/** Words that follow an object type to say what is wanted about it, never its name ("show surface details"). */
+const NOT_NAMES = new Set(["details", "detail", "info", "information", "statistics", "stats", "properties", "data"]);
+
+/** The captured name, or undefined when it is only one of NOT_NAMES. */
+function notAName(name: string | undefined): string | undefined {
+  return name && !NOT_NAMES.has(name.toLowerCase()) ? name : undefined;
 }
 
 /** A network/pipe/structure/fitting name: `<type>: X` / `<type> name: X` first, then phrasing such as "pipe named P-1". */
@@ -431,11 +449,14 @@ function scoreRequest(normalizedRequest: string, entry: ToolCatalogEntry): numbe
   }
 
   if (entry.source === "explicit") {
-    score += 10;
+    score += EXPLICIT_ROUTE_BONUS;
   }
 
   return score;
 }
+
+/** The ranking bonus of a hand-written route (scoreRequest); not evidence that the request matched it. */
+const EXPLICIT_ROUTE_BONUS = 10;
 
 /**
  * Routes a request: the longest tool name found in the text wins outright; otherwise the highest-scoring route.
@@ -476,7 +497,10 @@ export function routeIntent(request: string): RouteResult {
     return !hasRequiredValue(value);
   });
 
-  const confidence = Math.min(1, bestScore / 8);
+  // The explicit-route bonus ranks routes but isn't counted in the confidence (2026-12-10, from the server audit): with
+  // it every explicit route was at 1.00, so "hi" routed to civil3d_drawing info "certain".
+  const matchScore = bestScore - (best.source === "explicit" ? EXPLICIT_ROUTE_BONUS : 0);
+  const confidence = Math.min(1, Math.max(0, matchScore) / 8);
   const reasoning = `Matched intent '${best.intent}' in domain '${best.domain}' using ${best.source ?? "explicit"} keyword scoring.`;
 
   return {

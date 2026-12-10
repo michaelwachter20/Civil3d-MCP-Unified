@@ -85,9 +85,17 @@ export function outcomeOfExecuteError(error: unknown, sent: boolean | undefined 
  * before anything was sent stay not_started. From the review of puran-water/autocad-mcp (MIT), 2026-12-10.
  */
 export function markStepsMayHaveRun<T>(error: T, sent: boolean | undefined = requestSent()): T {
-  if (sent !== true || outcomeOf(error) !== undefined) return error;
+  if (sent !== true) return error;
   const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : undefined;
-  if (typeof code !== "string" || code === "CIVIL3D.CANCELLED") return error;
+  if (code === "CIVIL3D.CANCELLED") return error;
+  // 2026-12-10, from the server audit: a later step that couldn't connect (ConnectionManager.ts) or was refused by the
+  // session check (sessionRegistry.ts) is already marked not_started, which read "nothing ran" after earlier steps had
+  // changed the drawing. Once something was sent, that mark becomes failed too. A cancel keeps its mark.
+  if (outcomeOf(error) === "not_started") {
+    Object.assign(error as object, { outcome: "failed" });
+    return error;
+  }
+  if (outcomeOf(error) !== undefined || typeof code !== "string") return error;
   return withOutcome(error, "failed");
 }
 

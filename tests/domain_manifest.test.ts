@@ -425,7 +425,8 @@ describe("domain manifest migration", () => {
     expect(detention).toBeDefined();
     expect(detention!.operations).toContain("stage_storage");
     expect(slope).toBeDefined();
-    expect(slope!.operations).toBeUndefined();
+    // Its one action is listed (2026-12-10 server audit), so civil3d_orchestrate can route to it by toolAction.
+    expect(slope!.operations).toEqual(["geometry_calculate"]);
     expect(GENERATED_TOOL_CATALOG_ENTRIES.find((e) => e.toolName === "civil3d_slope_geometry_calculate")).toBeDefined();
     expect(GENERATED_TOOL_CATALOG_ENTRIES.find((e) => e.toolName === "civil3d_slope_stability_check")).toBeUndefined();
     expect(cost).toBeDefined();

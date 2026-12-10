@@ -27,9 +27,11 @@ export const GENERIC_FOLDER_NAMES = new Set([
   "incoming", "outgoing", "submittals", "correspondence", "email", "reports", "models", "points",
 ]);
 
-// A drive letter path ("X:\") and a UNC share ("\\server\share") not inside a word.
+// A drive letter path ("X:\") and a UNC share ("\\server\share") not inside a word. The share's lookbehind (2026-12-10,
+// from the server audit) replaced a list of characters allowed before it, which let "Folder:\\server\...",
+// "**\\server\...**" and "<\\server\...>" through; a backslash before it is part of an escaped path, checked collapsed.
 const DRIVE_PATH = /(?<![A-Za-z0-9])[A-Za-z]:\\/g;
-const UNC_PATH = /(?:^|[\s"'(=[,`])\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]/;
+const UNC_PATH = /(?<![A-Za-z0-9_\\])\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]/;
 // A drawing or survey file named for real ("C-104.dwg", "Elm St.vce"); "<drawing>.dwg", "*.dwg" and ".dwg" are
 // general. The extension is all lower or all upper case, so C# members such as record.Job aren't taken for files.
 const JOB_FILE = /[^\s\\/:*?"'<>|`]*[A-Za-z0-9_\-)]\.(?:dwg|DWG|vce|VCE|jxl|JXL|job|JOB)(?![A-Za-z0-9_])/g;

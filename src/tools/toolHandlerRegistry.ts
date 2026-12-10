@@ -16,6 +16,7 @@
  * Because the same handler runs, schema validation and approval apply exactly as for an MCP call.
  */
 import { Civil3DRpcError } from "../utils/SocketClient.js";
+import { withOutcome } from "../utils/callOutcome.js";
 
 /** MCP CallToolResult shape returned by every registerTool() handler */
 interface McpCallToolResult {
@@ -30,6 +31,8 @@ interface McpCallToolResult {
   isError?: boolean;
   errorCode?: string;
   rpcCode?: number;
+  /** What became of the call (callOutcome.ts), on a domain tool's error result. */
+  outcome?: "not_started" | "failed" | "unknown";
 }
 
 /** A registered tool's handler: (arguments, MCP request extra) -> CallToolResult. */
@@ -94,16 +97,21 @@ export async function executeRegisteredTool(
   if (mcpResult?.isError) {
     const errorText =
       mcpResult.content?.[0]?.text ?? `Tool '${toolName}' returned an error`;
+    // The inner call's outcome travels with the error (2026-12-10, from the server audit): without it
+    // civil3d_orchestrate re-classified by code, so a timed-out write (unknown) read "failed ... rolled back" and a
+    // dropped connection read "not_started".
     if (!mcpResult.errorCode) {
       // Preserve connection/unavailability errors for the HTTP bridge's
       // message-based classifier instead of relabeling them as internal 500s.
-      throw new Error(errorText);
+      const plain = new Error(errorText);
+      throw mcpResult.outcome ? withOutcome(plain, mcpResult.outcome) : plain;
     }
-    throw new Civil3DRpcError(
+    const coded = new Civil3DRpcError(
       errorText,
       mcpResult.errorCode,
       mcpResult.rpcCode ?? -32000,
     );
+    throw mcpResult.outcome ? withOutcome(coded, mcpResult.outcome) : coded;
   }
 
   // Prefer the typed MCP result while preserving the plain HTTP payload shape.

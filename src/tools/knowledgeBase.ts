@@ -249,16 +249,29 @@ export interface Preference {
  * isn't JSON, so a broken file is never treated as empty and overwritten.
  */
 function readPreferences(file: string): Preference[] {
-  if (!existsSync(file)) return [];
-  let parsed: { preferences?: unknown } | null;
+  return readPreferenceDocument(file).entries.filter(isPreference);
+}
+
+/** An entry this code can use: a string `id` and a string `rule`. */
+function isPreference(entry: unknown): entry is Preference {
+  return !!entry && typeof entry === "object"
+    && typeof (entry as Preference).id === "string" && typeof (entry as Preference).rule === "string";
+}
+
+/**
+ * The whole preferences file: its top-level object and every entry of its `preferences` list, recognised or not.
+ * Throws CIVIL3D.CONFLICT when the file isn't JSON.
+ */
+function readPreferenceDocument(file: string): { document: Record<string, unknown>; entries: unknown[] } {
+  if (!existsSync(file)) return { document: {}, entries: [] };
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")) as { preferences?: unknown } | null;
+    parsed = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, ""));
   } catch (error) {
     throw knowledgeError("CIVIL3D.CONFLICT", `${file} doesn't parse (${(error as Error).message}); it isn't rewritten. Fix it by hand (it is plain JSON).`);
   }
-  const list = parsed && typeof parsed === "object" && Array.isArray(parsed.preferences) ? parsed.preferences as unknown[] : [];
-  return list.filter((entry): entry is Preference => !!entry && typeof entry === "object"
-    && typeof (entry as Preference).id === "string" && typeof (entry as Preference).rule === "string");
+  const document = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  return { document, entries: Array.isArray(document.preferences) ? document.preferences as unknown[] : [] };
 }
 
 /** The user's preferences (civil3d_preferences action=list, and the server instructions). Throws if the file is broken. */
@@ -282,17 +295,24 @@ function keepUnreadableCopy(file: string): string | undefined {
 function changePreferences<T>(work: (preferences: Preference[]) => { result: T; save?: Preference[] }): Promise<T> {
   const file = preferencesFile();
   return withFileLock(file, () => {
-    let preferences: Preference[];
+    let read: { document: Record<string, unknown>; entries: unknown[] };
     try {
-      preferences = readPreferences(file);
+      read = readPreferenceDocument(file);
     } catch (error) {
       const copy = keepUnreadableCopy(file);
       throw knowledgeError("CIVIL3D.CONFLICT", `${(error as Error).message}${copy ? ` A copy of it is kept at ${copy}.` : ""}`);
     }
+    const preferences = read.entries.filter(isPreference);
     const { result, save } = work(preferences);
     if (save) {
+      // Entries this code doesn't recognise (a numeric id, `text` instead of `rule`) and other top-level keys are kept
+      // where they were (2026-12-10, from the server audit: they were dropped without a word on the next change, as
+      // practices.ts never did). `save` holds the same objects as `preferences`, so a kept one stays in its place.
+      const kept = new Set<unknown>(save);
+      const entries = read.entries.filter((entry) => !isPreference(entry) || kept.has(entry));
+      entries.push(...save.filter((preference) => !read.entries.includes(preference)));
       keepBackup(file);
-      writeAtomically(file, `${JSON.stringify({ preferences: save }, null, 2)}\n`);
+      writeAtomically(file, `${JSON.stringify({ ...read.document, preferences: entries }, null, 2)}\n`);
     }
     return result;
   });

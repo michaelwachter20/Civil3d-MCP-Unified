@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **From two code audits (TypeScript server and C# plugin) and five more reviews, 2026-12-10:**
+  - **Hydraulic grade line walked downhill again:** it ran uphill (upstream and downstream swapped), so the top
+    structure was the outfall and pipes showed surcharged.
+  - **Safety:** the "ask before COGO points" window now also catches the points collection reached through any
+    expression, erasing while looping over it, and every CREATEPOINT... command; read-only scripts can't write a DXF
+    (`DxfOut`, `Wblock`); an approval for `civil3d_pipe_network_edit` now covers the pipe or structure name.
+  - **Answers that were wrong:** QC's corridor and velocity checks (read from properties 2027 doesn't have) now
+    report; a write to one surface, profile or corridor no longer fails because an earlier one is on a locked layer;
+    a sheet view keeps its scale when a saved view is also given; volume by region works on long thin areas; data
+    shortcut sources and "published" are read correctly; the publish workflow reports what happened; each major
+    contour is drawn once; yes/no subassembly parameters can be set; short vertical curves between sample stations
+    are checked; metric stopping distance matches AASHTO at 90 and 110 km/h; the watershed trace no longer skips
+    grid columns; survey lists work while a database is open.
+  - **What the AI is told:** the orchestrator keeps the real outcome of the call it ran and picks a selected object
+    of the right type; `size_network` and `automate_profile_view` no longer say "nothing ran" after earlier changes;
+    station notes, empty-surface notes and corridor surface ids reach the AI; surface statistics, data shortcut and
+    feature line lists accept volume surfaces, referenced corridors and unstyled feature lines.
+  - **Stability:** loops a caller's number could make endless are capped (sample lines, stage-storage steps, flow
+    traces, as-built grids); ribbon buttons and a failed autostart can't throw into Civil 3D.
+  - **Knowledge files:** network paths in more forms are refused, `preferences.json` keeps entries it doesn't know,
+    Windows device names and hidden job lesson names are refused, big job lessons are sized before reading.
 - **From the reviews of DaniGhosy/civil3d-mcp and xuantinhnbs-rgb/civil3d-mcp (MIT; ideas taken, nothing copied):**
   - **Pressure pipe cover works on Civil 3D 2027.** It was read from names 2027 doesn't have, so it was always empty;
     pipe data now gives `minimumCover` and `maximumCover` (and `coverDepth`, the least).

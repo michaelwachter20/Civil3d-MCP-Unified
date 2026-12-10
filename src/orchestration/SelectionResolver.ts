@@ -44,23 +44,25 @@ function findSelectedNameByType(projectContext: ProjectContext, objectTypeMatch:
   return selectedName && selectedName.length > 0 ? selectedName : undefined;
 }
 
-/** The first type in `objectTypeMatches` (in order) that has exactly one selected object, and that object's name. */
-function findFirstSelectedName(projectContext: ProjectContext, objectTypeMatches: string[]): string | undefined {
-  for (const objectTypeMatch of objectTypeMatches) {
-    const selectedName = findSelectedNameByType(projectContext, objectTypeMatch);
-    if (selectedName) {
-      return selectedName;
-    }
-  }
-
-  return undefined;
-}
+/** The routed tool domains whose `name` is an object of one selectable type, and that type. */
+const NAME_TYPE_BY_DOMAIN: Record<string, string> = {
+  surface: "surface",
+  alignment: "alignment",
+  corridor: "corridor",
+};
 
 /**
- * Copies `params` and fills `alignmentName`, `surfaceName` and the generic `name` (surface, then alignment, then
- * corridor) from a single matching selected object when they are empty. Values the user gave are never replaced.
+ * Copies `params` and fills `alignmentName`, `surfaceName` and the generic `name` from a single matching selected
+ * object when they are empty. Values the user gave are never replaced. `name` is filled only from an object of the
+ * routed tool's own type (`routedDomain`): 2026-12-10, from the server audit, it was filled from the selected surface,
+ * then alignment, then corridor whatever the tool, so "alignment details" asked for the alignment named after the
+ * selected surface. Other domains get no `name` from the selection.
  */
-export function resolveParamsFromSelection(params: RouteParams, projectContext: ProjectContext): SelectionResolution {
+export function resolveParamsFromSelection(
+  params: RouteParams,
+  projectContext: ProjectContext,
+  routedDomain: string | undefined,
+): SelectionResolution {
   const resolvedParams: RouteParams = { ...params };
   const inferredFromSelection: string[] = [];
 
@@ -80,8 +82,9 @@ export function resolveParamsFromSelection(params: RouteParams, projectContext: 
     }
   }
 
-  if (!resolvedParams.name) {
-    const selectedObjectName = findFirstSelectedName(projectContext, ["surface", "alignment", "corridor"]);
+  const nameType = routedDomain ? NAME_TYPE_BY_DOMAIN[routedDomain] : undefined;
+  if (!resolvedParams.name && nameType) {
+    const selectedObjectName = findSelectedNameByType(projectContext, nameType);
     if (selectedObjectName) {
       resolvedParams.name = selectedObjectName;
       inferredFromSelection.push("name");

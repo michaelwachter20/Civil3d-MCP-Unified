@@ -239,7 +239,8 @@ describe("civil3d_orchestrate execution", () => {
   it("plans a tool that doesn't use the drawing without asking Civil 3D for the context", async () => {
     const response = await executeCivil3DOrchestrate({
       toolName: "civil3d_preferences",
-      toolAction: "preferences_list",
+      // The action the tool shows (2026-12-10 server audit: the catalog used to list the internal preferences_list).
+      toolAction: "list",
     });
 
     expect(getProjectContextMock).not.toHaveBeenCalled();

@@ -575,7 +575,7 @@ export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
     projectContextNote = `${routed.match.toolName} doesn't work on the drawing, so the drawing's context wasn't read.`;
   }
   const mergedParams = directExecution?.params ?? buildMergedParams(args, routed);
-  const selectionResolution = resolveParamsFromSelection(mergedParams, projectContext);
+  const selectionResolution = resolveParamsFromSelection(mergedParams, projectContext, routed.match.domain);
   const params = selectionResolution.resolvedParams;
   const contextAdvice = buildContextAwareAdvice(routed, projectContext);
   const workflowPlan = buildWorkflowPlan(routed, params, projectContext);

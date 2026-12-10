@@ -6,6 +6,7 @@
  *   withFileLock         <target>.lock around a read-modify-write; a dead or stale holder's lock is taken over
  *   keepBackup           a copy in <folder>\<stem>.backups\<stem> YYYY-MM-DD HHMMSS<ext>, the newest 3 kept
  *   sweepTemporaryFiles  temp files a crashed write left behind (older than an hour)
+ *   isWindowsDeviceName  CON, PRN, AUX, NUL, COM0-9, LPT0-9: names that must never become a file or folder
  *
  * Used by knowledgeBase.ts (preferences, lessons, and the startup temp-file sweep), practices.ts (the shared
  * practices.json, under lock with a backup), projectDb.ts (backup naming and rotation of job databases) and
@@ -19,6 +20,15 @@ import {
 import path from "node:path";
 
 const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/**
+ * Whether a file or folder name is one of Windows' device names (CON, PRN, AUX, NUL, COM0-9, LPT0-9), with or without
+ * an extension ("con.md" too). 2026-12-10, from the server audit: Node created a skill category "aux" and a job lesson
+ * "con.md", which Explorer and the usual tools then can't open or remove.
+ */
+export function isWindowsDeviceName(name: string): boolean {
+  return /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name.split(".")[0].trim());
+}
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
 

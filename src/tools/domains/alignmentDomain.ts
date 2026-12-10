@@ -20,6 +20,13 @@ const Point2DSchema = z.object({
   y: z.number(),
 });
 
+/**
+ * The plugin's warning on an alignment with station equations (AlignmentCommands.RawStationNote): the stations in the
+ * answer are raw ones, not those the labels show; null otherwise. 2026-12-10, from the server audit: the strict schemas
+ * didn't list it, so zod dropped the one warning that the stations differ from the plan's.
+ */
+const STATION_NOTE = z.string().nullish();
+
 /** For actions whose answer isn't checked field by field: any object passes. */
 const GenericAlignmentResponseSchema = z.object({}).passthrough();
 
@@ -67,6 +74,7 @@ const AlignmentDetailResponseSchema = z.object({
     stationAhead: z.number(),
     type: z.string(),
   })).optional(),
+  stationNote: STATION_NOTE,
 });
 
 const AlignmentStationToPointResponseSchema = z.object({
@@ -75,6 +83,7 @@ const AlignmentStationToPointResponseSchema = z.object({
   station: z.number(),
   offset: z.number(),
   units: z.string(),
+  stationNote: STATION_NOTE,
 });
 
 const AlignmentPointToStationResponseSchema = z.object({
@@ -82,6 +91,7 @@ const AlignmentPointToStationResponseSchema = z.object({
   offset: z.number(),
   distanceFromAlignment: z.number(),
   units: z.string(),
+  stationNote: STATION_NOTE,
 });
 
 const AlignmentReportStationSampleSchema = z.object({
@@ -336,10 +346,12 @@ function buildStationSequence(startStation: number, endStation: number, interval
   const estimatedSamples = Math.floor(length / interval) + 2;
 
   if (estimatedSamples > maximumSamples) {
-    throw new Error(
+    // Coded as an input problem (2026-12-10, from the server audit): uncoded after the getAlignment read, it was
+    // reported as "Outcome unknown ... may or may not be in the drawing" for a report that changes nothing.
+    throw Object.assign(new Error(
       `Alignment report would require ${estimatedSamples} samples, which exceeds the maximum of ${maximumSamples}. ` +
       "Increase the interval or maximumSamples.",
-    );
+    ), { code: "CIVIL3D.INVALID_INPUT" });
   }
 
   let currentStation = startStation;

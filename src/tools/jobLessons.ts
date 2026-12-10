@@ -7,7 +7,7 @@
 // (that is the point); general how-to belongs in lessons and skills, which refuse job data. Never calls the plugin.
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { keepBackup, withFileLock, writeAtomically } from "../utils/atomicFiles.js";
+import { isWindowsDeviceName, keepBackup, withFileLock, writeAtomically } from "../utils/atomicFiles.js";
 import { jobDirectoryOf, longPath } from "./userKnowledge.js";
 
 /**
@@ -29,6 +29,8 @@ export const JOB_LESSONS_PREFIX = "<job lessons>\\";
 const LESSON_EXTENSIONS = new Set([".md", ".txt"]);
 /** Largest lesson this tool writes or reads whole (200 000 characters). */
 export const MAX_LESSON_CHARS = 200_000;
+/** Largest lesson file read at all (listing titles, lesson_read, search): four bytes per character at most. */
+const MAX_LESSON_BYTES = MAX_LESSON_CHARS * 4;
 /** Older versions kept of each lesson. */
 const KEEP_VERSIONS = 10;
 
@@ -74,7 +76,7 @@ export function listJobLessons(folder: string): JobLesson[] {
     const absolute = path.join(folder, entry.name);
     try {
       const stat = statSync(longPath(absolute));
-      const text = stat.size <= MAX_LESSON_CHARS * 4 ? readFileSync(longPath(absolute), "utf8") : "";
+      const text = stat.size <= MAX_LESSON_BYTES ? readFileSync(longPath(absolute), "utf8") : "";
       lessons.push({ file: entry.name, absolute, title: lessonTitle(text, path.parse(entry.name).name), size: stat.size, modified: stat.mtime.toISOString() });
     } catch { /* removed or locked while listing */ }
   }
@@ -93,6 +95,12 @@ export function lessonFile(folder: string, name: string): string {
   if (wanted.toLowerCase().startsWith(JOB_LESSONS_PREFIX)) wanted = wanted.slice(JOB_LESSONS_PREFIX.length);
   if (!wanted || FORBIDDEN.test(wanted) || wanted === "." || wanted === ".." || /[. ]$/.test(wanted)) {
     throw invalid(`'${name}' isn't a lesson file name: give a plain name such as "Daily field import.md" (no folders, none of < > : " / \\ | ? *).`);
+  }
+  // 2026-12-10, from the server audit: a Windows device name ("con") made a file nothing can open or remove, and a
+  // name starting with "." or "~$" was saved but never listed or searched (listJobLessons skips those as hidden or
+  // Office's temporary files).
+  if (isWindowsDeviceName(wanted) || wanted.startsWith(".") || wanted.startsWith("~$")) {
+    throw invalid(`'${name}' can't be a lesson's name: it is reserved by Windows or starts with "." or "~$", which are hidden. Give a plain name such as "Daily field import.md".`);
   }
   const extension = path.extname(wanted).toLowerCase();
   if (!extension) wanted = `${wanted}.md`;
@@ -115,11 +123,16 @@ export function readJobLesson(folder: string, name: string, options: { maxChars?
     error.code = "CIVIL3D.OBJECT_NOT_FOUND";
     throw error;
   }
+  // Sized before reading, with the listing's limit (2026-12-10, from the server audit): a very large file dropped into
+  // the folder was read whole on lesson_read and on every search, blocking the server; search skips it (it throws).
+  const stat = statSync(longPath(absolute));
+  if (stat.size > MAX_LESSON_BYTES) {
+    throw invalid(`'${path.basename(absolute)}' is ${stat.size} bytes, more than a job lesson can be (${MAX_LESSON_BYTES}); open it outside Civil 3D MCP or split it.`);
+  }
   const text = readFileSync(longPath(absolute), "utf8").replace(/^﻿/, "");
   const maxChars = Math.max(1, Math.floor(options.maxChars ?? 50_000));
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const end = offset + maxChars;
-  const stat = statSync(longPath(absolute));
   return {
     file: path.basename(absolute), path: absolute, title: lessonTitle(text, path.parse(absolute).name), modified: stat.mtime.toISOString(),
     chars: text.length, offset, text: text.slice(offset, end), truncated: end < text.length, ...(end < text.length ? { nextOffset: end } : {}),

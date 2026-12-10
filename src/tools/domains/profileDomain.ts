@@ -70,11 +70,19 @@ const ProfileDetailResponseSchema = z.object({
   }),
 });
 
+/**
+ * The plugin's warning on an alignment with station equations (AlignmentCommands.RawStationNote): these stations are
+ * raw ones, not those the labels show; null otherwise. 2026-12-10, from the server audit: the strict schemas below
+ * didn't list it, so zod dropped it (report carries it inside `samples`).
+ */
+const STATION_NOTE = z.string().nullish();
+
 const ProfileElevationResponseSchema = z.object({
   station: z.number(),
   elevation: z.number(),
   grade: z.number(),
   units: z.string(),
+  stationNote: STATION_NOTE,
 });
 
 const ProfileSamplePointSchema = z.object({
@@ -91,6 +99,7 @@ const ProfileSampleElevationsResponseSchema = z.object({
   interval: z.number(),
   samples: z.array(ProfileSamplePointSchema),
   units: z.string(),
+  stationNote: STATION_NOTE,
 });
 
 /** The `report` action's answer: the profile, its samples, and a summary computed in Node. */
@@ -516,10 +525,12 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         const sampleCount = estimateSampleCount(startStation, endStation, interval);
 
         if (sampleCount > maximumSamples) {
-          throw new Error(
+          // Coded as an input problem (2026-12-10, from the server audit, as alignment report): uncoded after the
+          // getProfile read, it read "Outcome unknown ... may or may not be in the drawing".
+          throw Object.assign(new Error(
             `Profile report would require ${sampleCount} samples, which exceeds the maximum of ${maximumSamples}. ` +
             "Increase the interval or maximumSamples.",
-          );
+          ), { code: "CIVIL3D.INVALID_INPUT" });
         }
 
         const samples = ProfileSampleElevationsResponseSchema.parse(

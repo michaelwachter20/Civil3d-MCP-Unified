@@ -357,7 +357,8 @@ describe("selection-based parameter inference", () => {
       {},
       createProjectContext({
         selectedObjects: [{ objectType: "Corridor", name: "Phase1" }],
-      })
+      }),
+      "corridor",
     );
 
     expect(resolution.resolvedParams.name).toBe("Phase1");

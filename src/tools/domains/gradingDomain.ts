@@ -39,11 +39,13 @@ const FeatureLinePointSchema = z.object({
   z: z.number().describe("Elevation in drawing units. Required: elevation 0 is never assumed."),
 });
 
+// nullish, not optional (2026-12-10, from the server audit): the plugin's list sends a null style for a feature line
+// without one (GradingCommands.cs GetFeatureLineStyleName), and a null failed the whole feature_line_list.
 const FeatureLineSummarySchema = z.object({
-  name: z.string().optional(),
+  name: z.string().nullish(),
   handle: z.string().optional(),
-  layer: z.string().optional(),
-  style: z.string().optional(),
+  layer: z.string().nullish(),
+  style: z.string().nullish(),
 }).passthrough();
 
 const FeatureLineListResponseSchema = z.object({

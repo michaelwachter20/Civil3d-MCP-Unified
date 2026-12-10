@@ -85,6 +85,9 @@ const SurfaceDetailResponseSchema = z.object({
   // groups aren't checked: reading what they use needs them open for write, which crashed Civil 3D in a read.
   dependentSurfaces: z.array(z.string()).optional(),
   dependentSampleLineGroups: z.array(z.string()).optional(),
+  // The plugin's "This surface has no points yet." next to zero statistics and a 0,0 box. 2026-12-10, from the server
+  // audit: dropped here, an empty surface read as a real one at elevation 0 at the origin.
+  note: z.string().optional(),
 });
 
 const SurfaceElevationResponseSchema = z.object({
@@ -126,10 +129,12 @@ const SurfaceStatisticsResultSchema = z.object({
   minimumElevation: z.number(),
   maximumElevation: z.number(),
   meanElevation: z.number(),
-  area2d: z.number(),
-  area3d: z.number(),
+  // Null on TIN volume surfaces (areas) and grid surfaces (triangles), as in SurfaceDetailResponseSchema. 2026-12-10,
+  // from the server audit: required numbers made statistics_get fail on those surfaces after the plugin had answered.
+  area2d: z.number().nullable(),
+  area3d: z.number().nullable(),
   numberOfPoints: z.number(),
-  numberOfTriangles: z.number(),
+  numberOfTriangles: z.number().nullable(),
   // Set by the plugin for a surface with no data: the statistics are then zeros, and `note` says so.
   isEmpty: z.boolean().optional(),
   note: z.string().optional(),

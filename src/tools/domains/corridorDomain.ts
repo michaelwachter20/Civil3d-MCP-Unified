@@ -58,6 +58,9 @@ const CorridorBaselineSchema = z.object({
 
 const CorridorSurfaceSchema = z.object({
   name: z.string(),
+  // The built surface's handle, null when not built (CorridorCommands.cs ReadCorridorSurfaces). 2026-12-10, from the
+  // server audit: not listed, so zod dropped it.
+  surfaceId: z.string().nullish(),
   boundaries: z.array(z.string()),
 });
 

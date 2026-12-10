@@ -20,6 +20,7 @@
  */
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
+import { markStepsMayHaveRun } from "../../utils/callOutcome.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const Point3DSchema = z.object({
@@ -51,6 +52,15 @@ const PipeFlowSchema = z.object({
 });
 
 const GenericPipeResponseSchema = z.object({}).passthrough();
+
+/**
+ * An argument problem found in Node after the composite actions' first plugin read (no parts list, no reference
+ * alignment, ...). 2026-12-10, from the server audit: uncoded, such an error after a read was reported as "Outcome
+ * unknown ... the change may or may not be in the drawing" although nothing had been changed.
+ */
+function invalidInput(message: string): Error {
+  return Object.assign(new Error(message), { code: "CIVIL3D.INVALID_INPUT" });
+}
 
 /**
  * Every argument any `civil3d_pipe` action takes, all optional except `action`: the one input schema MCP clients
@@ -743,11 +753,11 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(async (appClient) => {
         const network = await appClient.sendCommand("getPipeNetwork", { name: args.networkName }) as PipeNetworkDetail;
         const partsListName = args.partsList ?? network.partsList;
-        if (!partsListName) throw new Error("No parts list was provided and the pipe network does not expose one.");
+        if (!partsListName) throw invalidInput("No parts list was provided and the pipe network does not expose one.");
 
         const catalog = await appClient.sendCommand("listPipePartsCatalog", { partsList: partsListName }) as PartsCatalogResponse;
         const parts = catalog.partsLists.find((item) => item.name === partsListName)?.parts ?? [];
-        if (parts.length === 0) throw new Error(`Parts list '${partsListName}' does not contain any pipe parts.`);
+        if (parts.length === 0) throw invalidInput(`Parts list '${partsListName}' does not contain any pipe parts.`);
 
         const perPipeDesignFlows = (args.perPipeDesignFlows ?? []) as Array<z.infer<typeof PipeFlowSchema>>;
         const flowMap = new Map(perPipeDesignFlows.map((item) => [item.pipeName.toLowerCase(), item.designFlow]));
@@ -789,7 +799,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(async (appClient) => {
         const network = await appClient.sendCommand("getPipeNetwork", { name: args.networkName }) as PipeNetworkDetail;
         const alignmentName = args.alignmentName ?? network.referenceAlignment;
-        if (!alignmentName) throw new Error("The pipe network does not expose a reference alignment. Provide 'alignmentName' explicitly.");
+        if (!alignmentName) throw invalidInput("The pipe network does not expose a reference alignment. Provide 'alignmentName' explicitly.");
 
         const surfaceName = args.surfaceName ?? network.referenceSurface;
         const profileName = String(args.existingProfileName ?? args.surfaceProfileName ?? `EG_${alignmentName}`);
@@ -797,8 +807,8 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         const existingNames = new Set((profileList.profiles ?? []).map((profile) => profile.name.toLowerCase()));
 
         if (!existingNames.has(profileName.toLowerCase())) {
-          if (!args.createSurfaceProfileIfMissing) throw new Error(`Profile '${profileName}' does not exist and automatic creation is disabled.`);
-          if (!surfaceName) throw new Error("No surface was supplied or found on the pipe network, so the EG profile cannot be created.");
+          if (!args.createSurfaceProfileIfMissing) throw invalidInput(`Profile '${profileName}' does not exist and automatic creation is disabled.`);
+          if (!surfaceName) throw invalidInput("No surface was supplied or found on the pipe network, so the EG profile cannot be created.");
           await appClient.sendCommand("createProfileFromSurface", { alignmentName, profileName, surfaceName });
         }
 
@@ -1098,6 +1108,11 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         y: z.number().optional(),
         rimElevation: z.number().optional(),
         sumpDepth: z.number().optional(),
+        // add_pipe / add_structure take these as the new object's name too. Listed so the approval token's hash
+        // (taken over this shape) covers them: 2026-12-10, from the server audit, a token approved for MH-3 also
+        // made MH-9.
+        pipeName: z.string().optional(),
+        structureName: z.string().optional(),
       },
       supportedActions: ["create", "add_pipe", "add_structure"],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
@@ -1272,3 +1287,19 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
   ],
 };
+
+// size_network (with applyChanges, one resizePipeInNetwork per pipe) and automate_profile_view (the EG profile, then
+// the view) make several plugin writes in one call. 2026-12-10, from the server audit: when a later write was refused
+// (busy host, conflict) the answer said not_started although earlier ones were in the drawing; marked as the
+// multi-change workflows are (workflowDomain.ts, callOutcome.ts markStepsMayHaveRun).
+for (const name of ["size_network", "automate_profile_view"]) {
+  const action = PIPE_DOMAIN_DEFINITION.actions[name];
+  const run = action.execute;
+  action.execute = async (args) => {
+    try {
+      return await run(args);
+    } catch (error) {
+      throw markStepsMayHaveRun(error);
+    }
+  };
+}

@@ -699,6 +699,10 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         parameters: z.array(SkillParameterSchema).optional(),
       },
       supportedActions: ["skills_list", "skills_search", "skills_read", "skills_write", "skills_append_version_section", "skills_retire"],
+      // The action names a caller sends (resolveAction adds the prefix). 2026-12-10, from the server audit: without
+      // them the catalog listed skills_list, which civil3d_orchestrate sent as skills_skills_list. Same on the
+      // knowledge tools below, civil3d_script, civil3d_session and civil3d_slope_analysis.
+      operations: ["list", "search", "read", "write", "append_version_section", "retire"],
       resolveAction: (rawArgs) => {
         const action = `skills_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
@@ -719,6 +723,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         id: z.string().optional(),
       },
       supportedActions: ["preferences_list", "preferences_add", "preferences_update", "preferences_remove"],
+      operations: ["list", "add", "update", "remove"],
       resolveAction: (rawArgs) => {
         const action = `preferences_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
@@ -743,6 +748,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         id: z.string().optional(),
       },
       supportedActions: ["memory_record", "memory_search", "memory_remove"],
+      operations: ["record", "search", "remove"],
       resolveAction: (rawArgs) => {
         const action = `memory_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
@@ -819,6 +825,10 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "project_checks", "project_changes", "project_list", "project_link", "project_unlink", "project_add", "project_update", "project_remove", "project_files",
         "project_read", "project_lessons", "project_lesson_read", "project_lesson_write",
       ],
+      operations: [
+        "overview", "search", "file", "entity", "timeline", "locate", "latest", "checks", "changes", "list", "link", "unlink", "add", "update", "remove",
+        "files", "read", "lessons", "lesson_read", "lesson_write",
+      ],
       resolveAction: (rawArgs) => {
         const action = `project_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
@@ -844,6 +854,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         includeRetired: z.boolean().optional(),
       },
       supportedActions: ["practices_list", "practices_search", "practices_add", "practices_update", "practices_remove"],
+      operations: ["list", "search", "add", "update", "remove"],
       resolveAction: (rawArgs) => {
         const action = `practices_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
@@ -880,6 +891,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         changeItems: ChangeItemsSchema,
       },
       supportedActions: ["script_save", "script_list", "script_get", "script_run", "script_delete", "compile", "status", "api"],
+      operations: ["save", "list", "get", "run", "delete", "compile", "status", "api"],
       resolveAction: (rawArgs) => {
         const raw = String(rawArgs.action ?? "");
         const action = raw === "compile" || raw === "status" || raw === "api" ? raw : `script_${raw}`;

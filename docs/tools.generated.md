@@ -114,7 +114,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_sheet_view_create` | plan_production | — | createSheetView | no |
 | `civil3d_sheet_view_set_scale` | plan_production | — | setSheetViewScale | no |
 | `civil3d_health` | plugin | — | getCivil3DHealth | yes |
-| `civil3d_session` | plugin | session_list, session_use, session_unlock | unlockSession | yes |
+| `civil3d_session` | plugin | list, use, unlock | unlockSession | yes |
 | `civil3d_point` | point | list, get, create, list_groups, import, import_file, list_formats, delete, group_create, group_update, group_delete, export, transform | listCogoPoints, getCogoPoint, createCogoPoints, listPointGroups, importCogoPoints, importPointFile, listPointFileFormats, deleteCogoPoints, createPointGroup, updatePointGroup, deletePointGroup, exportCogoPoints, transformCogoPoints | no |
 | `civil3d_point_export` | point | — | exportCogoPoints | yes |
 | `civil3d_point_group_create` | point | — | createPointGroup | no |
@@ -160,13 +160,13 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_report` | report | list, page | — | yes |
 | `acad_command` | scripting | — | runAcadCommand | no |
 | `civil3d_execute` | scripting | — | executeCode | no |
-| `civil3d_memory` | scripting | memory_record, memory_search, memory_remove | — | yes |
-| `civil3d_practices` | scripting | practices_list, practices_search, practices_add, practices_update, practices_remove | — | yes |
-| `civil3d_preferences` | scripting | preferences_list, preferences_add, preferences_update, preferences_remove | — | yes |
-| `civil3d_project_notes` | scripting | project_overview, project_search, project_file, project_entity, project_timeline, project_locate, project_latest, project_checks, project_changes, project_list, project_link, project_unlink, project_add, project_update, project_remove, project_files, project_read, project_lessons, project_lesson_read, project_lesson_write | — | yes |
+| `civil3d_memory` | scripting | record, search, remove | — | yes |
+| `civil3d_practices` | scripting | list, search, add, update, remove | — | yes |
+| `civil3d_preferences` | scripting | list, add, update, remove | — | yes |
+| `civil3d_project_notes` | scripting | overview, search, file, entity, timeline, locate, latest, checks, changes, list, link, unlink, add, update, remove, files, read, lessons, lesson_read, lesson_write | — | yes |
 | `civil3d_query` | scripting | — | queryCode | yes |
-| `civil3d_script` | scripting | script_save, script_list, script_get, script_run, script_delete, compile, status, api | scriptSave, scriptList, scriptGet, scriptRun, scriptDelete, compileCode, getScriptingStatus, apiLookup | no |
-| `civil3d_skills` | scripting | skills_list, skills_search, skills_read, skills_write, skills_append_version_section, skills_retire | — | no |
+| `civil3d_script` | scripting | save, list, get, run, delete, compile, status, api | scriptSave, scriptList, scriptGet, scriptRun, scriptDelete, compileCode, getScriptingStatus, apiLookup | no |
+| `civil3d_skills` | scripting | list, search, read, write, append_version_section, retire | — | no |
 | `civil3d_section` | section | list_sample_lines, get_section_data, create_sample_lines, view_create, view_list, view_update_style, view_group_create, view_export | listSampleLineGroups, getSectionData, createSampleLines, createSectionViews, listSectionViews, updateSectionViewStyles, createSectionViewGroup, exportSectionData | no |
 | `civil3d_section_view_create` | section | — | createSectionViews | no |
 | `civil3d_section_view_export` | section | — | exportSectionData | no |
@@ -176,7 +176,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_sight_distance` | sight_distance | calculate, stopping_distance_check | calculateSightDistance, checkStoppingDistance | yes |
 | `civil3d_sight_distance_calculate` | sight_distance | — | calculateSightDistance | yes |
 | `civil3d_stopping_distance_check` | sight_distance | — | checkStoppingDistance | yes |
-| `civil3d_slope_analysis` | slope_analysis | — | calculateSlopeGeometry | yes |
+| `civil3d_slope_analysis` | slope_analysis | geometry_calculate | calculateSlopeGeometry | yes |
 | `civil3d_slope_geometry_calculate` | slope_analysis | — | calculateSlopeGeometry | yes |
 | `civil3d_label` | standards | list, add, list_styles | listLabels, addLabel, listLabelStyles | no |
 | `civil3d_qc_check_drawing_standards` | standards | — | qcCheckDrawingStandards | yes |

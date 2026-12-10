@@ -6,7 +6,7 @@
 // waits at most CIVIL3D_CONNECT_TIMEOUT ms (default 5000) to connect, sends one request and closes. The caller's abort
 // signal (requestContext.ts) destroys the socket and turns the failure into CIVIL3D.CANCELLED. No approval or
 // validation happens here: that is domainRuntime.ts's job before execute runs.
-import { ApplicationClientConnection, Civil3DRpcError } from "./SocketClient.js";
+import { ApplicationClientConnection, Civil3DRpcError, positiveIntFromEnv } from "./SocketClient.js";
 import { createLogger } from "./logger.js";
 import { currentAbortSignal } from "./requestContext.js";
 import { withOutcome } from "./callOutcome.js";
@@ -14,7 +14,9 @@ import { forgetGrant, resolveTarget } from "./sessionRegistry.js";
 
 const log = createLogger("ConnectionManager");
 
-const CONNECT_TIMEOUT_MS = parseInt(process.env.CIVIL3D_CONNECT_TIMEOUT ?? "5000", 10);
+// Checked as SocketClient.ts checks its timeouts (2026-12-10, from the server audit): parseInt made "5s" 5 ms and "abc"
+// or "0" about 1 ms, so every call failed "timed out" before connecting.
+const CONNECT_TIMEOUT_MS = positiveIntFromEnv("CIVIL3D_CONNECT_TIMEOUT", 5000);
 
 /** What a domain action sees: send a plugin method (a CommandDispatcher.cs name) with params, get its `result`. */
 export interface ApplicationCommandClient {

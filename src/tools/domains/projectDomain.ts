@@ -34,7 +34,9 @@ const DataShortcutObjectTypeSchema = z.enum([
 /** A data shortcut reference already in this drawing; `isSynced` false means its source has changed since. */
 const IncomingDataShortcutSchema = z.object({
   objectName: z.string(),
-  objectType: z.enum(["surface", "alignment", "profile", "pipe_network"]),
+  // pressure_network and corridor too (DataShortcutCommands.cs). 2026-12-10, from the server audit: the shorter list
+  // failed the whole data_shortcut_list on a drawing that references a corridor or a pressure network.
+  objectType: z.enum(["surface", "alignment", "profile", "pipe_network", "pressure_network", "corridor"]),
   sourceFilePath: z.string(),
   isSynced: z.boolean(),
   isValid: z.boolean(),

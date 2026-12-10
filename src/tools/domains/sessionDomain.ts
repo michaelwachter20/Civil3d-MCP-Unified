@@ -78,6 +78,9 @@ export const SESSION_DOMAIN_DEFINITION: DomainToolDefinition = {
         password: z.string().min(1).max(128).optional().describe("action=unlock: the password the user gave you for this session."),
       },
       supportedActions: ["session_list", "session_use", "session_unlock"],
+      // The names a caller sends, for the catalog and civil3d_orchestrate (2026-12-10, from the server audit: the
+      // catalog's session_list was sent as session_session_list).
+      operations: ["list", "use", "unlock"],
       resolveAction: (rawArgs) => {
         const action = `session_${String(rawArgs.action ?? "")}`;
         return { action, args: { ...rawArgs, action } };
