@@ -187,6 +187,22 @@ public static class CivilExecution
   }
 
   /// <summary>
+  /// Work that locks the document but keeps nothing (a script preview, view_image): in command context, marked as
+  /// keeping nothing. Under a lock outside command context Civil 3D still records a blank undo step that UndoGuard
+  /// never saw, so the AI's next undo spent a step on it and left one real change in place (seen live 2026-12-10: a
+  /// preview, then a view_image, between two changes). In command context the step is always there, once, and UndoGuard
+  /// counts and skips it, as for MeasureAsync.
+  /// </summary>
+  public static Task<T> ExecuteKeepingNothingAsync<T>(Func<Task<T>> action)
+  {
+    return ExecuteInCommandContextAsync(() =>
+    {
+      MarkRunKeptNothing();
+      return action();
+    });
+  }
+
+  /// <summary>
   /// Opens, creates or switches drawings through the host gate. With no drawing open (Civil 3D's Start tab) there is
   /// no document for a command context to run in: queued work never starts, so the request waited the whole idle wait
   /// and then said "a command has been running" (Jjo37/new-acad found it live). Then the action runs directly on the

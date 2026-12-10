@@ -5,7 +5,8 @@
 // with ScriptContext as its globals. Write runs: CivilExecution.ExecuteInCommandContextAsync (host gate, command
 // context), document lock, one transaction committed, wrapped in UNDO BEGIN/END so it is one undo step, view follows.
 // Read runs: CivilExecution.ExecuteReadOnlyAsync (host gate, main thread, no lock), and the transaction is always
-// aborted, so nothing the script did is kept. Any error or timeout aborts the transaction (nothing committed).
+// aborted, so nothing the script did is kept. Previews: CivilExecution.ExecuteKeepingNothingAsync (command context,
+// lock, transaction aborted; the blank undo step is counted and skipped by the AI's undo). Any error or timeout aborts the transaction (nothing committed).
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -199,13 +200,14 @@ internal static class ScriptEngine
     CompiledScript compiled, JsonObject? args, bool write, string description, ScriptRunSettings? settings = null)
   {
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
-    // A preview writes inside a transaction that is always aborted: it takes the read path (main thread, no command
-    // context, so no undo step) but locks the document, which writing to objects needs.
+    // A preview writes inside a transaction that is always aborted, under the document lock that writing to objects
+    // needs. It runs in command context, marked as keeping nothing: under a lock outside it Civil 3D still left a blank
+    // undo step UndoGuard didn't know of, and the AI's next undo stopped one change short (seen live 2026-12-10).
     var preview = write && settings?.Preview == true;
     var commits = write && !preview;
     Func<Func<Task<ScriptRunResult>>, Task<ScriptRunResult>> host = commits
       ? CivilExecution.ExecuteInCommandContextAsync
-      : CivilExecution.ExecuteReadOnlyAsync;
+      : preview ? CivilExecution.ExecuteKeepingNothingAsync : CivilExecution.ExecuteReadOnlyAsync;
     return host(async () =>
     {
       // Again once the run starts: the user may have lowered the level on the ribbon while it waited in the queue.

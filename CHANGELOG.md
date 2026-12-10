@@ -15,6 +15,9 @@
     (existing ground against a design surface, both sampled in the alignment's sample-line group) and gives Civil
     3D's cut and fill, with the areas at each sample line. Corridor shape materials aren't offered: Civil 3D 2027
     refused them through the API.
+  - **The AI's undo stopped one change short after a preview or a view image:** both left a blank undo step in
+    Civil 3D that the undo guard didn't know of. They now run in command context, where that step is counted and
+    skipped (seen live: undo 2 after a preview took back only one change).
   - **Corridor volumes were always empty for lists made through the API:** Civil 3D gives QTO totals only in a write
     context, so `corridor_volumes`, the CSV export and the cost estimate read them in a rolled-back one now; a list
     with no results says so instead of showing empty volumes.

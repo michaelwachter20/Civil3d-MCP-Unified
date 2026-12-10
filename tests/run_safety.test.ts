@@ -276,10 +276,12 @@ describe("a preview keeps nothing and needs no approval", () => {
     expect(isApprovalRequired(real)).toBe(true);
   });
 
-  it("runs a preview on the read path, rolled back, under the read-only rules except adding entities", () => {
+  it("runs a preview rolled back, keeping nothing, under the read-only rules except adding entities", () => {
     const engine = plugin("ScriptEngine.cs");
     expect(engine).toContain("var commits = write && !preview;");
-    expect(engine).toMatch(/host = commits\s*\?\s*CivilExecution\.ExecuteInCommandContextAsync\s*:\s*CivilExecution\.ExecuteReadOnlyAsync/);
+    // In command context, marked as keeping nothing (2026-12-10): under a lock outside it the preview left a blank undo
+    // step UndoGuard didn't know of, so the AI's next undo stopped one change short.
+    expect(engine).toMatch(/host = commits\s*\?\s*CivilExecution\.ExecuteInCommandContextAsync\s*:\s*preview \? CivilExecution\.ExecuteKeepingNothingAsync : CivilExecution\.ExecuteReadOnlyAsync/);
     const sandbox = plugin("ScriptSandbox.cs");
     expect(sandbox).toContain('ReadOnlyRules.Where(rule => rule.Reason != "adding entities")');
     const commands = plugin("ScriptCommands.cs");
@@ -328,7 +330,8 @@ describe("the AI can look at the drawing", () => {
     expect(code).toContain("PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting");
     expect(code).toContain('App.SetSystemVariable("BACKGROUNDPLOT", previousBackground);');
     expect(code).toContain("FileBoundary.DeleteTemporaryFile(path);");
-    expect(code).toContain("CivilExecution.ReadAsync");
+    // A measurement (command context, counted blank undo step), not a read under a lock (2026-12-10, see ScriptEngine).
+    expect(code).toContain("CivilExecution.MeasureAsync");
   });
 
   it("picks the picture size that gives the area the most pixels and crops the blank page (a landscape view got a portrait picture, and a 3:1 window a mostly empty page, live)", () => {

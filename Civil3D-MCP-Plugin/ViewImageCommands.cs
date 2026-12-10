@@ -2,8 +2,9 @@
 // screen, the drawing's extents or a window of the current tab, so the AI can look at its own work (label overlaps,
 // where things landed) instead of reasoning from coordinates alone. Plots through AutoCAD's own raster device
 // ("PublishToWeb PNG.pc3") with the same safeguards as PdfPublisher (refused while a plot runs, BACKGROUNDPLOT off and
-// restored). Runs on the read path (CivilExecution.ReadAsync: main thread, no command, no undo step) with the document
-// locked for the plot; changes no drawing object and doesn't switch tabs. The PNG is written to the plugin's own
+// restored). Runs as a measurement (CivilExecution.MeasureAsync: command context, document lock, transaction never
+// committed; its one blank undo step is counted by UndoGuard and skipped by the AI's undo); changes no drawing object
+// and doesn't switch tabs. The PNG is written to the plugin's own
 // temporary folder (FileBoundary), read back and deleted; the bytes go back as an image the MCP server hands to the AI.
 // Idea from nezolder/civil3d-mcp-roslyn (MIT, plot_view_image skill and ScriptImage.cs); written as a dedicated action.
 using System.Buffers.Binary;
@@ -50,7 +51,10 @@ public static class ViewImageCommands
     var window = area == "window" ? ReadWindow(parameters?["window"] as JsonObject) : (Extents2d?)null;
     var plotStyleTable = PluginRuntime.GetOptionalString(parameters, "plotStyleTable");
 
-    return CivilExecution.ReadAsync<object?>((document, civilDocument, database, transaction) =>
+    // MeasureAsync (command context, lock, transaction never committed): the plot under a lock left a blank undo step
+    // outside command context that UndoGuard didn't know of, so the AI's next undo stopped one change short (seen live
+    // 2026-12-10). There the step is counted and skipped.
+    return CivilExecution.MeasureAsync<object?>((document, civilDocument, database, transaction) =>
     {
       if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
       {

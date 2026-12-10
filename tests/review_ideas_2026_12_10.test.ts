@@ -98,3 +98,11 @@ describe("compute_materials", () => {
     expect(qty).toContain('error = "Civil 3D gave no results along the sample lines for this list:');
   });
 });
+
+describe("undo after a preview or a view image (found live)", () => {
+  it("runs both in command context, marked as keeping nothing, so the AI's undo skips their blank step", () => {
+    expect(plugin("CivilExecution.cs")).toMatch(/ExecuteKeepingNothingAsync<T>\(Func<Task<T>> action\)[\s\S]{0,120}MarkRunKeptNothing\(\);/);
+    expect(plugin("ScriptEngine.cs")).toContain("preview ? CivilExecution.ExecuteKeepingNothingAsync : CivilExecution.ExecuteReadOnlyAsync;");
+    expect(plugin("ViewImageCommands.cs")).toContain("return CivilExecution.MeasureAsync<object?>((document, civilDocument, database, transaction) =>");
+  });
+});
