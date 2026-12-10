@@ -268,6 +268,7 @@ const canonicalSurfaceInputShape = {
   ]),
   name: z.string().optional(),
   elevation: z.number().optional().describe("volume_to_elevation: the flat elevation the surface is compared with"),
+  inset: z.number().nonnegative().optional().describe("deviation_check with gridSpacing: how far inside both surfaces' extents the grid starts"),
   handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs; add_contours_from_objects: handles of contour polylines"),
   includeZero: z.boolean().optional().describe("add_contours_from_objects: also use objects at elevation 0 (left out by default: contours never given an elevation)"),
   handle: z.string().optional().describe("add_boundary_from_object: handle of a closed polyline, 3D polyline or feature line"),
@@ -380,7 +381,7 @@ const SurfaceSetAnalysisArgsSchema = z.object({
 /**
  * `deviation_check`: as-built versus design. Deviation = built minus design (positive above design) at each sample,
  * pass when |deviation| <= `tolerance` (drawing units). The built side is one of: `builtSurface` with `points`
- * [{x, y}]; `pointGroup` (each COGO point's own elevation; points are only read); `points` [{x, y, z}] (shots typed
+ * [{x, y}] or `gridSpacing` (a grid over where both surfaces are; `inset` from their edges, `boundary`); `pointGroup` (each COGO point's own elevation; points are only read); `points` [{x, y, z}] (shots typed
  * in). Samples outside a surface are counted as missing with the reason, never as 0.
  */
 const SurfaceDeviationCheckArgsSchema = z.object({
@@ -389,17 +390,23 @@ const SurfaceDeviationCheckArgsSchema = z.object({
   builtSurface: z.string().min(1).optional(),
   pointGroup: z.string().min(1).optional(),
   points: z.array(Point2DOr3DSchema).min(1).max(20000).optional(),
+  gridSpacing: z.number().positive().optional(),
+  inset: z.number().nonnegative().optional(),
+  boundary: z.array(Point2DSchema).min(3).optional(),
   tolerance: z.number().nonnegative(),
   worstCount: z.number().int().min(0).max(200).optional(),
 }).superRefine((value, ctx) => {
+  if (value.gridSpacing !== undefined && (value.builtSurface === undefined || value.points !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["gridSpacing"], message: "gridSpacing goes with builtSurface instead of points." });
+  }
   const ways = [value.builtSurface !== undefined, value.pointGroup !== undefined,
     value.builtSurface === undefined && value.pointGroup === undefined && value.points !== undefined].filter(Boolean).length;
   if (ways !== 1 || (value.pointGroup !== undefined && value.points !== undefined)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["builtSurface"],
       message: "Give the built side one way: builtSurface with points [{x, y}], or pointGroup, or points [{x, y, z}]." });
   }
-  if (value.builtSurface !== undefined && value.points === undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["points"], message: "builtSurface needs points [{x, y}] to compare at." });
+  if (value.builtSurface !== undefined && value.points === undefined && value.gridSpacing === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["points"], message: "builtSurface needs points [{x, y}] to compare at, or gridSpacing for a grid over where both surfaces are." });
   }
 });
 
@@ -1042,6 +1049,9 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
           builtSurface: args.builtSurface,
           pointGroup: args.pointGroup,
           points: args.points,
+          gridSpacing: args.gridSpacing,
+          inset: args.inset,
+          boundary: args.boundary,
           tolerance: args.tolerance,
           worstCount: args.worstCount,
         }),
@@ -1229,7 +1239,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "volume_to_elevation",

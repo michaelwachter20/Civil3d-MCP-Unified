@@ -372,7 +372,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_profile` | Lists, reads, samples, creates (from a surface or as a layout) and deletes profiles; PVIs one at a time or in a checked batch with vertical curves (`add_pvis`); grades, K-value check, profile views |
+| `civil3d_profile` | Lists, reads, samples, creates (from a surface or as a layout) and deletes profiles; PVIs one at a time or in a checked batch with vertical curves (`add_pvis`); grades, K-value check, as-built vs design comparison (`compare`), profile views |
 | `civil3d_profile_report` | Structured profile report with station/elevation sampling |
 | `civil3d_profile_get_elevation` | Elevation and grade at a station |
 | `civil3d_profile_add_pvi` | Adds a PVI to a layout profile |
@@ -425,7 +425,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check (at points or on a grid) |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -514,7 +514,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe` | Gravity and pressure networks: read, create, add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views |
+| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views |
 | `civil3d_pipe_catalog` | Parts lists and part names |
 | `civil3d_pipe_network` | Reads networks, pipes and structures; interference check |
 | `civil3d_pipe_network_edit` | Creates networks, adds pipes and structures |

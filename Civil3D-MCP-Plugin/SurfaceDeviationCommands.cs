@@ -18,7 +18,9 @@ public static class SurfaceDeviationCommands
   /// <summary>
   /// surfaceDeviationCheck (read only): deviation = built minus design (positive above design) at each sample, against
   /// <c>tolerance</c> (required, drawing units, inclusive). <c>designSurface</c> (required) is the design; the built
-  /// side is exactly one of <c>builtSurface</c> with <c>points</c> [{x, y}], <c>pointGroup</c> (each COGO point's own
+  /// side is exactly one of <c>builtSurface</c> with <c>points</c> [{x, y}] or with <c>gridSpacing</c> (a grid over where
+  /// both surfaces are, optional <c>inset</c> from their extents' edges and <c>boundary</c> [{x, y}]; grid points off
+  /// either surface are left out and counted, not reported missing), <c>pointGroup</c> (each COGO point's own
   /// elevation), or <c>points</c> [{x, y, z}] (survey shots typed in). A sample outside a surface, or one Civil 3D
   /// can't read, is counted as missing with the reason, never as 0. Returns the counts, min / max / mean, mean absolute
   /// error, RMSE, standard deviation, whether every sample passed (null when some couldn't be paired) and the
@@ -33,6 +35,20 @@ public static class SurfaceDeviationCommands
     var points = PluginRuntime.GetParameter(parameters, "points") as JsonArray;
     var tolerance = PluginRuntime.GetRequiredDouble(parameters, "tolerance");
     var worstCount = PluginRuntime.GetOptionalInt(parameters, "worstCount") ?? 20;
+    var gridSpacing = PluginRuntime.GetOptionalDouble(parameters, "gridSpacing");
+    var inset = PluginRuntime.GetOptionalDouble(parameters, "inset") ?? 0;
+    var boundary = PluginRuntime.GetParameter(parameters, "boundary") is JsonArray boundaryNode
+      ? ReadPoints(boundaryNode, needZ: false).Select(point => (point.X, point.Y)).ToList()
+      : null;
+    if (gridSpacing.HasValue && (builtName == null || points != null))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "gridSpacing goes with builtSurface instead of points: the grid is where both surfaces are compared.");
+    }
+
+    if (gridSpacing is <= 0 || inset < 0 || boundary is { Count: < 3 })
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "gridSpacing must be above 0, inset 0 or more, and boundary at least 3 points {x, y}.");
+    }
     if (!double.IsFinite(tolerance) || tolerance < 0)
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "tolerance must be a distance of 0 or more, in drawing units.");
@@ -48,9 +64,9 @@ public static class SurfaceDeviationCommands
         "Give the built side one way: builtSurface with points [{x, y}], or pointGroup, or points [{x, y, z}] (survey shots).");
     }
 
-    if (builtName != null && points == null)
+    if (builtName != null && points == null && gridSpacing == null)
     {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "builtSurface needs points [{x, y}] where the two surfaces are compared.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "builtSurface needs points [{x, y}] where the two surfaces are compared, or gridSpacing for a grid over where both are.");
     }
 
     if (builtName != null && string.Equals(builtName, designName, StringComparison.OrdinalIgnoreCase))
@@ -88,6 +104,25 @@ public static class SurfaceDeviationCommands
         }
       }
 
+      Dictionary<string, object?>? grid = null;
+      if (built != null && gridSpacing.HasValue)
+      {
+        (double, double, double, double) Extents(CivilSurface surface)
+        {
+          var general = surface.GetGeneralProperties();
+          return (general.MinimumCoordinateX, general.MinimumCoordinateY, general.MaximumCoordinateX, general.MaximumCoordinateY);
+        }
+
+        var (cells, reason) = DeviationMath.Grid(Extents(design), Extents(built), gridSpacing.Value, inset, boundary, MaxSamples);
+        if (cells == null)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No grid: {reason}.");
+        }
+
+        shots = cells.Select((cell, index) => ((index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), cell.X, cell.Y, (double?)null)).ToList();
+        grid = new Dictionary<string, object?> { ["spacing"] = gridSpacing.Value, ["inset"] = inset, ["boundary"] = boundary != null, ["gridPoints"] = cells.Count };
+      }
+
       if (shots.Count > MaxSamples)
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{shots.Count} samples is over the {MaxSamples} this check takes at once.");
@@ -113,6 +148,16 @@ public static class SurfaceDeviationCommands
         samples.Add(new DeviationSample(label, x, y, designZ, builtZ, why.Length == 0 ? null : why));
       }
 
+      // On a grid, points off either surface (holes, ragged outlines) aren't samples: they are left out and counted.
+      if (grid != null)
+      {
+        grid["offSurface"] = samples.RemoveAll(sample => !sample.Deviation.HasValue);
+        if (samples.Count == 0)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "No grid point is on both surfaces: check the boundary, inset and gridSpacing.");
+        }
+      }
+
       var summary = DeviationMath.Summarize(samples, tolerance, Math.Clamp(worstCount, 0, 200));
       var missing = samples.Where(sample => !sample.Deviation.HasValue).Take(20)
         .Select(sample => new Dictionary<string, object?> { ["label"] = sample.Label, ["x"] = sample.X, ["y"] = sample.Y, ["reason"] = sample.MissingReason })
@@ -121,6 +166,7 @@ public static class SurfaceDeviationCommands
       {
         ["designSurface"] = design.Name,
         ["built"] = built != null ? $"surface {built.Name}" : groupName != null ? $"point group {groupName}" : "points given",
+        ["grid"] = grid,
         ["convention"] = "deviation = built minus design (positive = above design); a sample passes when |deviation| <= tolerance",
         ["tolerance"] = tolerance,
         ["requested"] = summary.Requested,

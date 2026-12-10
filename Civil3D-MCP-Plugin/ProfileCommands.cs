@@ -1,6 +1,6 @@
 // Basic profile handlers for civil3d_profile (src/tools/domains/profileDomain.ts) and pipeDomain.ts's
 // automate_profile_view.
-// JSON-RPC methods: listProfiles, getProfile, getProfileElevation, sampleProfileElevations (reads,
+// JSON-RPC methods: listProfiles, getProfile, getProfileElevation, sampleProfileElevations, compareProfiles (reads,
 // CivilExecution.ReadAsync: main thread, no undo step); createProfileFromSurface, createLayoutProfile, deleteProfile
 // (writes, CivilExecution.WriteAsync: command context, document lock, one transaction, one undo step).
 // Alignments, profiles and surfaces are found by name through CivilObjectUtils (CIVIL3D.OBJECT_NOT_FOUND when
@@ -186,6 +186,110 @@ public static class ProfileCommands
         ["samples"] = samples,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["stationNote"] = AlignmentCommands.RawStationNote(alignment),
+      };
+    });
+  }
+
+  /// <summary>Most stations one compareProfiles call checks.</summary>
+  private const int MaxCompareSamples = 20_000;
+
+  /// <summary>
+  /// compareProfiles (read only): an as-built profile against the design profile of the same alignment, station by
+  /// station. Deviation = as-built minus design (positive above design) every <c>interval</c> (required) over the
+  /// stations both profiles cover (or <c>startStation</c>..<c>endStation</c> inside them), against <c>tolerance</c>
+  /// (required, inclusive), with the statistics of the surface as-built check (DeviationMath: min, max, mean, mean
+  /// absolute error, RMSE, standard deviation, pass/fail and the <c>worstCount</c> worst, default 20). Idea from
+  /// xuantinhnbs-rgb/civil3d-mcp (MIT), written for this plugin (2026-12-10). <c>alignmentName</c>,
+  /// <c>designProfile</c>, <c>asBuiltProfile</c> required; CIVIL3D.INVALID_INPUT for the same profile twice, no
+  /// overlap, a bad interval or more than 20,000 stations; CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment or profile.
+  /// </summary>
+  public static Task<object?> CompareProfilesAsync(JsonObject? parameters)
+  {
+    var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
+    var designName = PluginRuntime.GetRequiredString(parameters, "designProfile");
+    var builtName = PluginRuntime.GetRequiredString(parameters, "asBuiltProfile");
+    var interval = PluginRuntime.GetRequiredDouble(parameters, "interval");
+    var tolerance = PluginRuntime.GetRequiredDouble(parameters, "tolerance");
+    var startStation = PluginRuntime.GetOptionalDouble(parameters, "startStation");
+    var endStation = PluginRuntime.GetOptionalDouble(parameters, "endStation");
+    var worstCount = PluginRuntime.GetOptionalInt(parameters, "worstCount") ?? 20;
+    if (!(interval > 0) || double.IsInfinity(interval) || !double.IsFinite(tolerance) || tolerance < 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "interval must be above 0 and tolerance 0 or more (drawing units).");
+    }
+
+    if (string.Equals(designName, builtName, StringComparison.OrdinalIgnoreCase))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "designProfile and asBuiltProfile must be two different profiles.");
+    }
+
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var design = CivilObjectUtils.FindProfileByName(alignment, transaction, designName, OpenMode.ForRead);
+      var built = CivilObjectUtils.FindProfileByName(alignment, transaction, builtName, OpenMode.ForRead);
+      if (design.PVIs.Count == 0 || built.PVIs.Count == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{(design.PVIs.Count == 0 ? design.Name : built.Name)}' has no PVIs, so it has no elevations to compare.");
+      }
+
+      var from = Math.Max(Math.Max(design.StartingStation, built.StartingStation), startStation ?? double.MinValue);
+      var to = Math.Min(Math.Min(design.EndingStation, built.EndingStation), endStation ?? double.MaxValue);
+      if (to <= from)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"The profiles don't share stations there: '{design.Name}' runs {design.StartingStation:0.##} to {design.EndingStation:0.##}, '{built.Name}' {built.StartingStation:0.##} to {built.EndingStation:0.##}.");
+      }
+
+      if ((to - from) / interval > MaxCompareSamples)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"An interval of {interval} gives more than {MaxCompareSamples:N0} stations from {from:0.##} to {to:0.##}; use a larger one.");
+      }
+
+      var samples = new List<DeviationSample>();
+      foreach (var station in StationMath.IntervalStations(from, to, interval))
+      {
+        double? designZ = null, builtZ = null;
+        string? why = null;
+        try { designZ = design.ElevationAt(station); } catch (Exception) { why = $"no elevation on {design.Name}"; }
+        try { builtZ = built.ElevationAt(station); } catch (Exception) { why = (why == null ? string.Empty : why + "; ") + $"no elevation on {built.Name}"; }
+        samples.Add(new DeviationSample(station.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), station, 0, designZ, builtZ, why));
+      }
+
+      var summary = DeviationMath.Summarize(samples, tolerance, Math.Clamp(worstCount, 0, 200));
+      return new Dictionary<string, object?>
+      {
+        ["alignmentName"] = alignment.Name,
+        ["designProfile"] = design.Name,
+        ["asBuiltProfile"] = built.Name,
+        ["startStation"] = from,
+        ["endStation"] = to,
+        ["interval"] = interval,
+        ["convention"] = "deviation = as-built minus design (positive = above design); a station passes when |deviation| <= tolerance",
+        ["tolerance"] = tolerance,
+        ["requested"] = summary.Requested,
+        ["paired"] = summary.Paired,
+        ["missing"] = summary.Missing,
+        ["passed"] = summary.Passed,
+        ["failed"] = summary.Failed,
+        ["allWithinTolerance"] = summary.AllWithinTolerance,
+        ["minimum"] = summary.Minimum,
+        ["maximum"] = summary.Maximum,
+        ["mean"] = summary.Mean,
+        ["meanAbsoluteError"] = summary.MeanAbsolute,
+        ["rmse"] = summary.Rmse,
+        ["standardDeviation"] = summary.StandardDeviation,
+        ["worst"] = summary.Worst.Select(sample => new Dictionary<string, object?>
+        {
+          ["station"] = sample.X,
+          ["design"] = sample.Design,
+          ["asBuilt"] = sample.Built,
+          ["deviation"] = sample.Deviation,
+          ["withinTolerance"] = Math.Abs(sample.Deviation!.Value) <= tolerance,
+        }).ToList(),
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = AlignmentCommands.RawStationNote(alignment),
+        ["note"] = "Statistics describe these stations only; they say nothing about the profiles between them.",
       };
     });
   }

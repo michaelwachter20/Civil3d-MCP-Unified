@@ -1,7 +1,7 @@
 // Pressure pipe networks (water, force mains): list, inspect, create, delete, assign a parts list, add pipes,
 // fittings and appurtenances, swap a pipe's size, and export a network's parts as JSON data.
 // JSON-RPC methods (CommandDispatcher.cs): listPressureNetworks, getPressureNetworkInfo, createPressureNetwork,
-// deletePressureNetwork, assignPressurePartsList, setPressureNetworkCover, validatePressureNetwork,
+// buildPressureNetwork (a new network and all its pipes in one transaction), deletePressureNetwork, assignPressurePartsList, setPressureNetworkCover, validatePressureNetwork,
 // exportPressureNetwork, connectPressureNetworks, addPressurePipe, getPressurePipeProperties, resizePressurePipe,
 // addPressureFitting, getPressureFittingProperties, addPressureAppurtenance. All are the *_pressure_* actions of
 // civil3d_pipe (src/tools/domains/pipeDomain.ts), plus civil3d_pressure_* alias tools when aliases are enabled.
@@ -334,6 +334,119 @@ public static class PressureNetworkCommands
         ["networkName"] = networkName,
         ["pipe"] = ToPressurePipeData(pipe),
         ["added"] = true,
+      };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // buildPressureNetwork
+  // -------------------------------------------------------------------------
+
+  /// <summary>Most pipes one buildPressureNetwork call adds (a bigger network goes in several calls).</summary>
+  private const int MaxBuildPipes = 500;
+
+  /// <summary>
+  /// Creates pressure network <c>name</c> (required, new) with parts list <c>partsList</c> (required), optional
+  /// <c>layer</c>, <c>referenceSurface</c> and <c>referenceAlignment</c>, and adds every pipe of <c>pipes</c> (1 to 500
+  /// rows of <c>{startPoint, endPoint, partName, diameter?}</c>) in one transaction: one approval, one undo step, and a
+  /// row that fails leaves nothing behind (the reviewed server committed the rows before a failure; idea from
+  /// DaniGhosy/civil3d-mcp, 2026-12-10). Every row is checked before anything is created and a bad one is named by
+  /// its number. Pipes that meet at a point aren't joined (AddLinePipe doesn't connect them): fittings or Civil 3D's
+  /// Connect do that. Returns name, handle, partsList, pipeCount, pipes (each pipe's data) and created.
+  /// CIVIL3D.INVALID_INPUT for a bad row, CIVIL3D.CONFLICT for a name in use, CIVIL3D.OBJECT_NOT_FOUND for an unknown
+  /// parts list, part, surface or alignment.
+  /// </summary>
+  public static Task<object?> BuildPressureNetworkAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var partsListName = PluginRuntime.GetRequiredString(parameters, "partsList");
+    if (PluginRuntime.GetParameter(parameters, "pipes") is not JsonArray rows || rows.Count == 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "pipes is required: a list of {startPoint {x,y,z}, endPoint {x,y,z}, partName, diameter?}.");
+    }
+
+    if (rows.Count > MaxBuildPipes)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"pipes has {rows.Count} rows; one call takes at most {MaxBuildPipes}. Build the network in parts: this call, then add_pressure_pipe for the rest.");
+    }
+
+    // Every row is read and checked first: nothing is created when one is wrong.
+    var pipes = new List<(string Part, Point3d Start, Point3d End, double? Diameter)>();
+    for (var index = 0; index < rows.Count; index++)
+    {
+      var row = rows[index] as JsonObject
+        ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"pipes row {index + 1} isn't an object. Nothing was created.");
+      string Fail(string what) => $"pipes row {index + 1}: {what}. Nothing was created.";
+      var part = PluginRuntime.GetOptionalString(row, "partName");
+      if (string.IsNullOrWhiteSpace(part)) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", Fail("partName is required"));
+      Point3d start, end;
+      try
+      {
+        start = ReadPoint(row, "startPoint") ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", Fail("startPoint {x, y, z} is required"));
+        end = ReadPoint(row, "endPoint") ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", Fail("endPoint {x, y, z} is required"));
+      }
+      catch (JsonRpcDispatchException exception) when (!exception.Message.StartsWith("pipes row", StringComparison.Ordinal))
+      {
+        throw new JsonRpcDispatchException(exception.Code, Fail(exception.Message.TrimEnd('.')));
+      }
+
+      if (start.IsEqualTo(end)) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", Fail("startPoint and endPoint are the same, and a pipe needs a length"));
+      pipes.Add((part!, start, end, PluginRuntime.GetOptionalDouble(row, "diameter")));
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      foreach (var existingId in GetPressureNetworkIds(civilDoc))
+      {
+        if (string.Equals(CivilObjectUtils.GetName(transaction.GetObject(existingId, OpenMode.ForRead)), name, StringComparison.OrdinalIgnoreCase))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A pressure network named '{name}' is already in this drawing; pick another name. Nothing was created.");
+        }
+      }
+
+      var network = CivilObjectUtils.GetRequiredObject<PressurePipeNetwork>(transaction, CreatePressureNetwork(database, name), OpenMode.ForWrite);
+      var layer = PluginRuntime.GetOptionalString(parameters, "layer");
+      if (!string.IsNullOrWhiteSpace(layer)) network.Layer = layer;
+      network.PartsListId = FindPressurePartsListId(civilDoc, transaction, partsListName);
+      var referenceSurface = PluginRuntime.GetOptionalString(parameters, "referenceSurface");
+      if (!string.IsNullOrWhiteSpace(referenceSurface))
+      {
+        network.ReferenceSurfaceId = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, referenceSurface!, OpenMode.ForRead).ObjectId;
+      }
+
+      var referenceAlignment = PluginRuntime.GetOptionalString(parameters, "referenceAlignment");
+      if (!string.IsNullOrWhiteSpace(referenceAlignment))
+      {
+        network.ReferenceAlignmentId = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, referenceAlignment!).ObjectId;
+      }
+
+      var added = new List<Dictionary<string, object?>>();
+      for (var index = 0; index < pipes.Count; index++)
+      {
+        var (part, start, end, diameter) = pipes[index];
+        ObjectId pipeId;
+        try
+        {
+          pipeId = AddPressurePipeToNetwork(network, transaction, part, start, end, diameter);
+        }
+        catch (JsonRpcDispatchException exception)
+        {
+          // Thrown inside the transaction, so nothing is committed; the message names the row.
+          throw new JsonRpcDispatchException(exception.Code, $"pipes row {index + 1}: {exception.Message.TrimEnd('.')}. Nothing was created.");
+        }
+
+        added.Add(ToPressurePipeData(CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, pipeId, OpenMode.ForRead)));
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["name"] = CivilObjectUtils.GetName(network) ?? name,
+        ["handle"] = CivilObjectUtils.GetHandle(network),
+        ["partsList"] = partsListName,
+        ["pipeCount"] = added.Count,
+        ["pipes"] = added,
+        ["created"] = true,
+        ["note"] = "Pipes that meet at a point aren't joined: add fittings (add_pressure_fitting) or use Civil 3D's Connect.",
       };
     });
   }
@@ -747,7 +860,12 @@ public static class PressureNetworkCommands
       ["material"] = GetAnyString(pipe, "Material", "PartFamilyName", "PartDescription") ?? string.Empty,
       ["startPoint"] = sp.HasValue ? new Dictionary<string, object?> { ["x"] = sp.Value.X, ["y"] = sp.Value.Y, ["z"] = sp.Value.Z } : null,
       ["endPoint"] = ep.HasValue ? new Dictionary<string, object?> { ["x"] = ep.Value.X, ["y"] = ep.Value.Y, ["z"] = ep.Value.Z } : null,
-      ["coverDepth"] = GetAnyDouble(pipe, "CoverDepth", "Cover", "MinCover"),
+      // Civil 3D 2027's pressure pipe has MinimumCover and MaximumCover (read-only, worked out from its reference
+      // surface); the names read before (CoverDepth, Cover, MinCover) don't exist there, so cover was always null
+      // (review of DaniGhosy/civil3d-mcp, 2026-12-10). coverDepth stays, as the least cover.
+      ["coverDepth"] = GetAnyDouble(pipe, "MinimumCover", "CoverDepth", "Cover", "MinCover"),
+      ["minimumCover"] = GetAnyDouble(pipe, "MinimumCover"),
+      ["maximumCover"] = GetAnyDouble(pipe, "MaximumCover"),
     };
   }
 

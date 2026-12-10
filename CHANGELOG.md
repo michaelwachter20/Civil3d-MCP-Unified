@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **From the reviews of DaniGhosy/civil3d-mcp and xuantinhnbs-rgb/civil3d-mcp (MIT; ideas taken, nothing copied):**
+  - **Pressure pipe cover works on Civil 3D 2027.** It was read from names 2027 doesn't have, so it was always empty;
+    pipe data now gives `minimumCover` and `maximumCover` (and `coverDepth`, the least).
+  - **`build_pressure_network`:** a pressure network and all its pipes in one call: one approval, one undo step, every
+    row checked first, and nothing left behind if a row fails.
+  - **`deviation_check` can compare two surfaces on a grid** (`gridSpacing`, optional `inset` and `boundary`) instead of
+    a list of points; grid points off either surface are left out and counted.
+  - **`civil3d_profile` `compare`:** an as-built profile against the design profile, station by station, with
+    tolerance, RMSE and the worst stations.
+
 - **From the reviews of five more servers (Lisson87, KevinGriffin-new, hmertkaramann, lianzheduohuanxi,
   antonhofstader; ideas taken, nothing copied):**
   - **A sheet viewport made without a centre goes in the middle of the sheet.** It used to go at paper 0,0, the corner

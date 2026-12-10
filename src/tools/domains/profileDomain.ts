@@ -144,6 +144,19 @@ const ProfileSampleElevationsArgsSchema = z.object({
   endStation: z.number().optional(),
 });
 
+/** `compare`: an as-built profile against the design profile of one alignment, station by station (read only). */
+const ProfileCompareArgsSchema = z.object({
+  action: z.literal("compare"),
+  alignmentName: z.string().min(1),
+  designProfile: z.string().min(1),
+  asBuiltProfile: z.string().min(1),
+  interval: z.number().positive(),
+  tolerance: z.number().nonnegative(),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
+  worstCount: z.number().int().min(0).max(200).optional(),
+});
+
 const ProfileCreateFromSurfaceArgsSchema = z.object({
   action: z.literal("create_from_surface"),
   alignmentName: z.string(),
@@ -264,6 +277,7 @@ const canonicalProfileInputShape = {
     "get",
     "get_elevation",
     "sample_elevations",
+    "compare",
     "create_from_surface",
     "create_layout",
     "delete",
@@ -278,6 +292,10 @@ const canonicalProfileInputShape = {
     "view_band_set",
   ]),
   alignmentName: z.string().optional(),
+  designProfile: z.string().optional().describe("compare: the design profile"),
+  asBuiltProfile: z.string().optional().describe("compare: the as-built profile (deviation = as-built minus design)"),
+  tolerance: z.number().nonnegative().optional().describe("compare: largest deviation that passes, drawing units"),
+  worstCount: z.number().int().min(0).max(200).optional(),
   profileName: z.string().optional(),
   profileViewName: z.string().optional(),
   station: z.number().optional(),
@@ -372,6 +390,28 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           alignmentName: args.alignmentName,
           profileName: args.profileName,
           station: args.station,
+        }),
+      ),
+    },
+    // Read-only: compareProfiles (both profiles sampled at the same stations; DeviationMath statistics).
+    compare: {
+      action: "compare",
+      inputSchema: ProfileCompareArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["compareProfiles"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("compareProfiles", {
+          alignmentName: args.alignmentName,
+          designProfile: args.designProfile,
+          asBuiltProfile: args.asBuiltProfile,
+          interval: args.interval,
+          tolerance: args.tolerance,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          worstCount: args.worstCount,
         }),
       ),
     },
@@ -681,13 +721,14 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile",
       displayName: "Civil 3D Profile",
-      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool.",
+      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool. compare checks an as-built profile against the design profile station by station (as-built minus design, tolerance, RMSE, worst stations).",
       inputShape: canonicalProfileInputShape,
       supportedActions: [
         "list",
         "get",
         "get_elevation",
         "sample_elevations",
+        "compare",
         "create_from_surface",
         "create_layout",
         "delete",

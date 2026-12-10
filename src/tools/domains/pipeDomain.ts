@@ -75,6 +75,7 @@ const canonicalPipeInputShape = {
     "list_pressure_networks",
     "get_pressure_network",
     "create_pressure_network",
+    "build_pressure_network",
     "delete_pressure_network",
     "assign_pressure_parts_list",
     "set_pressure_cover",
@@ -142,6 +143,12 @@ const canonicalPipeInputShape = {
   position: OptionalPoint3DSchema.optional(),
   rotation: z.number().optional(),
   onPipeName: z.string().optional(),
+  pipes: z.array(z.object({
+    startPoint: Point3DSchema,
+    endPoint: Point3DSchema,
+    partName: z.string().min(1),
+    diameter: z.number().positive().optional(),
+  })).optional().describe("build_pressure_network: every pipe of the new network, {startPoint, endPoint, partName, diameter?} (1-500)"),
 };
 
 const PipeListArgsSchema = z.object({ action: z.literal("list") });
@@ -288,6 +295,24 @@ const PipeCreatePressureNetworkArgsSchema = z.object({
   layer: z.string().optional(),
   referenceAlignment: z.string().optional(),
   referenceSurface: z.string().optional(),
+});
+/**
+ * `build_pressure_network`: a new network and all its pipes in one call (one approval, one undo step; a failing row
+ * leaves nothing behind). Pipes that meet aren't joined: fittings or Civil 3D's Connect do that.
+ */
+const PipeBuildPressureNetworkArgsSchema = z.object({
+  action: z.literal("build_pressure_network"),
+  name: z.string().min(1),
+  partsList: z.string().min(1),
+  layer: z.string().optional(),
+  referenceAlignment: z.string().optional(),
+  referenceSurface: z.string().optional(),
+  pipes: z.array(z.object({
+    startPoint: Point3DSchema,
+    endPoint: Point3DSchema,
+    partName: z.string().min(1),
+    diameter: z.number().positive().optional(),
+  })).min(1).max(500),
 });
 const PipeDeletePressureNetworkArgsSchema = z.object({ action: z.literal("delete_pressure_network"), name: z.string() });
 const PipeAssignPressurePartsListArgsSchema = z.object({
@@ -907,6 +932,24 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         sourceNetwork: args.sourceNetwork,
       })),
     },
+    // One transaction: the network and every pipe, or nothing (buildPressureNetwork checks every row first).
+    build_pressure_network: {
+      action: "build_pressure_network",
+      inputSchema: PipeBuildPressureNetworkArgsSchema,
+      responseSchema: GenericPipeResponseSchema,
+      capabilities: ["create"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["buildPressureNetwork"],
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("buildPressureNetwork", {
+        name: args.name,
+        partsList: args.partsList,
+        layer: args.layer,
+        referenceAlignment: args.referenceAlignment,
+        referenceSurface: args.referenceSurface,
+        pipes: args.pipes,
+      })),
+    },
     add_pressure_pipe: {
       action: "add_pressure_pipe",
       inputSchema: PipeAddPressurePipeArgsSchema,
@@ -1001,12 +1044,12 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end.",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
         "catalog_list", "calculate_hgl", "hydraulic_analysis", "get_structure_properties", "size_network", "automate_profile_view",
-        "list_pressure_networks", "get_pressure_network", "create_pressure_network", "delete_pressure_network",
+        "list_pressure_networks", "get_pressure_network", "create_pressure_network", "build_pressure_network", "delete_pressure_network",
         "assign_pressure_parts_list", "set_pressure_cover", "validate_pressure_network", "export_pressure_network",
         "connect_pressure_networks", "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
         "add_pressure_fitting", "get_pressure_fitting_properties", "add_pressure_appurtenance",

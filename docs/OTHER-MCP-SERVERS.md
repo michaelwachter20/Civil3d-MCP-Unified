@@ -332,14 +332,57 @@ approves, test, commit, then delete the clone.
   files, edits) in order.
 - **Not better:** COM from outside the process (no permissions, no idle wait, slow, not on 2027), writes without a
   transaction or undo mark, COGO points made and deleted without asking, its read tools.
+### DaniGhosy/civil3d-mcp-civil3d-mcp - done 2026-12-10
+
+- <https://github.com/DaniGhosy/civil3d-mcp-civil3d-mcp>, MIT ("Copyright (c) 2025 lisiting01"; package.json says
+  ISC), reviewed at commit 10b1900 (2026-10-04, Civil 3D 2025-2026). Nothing was copied. A descendant of
+  Sacred-G/Civil3D-mcp (our own starting point) that adds a bulk pressure network import from a JSON file, a Toolspace
+  settings reader/writer, view frame and match line reads, and plan-reading tools.
+- **Fixed in ours:** pressure pipe cover was read from names Civil 3D 2027 doesn't have, so it was always null; it now
+  reads MinimumCover / MaximumCover (`minimumCover`, `maximumCover`; `coverDepth` is the least). New
+  `build_pressure_network`: a network and all its pipes in one call, every row checked first, one transaction (theirs
+  commits partial results).
+- **Not taken yet:** a view frame and match line read with station ranges and gaps; joining pipes at shared points
+  in the builder.
+- **Not better:** their pressure code (our older base, before our fixes), partial commits with an error file, sheet
+  sets by reflection, the settings writer, an environment switch that turns approvals off, the OCR tools.
+
+### xuantinhnbs-rgb/civil3d-mcp - done 2026-12-10
+
+- <https://github.com/xuantinhnbs-rgb/civil3d-mcp>, MIT ("Copyright (c) 2026 Xuân Tình"), reviewed at commit ca2f6a3
+  (2026-09-19, Civil 3D 2026). Nothing was copied. Python MCP server, 58 tools, driving Civil 3D from outside through
+  COM for as-built research with CSV / Markdown reports.
+- **Fixed in ours:** `deviation_check` compares two surfaces on a grid over where both are (`gridSpacing`, `inset`,
+  `boundary`; points off either surface are left out and counted; DeviationMath.Grid, harness-tested); new
+  civil3d_profile `compare`: an as-built profile against the design, station by station, with the same statistics.
+- **Not taken yet:** structural-layer quantities from the corridor's own shapes by average end area; check shots read
+  from a file; several tolerances and the 95th percentile in deviation answers.
+- **Not better:** COM from outside the process, retrying a whole tool (writes included) after a busy error, a confirm
+  flag instead of approvals, launching Civil 3D, CSV written to any path.
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-12. Found 2026-12-03 in HorizunGroup's benchmark (licenses not checked yet): DaniGhosy/civil3d-mcp-civil3d-mcp (typed
-    pressure catalogs and part creation, sheet production), xuantinhnbs-rgb/civil3d-mcp (COM geometry extraction,
-    as-built, check-point and profile reports, corridor shape quantities)
+Found 2026-12-10 by a second search ("civil3d", "civil 3d", "c3d", "autocad" with mcp, claude, ai agent, llm,
+copilot; names, descriptions, topics and READMEs). Civil 3D first, most promising first; licenses as GitHub reports
+them, to be checked:
+
+13. ADN-DevTech/acad-api-skill (MIT) - Autodesk's developer support team: AI skills for building AutoCAD, Civil 3D and
+    Plant 3D .NET 10 plugins
+14. Ligorote72/civil3d-mcp (MIT) - Civil 3D 2025-2027, 64 tools, LiDAR DEM / contour / control-point checks
+15. hellojessieluo-svg/civil3dfactory (Apache-2.0) - Civil 3D toolkit for AI agents: corridors, sections, quantities,
+    plotted sheets
+16. datatodecisions2026/civil3d-mcp (no license) - Civil 3D 2027 plugin and MCP bridge, cross sections with cut/fill
+17. rafaelcruzmartins/mcp-civil3d-2027 (no license), andyluu98/vn-civil3d-mcp (MIT),
+    ajayabnave-ctrl/AJ_Civil_3D_MCP_AI (MIT), beka-tchigladze/Civil3D-AI-CoPilot (no license),
+    hebackus/c3d-api-plugin (no license, Civil 3D API skills for Claude Code)
+18. Smaller or older Civil 3D ones, if time allows: Andy-rba30/civil3d-mcp, lpochettino-gis/CIVIL3D-MCP,
+    7pka111223-jpg/C3D, kmezacivil-byte/civil3d-mcp, hjlrosales/Civil3D_MCP, SantosSjba/mcp-to-c3d,
+    zymorel/autocad-mcp-community, Aaradhya-Dev-Tamrakar/autocad-mcp, peakoshi/civil3d-ai-starter (dev loop),
+    phamduybill2005-creator/CH-M-I-M-AGENT (agent benchmark), solomonkalema/civil3d-vehicle-tracking-mcp
+19. AutoCAD-only, for their safety design: mohdyus1990-source/autocad-mcp ("only with your approval, on your screen"),
+    woodystory/cad-mcp-for-autocad, capskov/cad-agent-foundation, meococ/765T-Forge (C# server + AutoCAD 2026 plugin)
 
 Not on the list on purpose: Sacred-G/Civil3D-mcp and barbosaihan/civil3d-mcp (already merged into this repository),
 forks, release-only or empty repositories, and CAD tools other than AutoCAD/Civil 3D.

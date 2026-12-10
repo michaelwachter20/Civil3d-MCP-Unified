@@ -66,4 +66,70 @@ internal static class DeviationMath
       samples.Count == paired.Count ? passed == paired.Count : null,
       paired.OrderByDescending(sample => Math.Abs(sample.Deviation!.Value)).Take(Math.Max(0, worstCount)).ToList());
   }
+
+  /// <summary>
+  /// Grid points to compare two surfaces at: cell centres every <paramref name="spacing"/> over the rectangle where
+  /// both surfaces' extents overlap, pulled in by <paramref name="inset"/> on every side (their ragged edges), and inside
+  /// <paramref name="boundary"/> when given (at least three points). Null with a reason when the extents don't overlap
+  /// or the grid would have more than <paramref name="maxPoints"/> points. Idea from xuantinhnbs-rgb/civil3d-mcp (MIT),
+  /// written for this plugin (2026-12-10).
+  /// </summary>
+  public static (List<(double X, double Y)>? Points, string? Reason) Grid(
+    (double MinX, double MinY, double MaxX, double MaxY) first,
+    (double MinX, double MinY, double MaxX, double MaxY) second,
+    double spacing, double inset, IReadOnlyList<(double X, double Y)>? boundary, int maxPoints)
+  {
+    var minX = Math.Max(first.MinX, second.MinX) + inset;
+    var minY = Math.Max(first.MinY, second.MinY) + inset;
+    var maxX = Math.Min(first.MaxX, second.MaxX) - inset;
+    var maxY = Math.Min(first.MaxY, second.MaxY) - inset;
+    if (boundary is { Count: >= 3 })
+    {
+      minX = Math.Max(minX, boundary.Min(point => point.X));
+      minY = Math.Max(minY, boundary.Min(point => point.Y));
+      maxX = Math.Min(maxX, boundary.Max(point => point.X));
+      maxY = Math.Min(maxY, boundary.Max(point => point.Y));
+    }
+
+    if (maxX <= minX || maxY <= minY)
+    {
+      return (null, "the two surfaces' extents don't overlap there (after the inset and boundary)");
+    }
+
+    var columns = (long)Math.Ceiling((maxX - minX) / spacing);
+    var rows = (long)Math.Ceiling((maxY - minY) / spacing);
+    if (columns * rows > maxPoints)
+    {
+      return (null, $"a grid every {spacing} over {maxX - minX:0.##} x {maxY - minY:0.##} has {columns * rows} points, over the {maxPoints} one check takes: give a larger gridSpacing");
+    }
+
+    var points = new List<(double X, double Y)>((int)(columns * rows));
+    for (var row = 0; row < rows; row++)
+    {
+      for (var column = 0; column < columns; column++)
+      {
+        var x = minX + (column + 0.5) * spacing;
+        var y = minY + (row + 0.5) * spacing;
+        if (x > maxX || y > maxY) continue;
+        if (boundary is { Count: >= 3 } && !Inside(boundary, x, y)) continue;
+        points.Add((x, y));
+      }
+    }
+
+    return (points, null);
+  }
+
+  /// <summary>Whether (x, y) is inside the polygon (even-odd rule; a point on an edge may fall either way).</summary>
+  public static bool Inside(IReadOnlyList<(double X, double Y)> polygon, double x, double y)
+  {
+    var inside = false;
+    for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+    {
+      var (xi, yi) = polygon[i];
+      var (xj, yj) = polygon[j];
+      if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+
+    return inside;
+  }
 }

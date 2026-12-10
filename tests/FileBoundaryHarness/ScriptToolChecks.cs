@@ -23,6 +23,7 @@ internal static class ScriptToolChecks
     BackupCopyKeepsTimeAndNeverReplaces(testRoot);
     AcadCommandsAreGuarded();
     DeviationStatisticsAreExact();
+    DeviationGridIsRight();
     VerificationVerdictsAreHonest();
     CurveFitIsChecked();
     GeoreferenceFactorsAreRight();
@@ -98,6 +99,24 @@ internal static class ScriptToolChecks
     Assert(!VerificationCheck.Text("rename", "Road", "ROAD", exactCase: true).Verified, "A case-only rename needs exact case.");
     var answer = VerificationVerdict.ToAnswer(partial);
     Assert((int)answer["failed"]! == 1 && Equals(answer["status"], "partial"), "The answer block is wrong.");
+  }
+
+  /// <summary>The grid a surface-to-surface check samples (DeviationMath.Grid): cell centres over the overlap of both
+  /// extents, pulled in by the inset, inside the boundary, refused when too many or when nothing overlaps.</summary>
+  private static void DeviationGridIsRight()
+  {
+    var (points, reason) = DeviationMath.Grid((0, 0, 100, 100), (50, 0, 150, 100), 10, 0, null, 20000);
+    Assert(points is { Count: 50 } && reason == null, "Overlap 50 x 100 every 10 should give 5 x 10 = 50 points.");
+    Assert(points!.All(p => p.X > 50 && p.X < 100), "Grid points must lie in the overlap.");
+    var (inset, _) = DeviationMath.Grid((0, 0, 100, 100), (0, 0, 100, 100), 10, 10, null, 20000);
+    Assert(inset is { Count: 64 }, "An inset of 10 on 100 x 100 every 10 leaves 8 x 8 = 64 points.");
+    var triangle = new List<(double, double)> { (0, 0), (100, 0), (0, 100) };
+    var (inTriangle, _) = DeviationMath.Grid((0, 0, 100, 100), (0, 0, 100, 100), 10, 0, triangle, 20000);
+    Assert(inTriangle is { Count: > 40 and < 60 } && inTriangle.All(p => p.X + p.Y < 100), "A triangle boundary keeps about half the grid, all inside it.");
+    var (none, apart) = DeviationMath.Grid((0, 0, 10, 10), (20, 20, 30, 30), 1, 0, null, 20000);
+    Assert(none == null && apart!.Contains("don't overlap"), "Surfaces apart give no grid and say why.");
+    var (tooMany, why) = DeviationMath.Grid((0, 0, 1000, 1000), (0, 0, 1000, 1000), 1, 0, null, 20000);
+    Assert(tooMany == null && why!.Contains("larger gridSpacing"), "Too many points are refused with advice.");
   }
 
   /// <summary>Known answers for the as-built check (DeviationMath): a constant +0.05 offset gives mean and RMSE 0.05
