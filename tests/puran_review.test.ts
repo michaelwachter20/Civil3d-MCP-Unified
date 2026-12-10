@@ -52,12 +52,12 @@ describe("PDF publishing says which paper each page went on", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
     expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });');
     expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
-    expect(publisher).toContain("if (fit != null)");
+    expect(publisher).toContain("if (fit != null && !scale.FitToPaper)");
     const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
     expect(paperMath).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
     expect(paperMath).toContain('"the whole sheet is on it, with blank paper around it"');
     // No paper of the sheet's size: the smallest one it fits on (a 32x24 sheet on 36x24), before 11x17.
-    expect(publisher).toContain("if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);");
+    expect(publisher).toContain("if (SmallestHolding(media, layoutSizeMm, settings.PlotPaperUnits != PlotPaperUnit.Millimeters) is { } holding) return (holding, true);");
     expect(publisher.indexOf("SmallestHolding(media, layoutSizeMm)")).toBeLessThan(publisher.indexOf('name.Contains("ANSI_B"'));
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
@@ -95,5 +95,21 @@ describe("every published PDF is checked for sheet size and scale", () => {
     const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
     expect(paperMath).not.toMatch(/Autodesk\./);
     expect(read("tests", "FileBoundaryHarness", "Program.cs")).toContain("PaperMathChecks.Run();");
+  });
+});
+
+describe("sheets on different papers, and a PDF Civil 3D still holds", () => {
+  it("checks every sheet's paper before plotting, refusing a mix, and reads the PDF back shared", () => {
+    const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
+    // Seen live 2026-12-10: Letter and Arch D sheets in one PDF failed at BeginPage (eInvalidPlotInfo).
+    const check = publisher.indexOf("var byPaper = planned.GroupBy(sheet => sheet.Paper).ToList();");
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(publisher.indexOf("using var engine = PlotFactory.CreatePublishEngine();"));
+    expect(publisher).toContain("one PDF from Civil 3D holds one paper size");
+    expect(publisher).toContain("can''t be plotted to PDF".replace("''", "'"));
+    // A plain read failed while Civil 3D still held the file.
+    expect(publisher).toContain("FileShare.ReadWrite | FileShare.Delete");
+    // A sheet set to Fit to paper gets the scaling warning only.
+    expect(publisher).toContain("if (fit != null && !scale.FitToPaper)");
   });
 });

@@ -66,6 +66,32 @@ internal static class PdfPublisher
     App.SetSystemVariable("BACKGROUNDPLOT", 0);
     try
     {
+      // Every sheet's paper is chosen and its settings checked before anything plots. The plot engine takes one paper
+      // per PDF: a page on another paper failed at BeginPage with eInvalidPlotInfo, naming no sheet, and left the
+      // unfinished PDF open in Civil 3D (seen live 2026-12-10: Letter and Arch D sheets in one PDF).
+      var planned = new List<(string Layout, string Paper)>();
+      foreach (var name in layoutNames)
+      {
+        PluginRuntime.SetOperationStage($"checking sheet {planned.Count + 1} of {layoutNames.Count}");
+        try
+        {
+          planned.Add((name, PlotInfoFor(manager, transaction, name, paperSize, plotStyleTable).Paper));
+        }
+        catch (Autodesk.AutoCAD.Runtime.Exception exception)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Layout '{name}' can't be plotted to PDF: {exception.Message}. Check its Page Setup. Nothing was plotted.");
+        }
+      }
+
+      var byPaper = planned.GroupBy(sheet => sheet.Paper).ToList();
+      if (byPaper.Count > 1)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          "These sheets go on different papers, and one PDF from Civil 3D holds one paper size: "
+          + string.Join("; ", byPaper.Select(group => $"{group.Key}: {string.Join(", ", group.Select(sheet => sheet.Layout))}"))
+          + ". Publish each paper size to its own PDF, or give paperSize to put them all on one paper. Nothing was plotted.");
+      }
+
       using var engine = PlotFactory.CreatePublishEngine();
       engine.BeginPlot(null, null);
       for (var index = 0; index < layoutNames.Count; index++)
@@ -79,6 +105,7 @@ internal static class PdfPublisher
         // layout's own size, and one not at 1:1 isn't full size: either way the scale bars are off (2026-12-10).
         if (scale.FitToPaper && fit != null)
         {
+          // Scaled to the other paper: only this warning, not also the fit one below (which would call it whole).
           warnings.Add($"Layout '{layoutNames[index]}' is set to Fit to paper, so on '{paper}' it is scaled, not full size: scale bars and drawing scales on it don't measure true. Set its plot scale to 1:1 in Page Setup, or publish with paperSize of its own size.");
         }
         else if (!scale.FitToPaper && scale.Ratio is { } ratio && Math.Abs(ratio - 1) > 1e-6)
@@ -89,7 +116,7 @@ internal static class PdfPublisher
         // Neither the layout's own paper nor one of its size is on the PDF device (a page setup for an office plotter
         // with a size the device lacks): it went on 11x17 or the device's first paper. Said, not refused (2026-12-10,
         // from puran-water/autocad-mcp's review).
-        if (fit != null)
+        if (fit != null && !scale.FitToPaper)
         {
           warnings.Add($"Layout '{layoutNames[index]}' is set up for {(string.IsNullOrEmpty(layoutPaper) ? "no paper" : $"paper '{layoutPaper}'")}, and {PdfDevice} has no paper of that size, so it went on '{paper}': {fit}. Check the PDF, or publish again with paperSize (e.g. ANSI_D).");
         }
@@ -214,7 +241,11 @@ internal static class PdfPublisher
     string text;
     try
     {
-      text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(path));
+      // Shared read: Civil 3D can still hold the file it just wrote (a plain read failed, seen live 2026-12-10).
+      using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+      using var buffer = new MemoryStream();
+      stream.CopyTo(buffer);
+      text = System.Text.Encoding.Latin1.GetString(buffer.ToArray());
     }
     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
     {
@@ -274,7 +305,7 @@ internal static class PdfPublisher
 
     if (media.FirstOrDefault(name => name == layoutMedia) is { } own) return (own, false);
     if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);
-    if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);
+    if (SmallestHolding(media, layoutSizeMm, settings.PlotPaperUnits != PlotPaperUnit.Millimeters) is { } holding) return (holding, true);
     return (media.FirstOrDefault(name => name.Contains("ANSI_B", StringComparison.Ordinal) && name.Contains("17.00_x_11.00", StringComparison.Ordinal))
       ?? media.First(), true);
   }

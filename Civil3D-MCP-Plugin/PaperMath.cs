@@ -83,11 +83,19 @@ internal static class PaperMath
     || (Math.Abs(a.Width - b.Height) <= 1 && Math.Abs(a.Height - b.Width) <= 1);
 
   /// <summary>The smallest device paper the whole sheet fits on, the same way round first, then turned; of equal size,
-  /// a full-bleed one (no margins, so a sheet as tall as the paper isn't trimmed). Null when none is big enough or
-  /// the layout's size isn't known.</summary>
-  internal static string? SmallestHolding(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  /// a full-bleed one (no margins, so a sheet as tall as the paper isn't trimmed). Papers in the sheet's own units
+  /// (inches, or mm with <paramref name="inches"/> false) come first: an Arch E2 sheet went on metric ISO B1 when
+  /// ARCH E1 also held it (seen live 2026-12-10). Null when none is big enough or the layout's size isn't known.</summary>
+  internal static string? SmallestHolding(IReadOnlyList<string> media, (double Width, double Height) sizeMm, bool inches = true)
   {
     if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
+    var unit = inches ? "_Inches)" : "_MM)";
+    var ownUnits = media.Where(name => name.EndsWith(unit, StringComparison.OrdinalIgnoreCase)).ToList();
+    return SmallestOf(ownUnits, sizeMm) ?? SmallestOf(media, sizeMm);
+  }
+
+  private static string? SmallestOf(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  {
     var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null)
       .Select(item => (item.name, width: item.size!.Value.Width, height: item.size.Value.Height)).ToList();
     string? Smallest(Func<(string name, double width, double height), bool> fits) => sized.Where(fits)

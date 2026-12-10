@@ -14,6 +14,10 @@
     `fit to paper`) and its size read back from the finished PDF (`pdfPageInches`). A sheet set to Fit to paper that
     went on another paper, a sheet not plotted at 1:1, a page that isn't its paper's size, or a PDF with a different
     page count gives a warning, so a report's scale bars can be trusted.
+  - **Sheets on different paper sizes are refused before anything plots**, with each paper and its sheets listed:
+    one PDF from Civil 3D holds one paper size, and a Letter and an Arch D sheet together failed halfway with
+    `eInvalidPlotInfo`, naming no sheet and leaving the unfinished PDF open. A sheet whose Page Setup can't plot is
+    named. A fallback paper is in the sheet's own units first (Arch E2 goes on ARCH E1, not ISO B1).
   - **A call that ends after the server stopped waiting is remembered**: `civil3d_health` shows the last five as
     `finishedAfterCallerLeft` (completed, error or cancelled), so after "outcome unknown" the AI can tell whether a
     long change went in instead of guessing.

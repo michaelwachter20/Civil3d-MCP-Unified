@@ -15,7 +15,8 @@ public static class PaperMathChecks
     "ANSI_B_(17.00_x_11.00_Inches)", "ANSI_D_(22.00_x_34.00_Inches)", "ANSI_D_(34.00_x_22.00_Inches)",
     "ANSI_full_bleed_D_(34.00_x_22.00_Inches)", "ARCH_D_(24.00_x_36.00_Inches)", "ARCH_D_(36.00_x_24.00_Inches)",
     "ARCH_expand_D_(36.00_x_24.00_Inches)", "ARCH_full_bleed_D_(24.00_x_36.00_Inches)",
-    "ARCH_full_bleed_D_(36.00_x_24.00_Inches)", "ISO_A1_(841.00_x_594.00_MM)",
+    "ARCH_full_bleed_D_(36.00_x_24.00_Inches)", "ISO_A1_(841.00_x_594.00_MM)", "ARCH_E1_(30.00_x_42.00_Inches)",
+    "ARCH_full_bleed_E1_(30.00_x_42.00_Inches)", "ISO_full_bleed_B1_(707.00_x_1000.00_MM)",
   };
 
   private static (double, double) Inches(double width, double height) => (width * 25.4, height * 25.4);
@@ -52,6 +53,9 @@ public static class PaperMathChecks
     Assert(PaperMath.SmallestHolding(Media, Inches(30, 20)) == "ANSI_full_bleed_D_(34.00_x_22.00_Inches)", "30 x 20 on 34 x 22.");
     Assert(PaperMath.SmallestHolding(Media, Inches(60, 40)) == null, "Nothing holds 60 x 40 here.");
     Assert(PaperMath.SmallestHolding(Media, (0, 0)) == null, "An unknown size chooses nothing.");
+    // Seen live 2026-12-10: an Arch E2 sheet (26 x 38) went on metric ISO B1; an inch sheet takes an inch paper first.
+    Assert(PaperMath.SmallestHolding(Media, Inches(26, 38)) == "ARCH_full_bleed_E1_(30.00_x_42.00_Inches)", "Arch E2 on ARCH E1, not ISO B1.");
+    Assert(PaperMath.SmallestHolding(Media, Inches(26, 38), inches: false) == "ISO_full_bleed_B1_(707.00_x_1000.00_MM)", "A mm sheet takes the mm paper.");
   }
 
   private static void CheckFitAndScale()
