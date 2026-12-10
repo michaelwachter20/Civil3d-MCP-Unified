@@ -105,7 +105,9 @@ describe("sheets on different papers, and a PDF Civil 3D still holds", () => {
     const check = publisher.indexOf("var byPaper = planned.GroupBy(sheet => sheet.Paper).ToList();");
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(publisher.indexOf("using var engine = PlotFactory.CreatePublishEngine();"));
-    expect(publisher).toContain("one PDF from Civil 3D holds one paper size");
+    expect(publisher).toContain("one PDF from Civil 3D holds one paper and one rotation");
+    // Seen live 2026-12-10: the same paper rotated 90 degrees on one layout and 0 on another failed too.
+    expect(publisher).toContain('planned.Add((name, setup.Rotation == PlotRotation.Degrees000 ? setup.Paper : $"{setup.Paper} rotated {RotationDegrees(setup.Rotation)} degrees"));');
     expect(publisher).toContain("can''t be plotted to PDF".replace("''", "'"));
     // A plain read failed while Civil 3D still held the file.
     expect(publisher).toContain("FileShare.ReadWrite | FileShare.Delete");
@@ -119,7 +121,7 @@ describe("a paper named in part, and a paper smaller than the sheet", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
     // Seen live 2026-12-10: "ARCH_D" put upright plotter sheets (no size in their paper names) on sideways ARCH D.
     expect(publisher).toContain("?? (layoutSizeMm.Width > 0 && layoutSizeMm.Height > 0 ? layoutSizeMm.Width >= layoutSizeMm.Height : true);");
-    expect(publisher).toContain("give paperSize as one full paper name (e.g. {byPaper[0].Key})");
+    expect(publisher).toContain("give paperSize as one full paper name (e.g. {byPaper[0].Key.Split(' ')[0]})");
     // Fit is set whenever the paper isn't the sheet's size, asked for or not.
     expect(publisher).toContain("ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper))");
     expect(publisher).toContain('if (fit != null && !fallback && !scale.FitToPaper && fit.Contains("cut off", StringComparison.Ordinal))');

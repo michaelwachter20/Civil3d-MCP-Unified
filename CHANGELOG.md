@@ -14,8 +14,8 @@
     `fit to paper`) and its size read back from the finished PDF (`pdfPageInches`). A sheet set to Fit to paper that
     went on another paper, a sheet not plotted at 1:1, a page that isn't its paper's size, or a PDF with a different
     page count gives a warning, so a report's scale bars can be trusted.
-  - **Sheets on different paper sizes are refused before anything plots**, with each paper and its sheets listed:
-    one PDF from Civil 3D holds one paper size, and a Letter and an Arch D sheet together failed halfway with
+  - **Sheets on different paper sizes or plot rotations are refused before anything plots**, with each group listed:
+    one PDF from Civil 3D holds one paper and one rotation, and a Letter and an Arch D sheet (or one rotated 90° next to one at 0°) together failed halfway with
     `eInvalidPlotInfo`, naming no sheet and leaving the unfinished PDF open. A sheet whose Page Setup can't plot is
     named. A fallback paper is in the sheet's own units first (Arch E2 goes on an inch paper, not ISO B1). A paper
     named in part (`ARCH_D`) is taken the sheet's own way round, from its size when its paper name doesn't say; a

@@ -67,15 +67,17 @@ internal static class PdfPublisher
     try
     {
       // Every sheet's paper is chosen and its settings checked before anything plots. The plot engine takes one paper
-      // per PDF: a page on another paper failed at BeginPage with eInvalidPlotInfo, naming no sheet, and left the
-      // unfinished PDF open in Civil 3D (seen live 2026-12-10: Letter and Arch D sheets in one PDF).
+      // and one plot rotation per PDF: a page on another paper, or the same paper turned another way (a layout plotted
+      // at 90 degrees next to one at 0), failed at BeginPage with eInvalidPlotInfo, naming no sheet, and left the
+      // unfinished PDF open in Civil 3D (seen live 2026-12-10). Scale and Fit to paper may differ.
       var planned = new List<(string Layout, string Paper)>();
       foreach (var name in layoutNames)
       {
         PluginRuntime.SetOperationStage($"checking sheet {planned.Count + 1} of {layoutNames.Count}");
         try
         {
-          planned.Add((name, PlotInfoFor(manager, transaction, name, paperSize, plotStyleTable).Paper));
+          var setup = PlotInfoFor(manager, transaction, name, paperSize, plotStyleTable);
+          planned.Add((name, setup.Rotation == PlotRotation.Degrees000 ? setup.Paper : $"{setup.Paper} rotated {RotationDegrees(setup.Rotation)} degrees"));
         }
         catch (Autodesk.AutoCAD.Runtime.Exception exception)
         {
@@ -87,9 +89,9 @@ internal static class PdfPublisher
       if (byPaper.Count > 1)
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-          "These sheets go on different papers, and one PDF from Civil 3D holds one paper size: "
+          "These sheets go on different papers or are rotated differently in their Page Setups, and one PDF from Civil 3D holds one paper and one rotation: "
           + string.Join("; ", byPaper.Select(group => $"{group.Key}: {string.Join(", ", group.Select(sheet => sheet.Layout))}"))
-          + $". Publish each paper size to its own PDF, or give paperSize as one full paper name (e.g. {byPaper[0].Key}) to put them all on it. Nothing was plotted.");
+          + $". Publish each group to its own PDF; for different papers you can also give paperSize as one full paper name (e.g. {byPaper[0].Key.Split(' ')[0]}), but a different rotation needs its own PDF (or the same rotation in Page Setup). Nothing was plotted.");
       }
 
       using var engine = PlotFactory.CreatePublishEngine();
@@ -98,7 +100,7 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var (info, paper, layoutPaper, fit, scale, fallback) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        var (info, paper, layoutPaper, fit, scale, fallback, _) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
         pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });
         papers.Add(paper);
         // The layout's own plot scale is used. A sheet set to Fit to paper is scaled whenever its paper isn't the
@@ -194,7 +196,7 @@ internal static class PdfPublisher
   /// layout. Also returns the paper chosen, the layout's own paper, and, when neither it nor one of its size was on the
   /// device, how the page fits the paper it went on when that isn't the sheet's own size (null when it is), the
   /// layout's plot scale, and whether the paper was a fallback (no paper of the sheet's size, none asked for).</summary>
-  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale, bool Fallback) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale, bool Fallback, PlotRotation Rotation) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
@@ -220,8 +222,17 @@ internal static class PdfPublisher
     // Fit is set whenever the paper isn't the sheet's size, asked for or not: a Fit to paper sheet on any other size is
     // scaled, and a sheet bigger than an asked-for paper is cut off (2026-12-10).
     var ownSize = MediaSizeMm(paper) is { } paperMm && SameSize(layoutSize, paperMm);
-    return (info, paper, layout.CanonicalMediaName ?? string.Empty, ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper)), ScaleOf(layout), fallback);
+    return (info, paper, layout.CanonicalMediaName ?? string.Empty, ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper)), ScaleOf(layout), fallback, layout.PlotRotation);
   }
+
+  /// <summary>A plot rotation in degrees (0, 90, 180, 270).</summary>
+  private static int RotationDegrees(PlotRotation rotation) => rotation switch
+  {
+    PlotRotation.Degrees090 => 90,
+    PlotRotation.Degrees180 => 180,
+    PlotRotation.Degrees270 => 270,
+    _ => 0,
+  };
 
   /// <summary>A layout's plot scale from its Page Setup: Fit to paper, or paper units per drawing unit (1 is 1:1).</summary>
   internal sealed record PlotScale(bool FitToPaper, double? Ratio, string Text);
