@@ -10,6 +10,7 @@
 // Details per action below.
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
+import { markStepsMayHaveRun } from "../../utils/callOutcome.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 import { PIPE_DOMAIN_DEFINITION } from "./pipeDomain.js";
 import { SURFACE_DOMAIN_DEFINITION } from "./surfaceDomain.js";
@@ -1129,3 +1130,28 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
   ],
 };
+
+// Workflows that make more than one change in one call: when Civil 3D refuses a later step, the earlier ones are
+// already in the drawing, so the error says failed (its advice: finished steps stay) and never not_started ("nothing
+// ran"), which would invite a resend that repeats them (callOutcome.ts markStepsMayHaveRun).
+const WORKFLOWS_WITH_SEVERAL_CHANGES = [
+  "data_shortcut_publish_sync",
+  "data_shortcut_reference_sync",
+  "project_startup",
+  "project_reference_setup",
+  "feature_line_to_grading",
+  "pipe_network_design",
+  "qc_fix_and_verify",
+  "survey_import_adjust_figures",
+];
+for (const name of WORKFLOWS_WITH_SEVERAL_CHANGES) {
+  const action = WORKFLOW_DOMAIN_DEFINITION.actions[name];
+  const run = action.execute;
+  action.execute = async (args) => {
+    try {
+      return await run(args);
+    } catch (error) {
+      throw markStepsMayHaveRun(error);
+    }
+  };
+}

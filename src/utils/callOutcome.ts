@@ -78,6 +78,20 @@ export function outcomeOfExecuteError(error: unknown, sent: boolean | undefined 
 }
 
 /**
+ * For a workflow that makes several changes in one call: an error Civil 3D answered with (it has a code) and that has
+ * no outcome yet becomes failed, never not_started, because the steps before the failing one may already be in the
+ * drawing. Seen in review: project_startup made the template drawing, then its save was refused (CIVIL3D.CONFLICT,
+ * file exists) and the AI was told nothing ran. Errors without a code after sending stay unknown, and errors raised
+ * before anything was sent stay not_started. From the review of puran-water/autocad-mcp (MIT), 2026-12-10.
+ */
+export function markStepsMayHaveRun<T>(error: T, sent: boolean | undefined = requestSent()): T {
+  if (sent !== true || outcomeOf(error) !== undefined) return error;
+  const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : undefined;
+  if (typeof code !== "string" || code === "CIVIL3D.CANCELLED") return error;
+  return withOutcome(error, "failed");
+}
+
+/**
  * The sentence added to an error message for an action that can change the drawing or files, saying what to do next.
  * Undefined for not_started (the message itself says why), so read-only calls aren't cluttered.
  */
