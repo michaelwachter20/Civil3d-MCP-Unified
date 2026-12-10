@@ -478,17 +478,73 @@ approves, test, commit, then delete the clone.
   untouched drawing where every state check must fail.
 - **Not better:** COM from outside the process, raw commands and LISP, hot reload.
 
+### mohdyus1990-source/autocad-mcp - done 2026-12-10
+
+- <https://github.com/mohdyus1990-source/autocad-mcp>, MIT ("Copyright (c) 2026 Mohd Yusuf"), reviewed at commit
+  0eaad1b (2026-12-08, tested on AutoCAD 2021). Nothing was copied. One Python file (about 50 KB) driving plain AutoCAD
+  from outside through COM, plus a LISP file of user-only commands (MCPALLOW, MCPPAUSE, MCPPRIVATE, MCPSTATUS) and a
+  ribbon. About 20 tools: reads, dry runs, and fixed drafting step types (no raw commands, no LISP). Every write waits for
+  a Windows message box in AutoCAD (No is the default) that the AI can't answer; `preview_and_approve` draws the
+  change, shows erased objects in red, zooms to it and asks Keep or Undo.
+- **Not taken yet:** a user-chosen "ask me on screen before each change" setting: a window in Civil 3D (like
+  PointCreationGate) for every AI write, or a Keep / Undo window after it, since our approval token is requested by
+  the AI itself; a privacy switch on the ribbon (no view pictures, text values hidden in answers); allowing the AI per
+  drawing (MCPALLOW binds one saved drawing by path and FINGERGUID, single use).
+- **Not better:** COM from outside the process, session expiry and idle timeout, flag files as switches, a backup
+  copy before every write (ours is `backup: true` on request), checking layer and extents of each object again before
+  applying (our approval fingerprint counts the user's edits), its drafting step types.
+
+### woodystory/cad-mcp-for-autocad - done 2026-12-10
+
+- <https://github.com/woodystory/cad-mcp-for-autocad>, Apache-2.0 (no NOTICE), reviewed at commit 6376e01 (2026-12-10,
+  v1.0.1, AutoCAD 2025-2027). Nothing was copied. C# MCP server (.NET 8) over a named pipe to a bridge inside
+  AutoCAD, 56 tools of plain AutoCAD, 187 tests.
+- **Not better:** its pipe (no ACL and no token in PipeTransportServer.cs; ours has session keys and an optional
+  password), target binding and the JOB_TIMEOUT / EXECUTION_TIMEOUT split (our `outcome` and the active-drawing check
+  in CivilExecution), a read-only policy flag (our AI Permissions), "per-handle rollback" (BatchExecutor.cs only
+  points the AI to UNDO; nothing reads the stored handles), its bootstrap (BridgeTrust.cs adds the whole
+  ApplicationPlugins folder and its subfolders to TRUSTEDPATHS in every profile, which lets any DLL there load).
+
+### capskov/cad-agent-foundation - done 2026-12-10
+
+- <https://github.com/capskov/cad-agent-foundation>, Apache-2.0 (its own additions and a modified copy of
+  bimwright/dwg-mcp, kept under Apache-2.0 with notices; earlier material MIT), reviewed at commit 50b4de7
+  (2026-12-09, 1.2.0-beta.3, AutoCAD 2026). Nothing was copied. A Python CLI and MCP layer over a pinned
+  bimwright/dwg-mcp host (reviewed above): working copies instead of the source drawing, requests stored before they
+  are sent and looked up after an unclear answer, fresh object digests before edits, save checked on disk.
+- **Not better:** working copies of every drawing, digests on every edit (our approval fingerprint counts the user's
+  edits), its request journal and fences (our `outcome` and `finishedAfterCallerLeft`), save_copy only from a saved
+  drawing (ours copies what is open, as asked), a self-signed certificate for its own DLLs.
+
+### meococ/765T-Forge - done 2026-12-10
+
+- <https://github.com/meococ/765T-Forge>, MIT ("Copyright (c) 2026 765T"), reviewed at commit 2784d08 (2026-12-09,
+  AutoCAD 2021-2026). Code may be reused with that copyright line and the MIT notice; nothing was copied. C# MCP
+  server over a named pipe (current-user ACL plus a shared token) to a plugin; 125 typed tools for issue sets
+  (inspect, fix, preflight, publish, verify), about 19 shown by default.
+- **Not taken yet:** checking an undo after it ran (Forge.Shared/UndoVerifier.cs: the AI's step records the handles it
+  added, erased and changed and the system variables it touched; after U the added ones must be gone, the erased ones
+  back and the variables as before, else MREDO and the step is marked dirty; ours queues UNDO and answers before it
+  runs); MCP elicitation for a confirmation the user answers in the chat app (ForgeToolRunner.cs,
+  ForgeElicitationGate: only for overwrite / discard / bulk refusals, and without client support the refusal stands);
+  ScopedSysvar.cs, PROXYNOTICE set to 0 and put back around loading another drawing, so the proxy dialog can't block
+  the queue.
+- **Not better:** a regex denylist for open commands (SafetyPolicy.cs: PURGE, ERASE ALL, OVERKILL, SAVEAS, QUIT; ours
+  is AcadCommandGuard plus approvals and levels), a backup before every write, a JSONL audit of every call (our plugin
+  log), headless accoreconsole runs, its toolsets, the publish and linework tools.
+- **Found in ours by this review (confirmed):** `acad_command` doesn't refuse SAVEAS, WBLOCK, DXFOUT or EXPORT, so it
+  can write files outside FileBoundary's roots (network shares too), and the `mass_save_as` skill tells the AI to do so
+  for other folders. The C# scripts already refuse `Save`, `SaveAs`, `DxfOut` and `Wblock` for that reason.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
 Found 2026-12-10 by a second search ("civil3d", "civil 3d", "c3d", "autocad" with mcp, claude, ai agent, llm,
-copilot; names, descriptions, topics and READMEs). Civil 3D first, most promising first; licenses as GitHub reports
-them, to be checked:
+copilot; names, descriptions, topics and READMEs). Every repository found has been reviewed (the last, queue items
+18 and 19, on 2026-12-10); the queue is empty until the next search.
 
-19. AutoCAD-only, for their safety design: mohdyus1990-source/autocad-mcp ("only with your approval, on your screen"),
-    woodystory/cad-mcp-for-autocad, capskov/cad-agent-foundation, meococ/765T-Forge (C# server + AutoCAD 2026 plugin)
 
 Not on the list on purpose: Sacred-G/Civil3D-mcp and barbosaihan/civil3d-mcp (already merged into this repository),
 forks, release-only or empty repositories, and CAD tools other than AutoCAD/Civil 3D.
