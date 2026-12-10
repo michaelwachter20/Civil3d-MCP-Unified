@@ -28,6 +28,17 @@ public static class PaperMathChecks
     CheckChoice();
     CheckFitAndScale();
     CheckPdfPages();
+    CheckOffSheet();
+  }
+
+  private static void CheckOffSheet()
+  {
+    // An 11 x 8.5 sheet whose limits start at the margins (-0.25, -0.25), as the Letter layouts have them.
+    var sheet = (-0.25, -0.25, 10.75, 8.25);
+    Assert(!PaperMath.RunsOff((5.25, 4.0, 8, 6), sheet), "An 8 x 6 viewport in the middle is on the sheet.");
+    Assert(PaperMath.RunsOff((0, 0, 8, 6), sheet), "An 8 x 6 viewport centred at 0,0 (the old default) runs off it.");
+    Assert(PaperMath.RunsOff((5.25, 4.0, 12, 6), sheet), "A viewport wider than the sheet runs off it.");
+    Assert(!PaperMath.RunsOff((5.25, 4.0, 11, 8.5), sheet), "One the sheet's exact size is on it.");
   }
 
   private static void CheckSizes()

@@ -975,7 +975,9 @@ public static class SurfaceCommands
 
   /// <summary>
   /// Sets the minor and major contour intervals on surface <c>name</c>'s style. The change is to the style, so every
-  /// surface that uses the same style changes too. Changes the drawing (one undo step). CIVIL3D.INVALID_INPUT for an
+  /// surface that uses the same style changes too: the answer names the style and those surfaces (alsoChanged), which
+  /// it didn't say before (review of KevinGriffin-new/civil3d-mcp, 2026-12-10). Changes the drawing (one undo step).
+  /// CIVIL3D.INVALID_INPUT for an
   /// interval that isn't positive or a major interval smaller than the minor one.
   /// </summary>
   public static Task<object?> SetSurfaceContourIntervalAsync(JsonObject? parameters)
@@ -994,13 +996,153 @@ public static class SurfaceCommands
       style.ContourStyle.MinorContourInterval = minorInterval;
       style.ContourStyle.MajorContourInterval = majorInterval;
 
+      var alsoChanged = new List<string>();
+      foreach (ObjectId otherId in civilDoc.GetSurfaceIds())
+      {
+        if (otherId == surface.ObjectId) continue;
+        var other = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Surface>(transaction, otherId, OpenMode.ForRead);
+        if (other.StyleId == styleId) alsoChanged.Add(other.Name);
+      }
+
       return new Dictionary<string, object?>
       {
         ["surfaceName"] = name,
+        ["styleName"] = style.Name,
         ["minorInterval"] = minorInterval,
         ["majorInterval"] = majorInterval,
         ["applied"] = true,
-        ["status"] = $"Contour intervals set: minor={minorInterval}, major={majorInterval}",
+        ["alsoChanged"] = alsoChanged,
+        ["status"] = alsoChanged.Count == 0
+          ? $"Contour intervals set on style '{style.Name}': minor={minorInterval}, major={majorInterval}. No other surface uses it."
+          : $"Contour intervals set on style '{style.Name}': minor={minorInterval}, major={majorInterval}. It is the style, so these surfaces changed too: {string.Join(", ", alsoChanged)}. Tell the user; to change only this surface, give it its own copy of the style first.",
+      };
+    });
+  }
+
+  /// <summary>
+  /// getSurfaceVolumeToElevation (read-only): cut and fill between surface <c>name</c> and a flat <c>elevation</c>
+  /// (required), inside <c>boundary</c> (at least three {x, y}; default the surface's extents). Cut is the surface above
+  /// the elevation, fill below it, as Civil 3D's bounded volumes give them (Surface.GetBoundedVolumes with a datum), so no
+  /// temporary flat surface is made and nothing is left in the drawing (the reviewed server built and erased one; idea
+  /// from KevinGriffin-new/civil3d-mcp, 2026-12-10). Volumes in cubic drawing units. CIVIL3D.OBJECT_NOT_FOUND for an
+  /// unknown surface, CIVIL3D.INVALID_INPUT for a boundary of fewer than three points.
+  /// </summary>
+  public static Task<object?> GetSurfaceVolumeToElevationAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var elevation = PluginRuntime.GetRequiredDouble(parameters, "elevation");
+    var boundaryGiven = PluginRuntime.GetParameter(parameters, "boundary") is JsonArray;
+    var boundary = boundaryGiven
+      ? ParseRequiredPoint2dArray(parameters, "boundary", "boundary needs at least 3 points {x, y}.")
+      : null;
+    if (boundary is { Count: < 3 })
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "boundary needs at least 3 points {x, y}.");
+    }
+
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
+      var polygon = new Point3dCollection();
+      if (boundary != null)
+      {
+        foreach (Point2d point in boundary) polygon.Add(new Point3d(point.X, point.Y, 0));
+      }
+      else
+      {
+        var general = surface.GetGeneralProperties();
+        polygon.Add(new Point3d(general.MinimumCoordinateX, general.MinimumCoordinateY, 0));
+        polygon.Add(new Point3d(general.MaximumCoordinateX, general.MinimumCoordinateY, 0));
+        polygon.Add(new Point3d(general.MaximumCoordinateX, general.MaximumCoordinateY, 0));
+        polygon.Add(new Point3d(general.MinimumCoordinateX, general.MaximumCoordinateY, 0));
+      }
+
+      // Closed, as the bounded-volume call expects.
+      if (polygon[0].DistanceTo(polygon[polygon.Count - 1]) > 1e-9) polygon.Add(polygon[0]);
+      var volumes = surface.GetBoundedVolumes(polygon, elevation);
+      var units = CivilObjectUtils.LinearUnits(database);
+      return new Dictionary<string, object?>
+      {
+        ["surfaceName"] = surface.Name,
+        ["elevation"] = elevation,
+        ["cutVolume"] = volumes.Cut,
+        ["fillVolume"] = volumes.Fill,
+        ["netVolume"] = volumes.Net,
+        ["meaning"] = "cut: the surface above the elevation; fill: below it; net as Civil 3D gives it",
+        ["boundary"] = boundary != null ? "given" : "the surface's extents",
+        ["units"] = new Dictionary<string, object?> { ["volume"] = $"{units}^3" },
+      };
+    });
+  }
+
+  /// <summary>
+  /// getSurfaceDefinition (read-only): what surface <c>name</c> is built from, in the order Civil 3D applies it (its
+  /// Definition tab): each operation's type, whether it is on, and what it names (point group, breakline type and count,
+  /// boundary name and type, file, drawing-object type); a run of edge swaps or other edits is counted as one entry.
+  /// Idea from antonhofstader/Civil3D-mcp-python-COM (MIT), written for this plugin; the go-by conversion skill reads the
+  /// same list. A grid or volume surface (no TIN operations) says so. CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
+  /// </summary>
+  public static Task<object?> GetSurfaceDefinitionAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
+      if (surface is not TinSurface tin)
+      {
+        return new Dictionary<string, object?>
+        {
+          ["surfaceName"] = surface.Name,
+          ["operations"] = Array.Empty<object>(),
+          ["note"] = $"'{surface.Name}' isn't a TIN surface, so it has no definition operations to list.",
+        };
+      }
+
+      var operations = new List<Dictionary<string, object?>>();
+      for (var index = 0; index < tin.Operations.Count; index++)
+      {
+        var operation = tin.Operations[index];
+        var type = operation.GetType().Name.Replace("SurfaceOperation", string.Empty);
+        var entry = new Dictionary<string, object?> { ["type"] = type, ["enabled"] = operation.Enabled };
+        switch (operation)
+        {
+          case SurfaceOperationAddPointGroup pointGroup:
+            entry["pointGroup"] = transaction.GetObject(pointGroup.PointGroupId, OpenMode.ForRead) is PointGroup group ? group.Name : null;
+            break;
+          case SurfaceOperationAddBreakline breaklines:
+            entry["breaklineType"] = breaklines.BreaklineType.ToString();
+            entry["count"] = breaklines.Count;
+            entry["description"] = breaklines.Description;
+            break;
+          case SurfaceOperationAddBoundary boundary:
+            entry["boundaryName"] = boundary.Name;
+            entry["boundaryType"] = boundary.BoundaryType.ToString();
+            entry["count"] = boundary.Count;
+            break;
+          case SurfaceOperationAddPointFile pointFile:
+            entry["file"] = pointFile.PointFileName;
+            break;
+          case SurfaceOperationAddDrawingObject drawingObjects:
+            entry["objectType"] = drawingObjects.ObjectType.ToString();
+            entry["description"] = drawingObjects.Description;
+            break;
+        }
+
+        // Edits come by the hundred (each swapped edge is one operation): a run of the same kind counts as one entry.
+        if (operations.Count > 0 && entry.Count == 2 && operations[^1]["type"] as string == type && operations[^1].Count <= 3)
+        {
+          operations[^1]["times"] = (operations[^1].TryGetValue("times", out var times) && times is int n ? n : 1) + 1;
+          continue;
+        }
+
+        operations.Add(entry);
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["surfaceName"] = surface.Name,
+        ["operationCount"] = tin.Operations.Count,
+        ["operations"] = operations,
       };
     });
   }

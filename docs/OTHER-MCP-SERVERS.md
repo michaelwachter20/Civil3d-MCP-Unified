@@ -271,13 +271,72 @@ approves, test, commit, then delete the clone.
   bind parameters and drawing), journals on disk, the AI clicking dialog buttons, launching its own AutoCAD
   process, session expiry, build-hash qualification, LISP, the DXF backend and P&ID tools.
 
+### Lisson87/Civil3D-mcp - done 2026-12-10
+
+- <https://github.com/Lisson87/Civil3D-mcp>, MIT ("Copyright (c) 2025 lisiting01"), reviewed at commit 80b3a0c
+  (2026-12-10, Civil 3D 2026). Nothing was copied. A fork of Sacred-G/Civil3D-mcp (our own starting point) that adds
+  about 170 plain-AutoCAD drafting tools, kept volume surfaces, sheets from polyline frames, multi-request batch
+  transactions and a multi-method `run_script`.
+- **Fixed in ours:** sheet viewports are locked once their scale is set (sheet_view_create, sheet_view_set_scale), so a
+  zoom inside one can't change its scale.
+- **Not taken:** tuple-free input schemas (our `z.tuple` fields go out as draft-07 tuples, which Claude accepts).
+- **Not better:** batch transactions held open between requests, `run_script` over plugin methods, an approval
+  fingerprint without the drawing's state, the 120 s stuck refusal (ours is 60 s), unadjusted volume surfaces, sheets
+  from frames, the drafting, solid and building tools.
+
+### KevinGriffin-new/civil3d-mcp - done 2026-12-10
+
+- <https://github.com/KevinGriffin-new/civil3d-mcp>, MIT ("Copyright (c) 2026 Kevin Griffin"), reviewed at commit
+  ee18777 (2026-07-08, Civil 3D 2026). Nothing was copied. Python MCP server, 55 tools, over unauthenticated localhost
+  HTTP to a one-file C# bridge: COGO points, lines by bearing, styles, surfaces and volumes, parcels, and a large
+  survey-database part through COM, with its own FBK parser.
+- **Fixed in ours:** `setup_add` takes the instrument height and the backsight circle reading (without the height,
+  elevations from vertical angles left it out); `contour_interval_set` says it changed the style and lists the other
+  surfaces using it; new `volume_to_elevation` (cut and fill against a flat elevation through Civil 3D's bounded
+  volumes, with no temporary surface; theirs builds and erases one).
+- **Not taken:** the text a blocking dialog shows, in the busy message.
+- **Not better:** their FBK parser (Import Survey Data does the whole format), the AI clicking dialogs, raw command
+  strings and LISP, free point edits, hot reload, style creation.
+
+### hmertkaramann/aec-pilot-mcp - done 2026-12-10 (proprietary: ideas only)
+
+- <https://github.com/hmertkaramann/aec-pilot-mcp>, **proprietary** ("All rights reserved"; viewing only), so ideas
+  only, written fresh. Reviewed at commit cfde627 (2026-11-28). Not server source: the public overview of a commercial
+  product (closed bridge and add-ins for nine Autodesk apps); the repository holds READMEs, client configs, a launcher
+  and one "work safely in a live model" skill.
+- **Fixed in ours:** when nothing in Civil 3D answers, the failure note tells the AI to ask the user to open Civil 3D
+  and turn the AI connection on, not to retry (it said trying again "once Civil 3D is free" can work).
+- **Not taken:** skill lines on units and rounding in what is told to the user.
+- **Not better:** one config entry per app copy (our numbered sessions), an on/off for the code tool (our AI Permissions
+  levels), safety by skill text only (our approvals and verification), usage statistics sent to the vendor.
+
+### lianzheduohuanxi/acad-mcp-loop - done 2026-12-10
+
+- <https://github.com/lianzheduohuanxi/acad-mcp-loop>, MIT ("Copyright (c) 2026 cad-loop contributors"), reviewed at
+  commit 5b5cea3 (2026-09-27, AutoCAD / Plant 3D 2019-2024). Nothing was copied. A developer tool that builds an
+  add-in, reloads it into the running AutoCAD, runs one whitelisted test command and grades its logs in one call.
+- **Fixed in ours:** `sheet_view_create` without a centre put the viewport at paper 0,0, the corner of the printable
+  area (three quarters of it didn't plot); it now goes in the middle of the sheet (the layout's limits) and the answer
+  warns when a viewport runs off the sheet; civil3d_health gives the loaded plugin DLL's SHA-256 (`pluginFile`), and
+  the four live tests stop when it isn't the build of this source (scripts/live-plugin-guard.mjs).
+- **Not taken:** the plugin frame where an internal error was thrown, in the error message (the log has it).
+- **Not better:** hot reload of the add-in, the iteration ledger, Esc injection and dialog auto-clicking (including
+  "Always Load" on security dialogs), launching AutoCAD, Plant 3D tools.
+
+### antonhofstader/Civil3D-mcp-python-COM - done 2026-12-10
+
+- <https://github.com/antonhofstader/Civil3D-mcp-python-COM>, MIT ("Copyright (c) 2026 Fabian Anton Muñoz"), reviewed
+  at commit af872ce (2026-04-08, Civil 3D 2023-2026). Nothing was copied. A small research Python server, 19 tools,
+  driving Civil 3D from outside through COM, with no approvals, undo grouping or busy handling.
+- **Fixed in ours:** new surface `definition_get`: what a surface is built from (point groups, breaklines, boundaries,
+  files, edits) in order.
+- **Not better:** COM from outside the process (no permissions, no idle wait, slow, not on 2027), writes without a
+  transaction or undo mark, COGO points made and deleted without asking, its read tools.
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),
-    lianzheduohuanxi/acad-mcp-loop (MIT, dev loop), antonhofstader/Civil3D-mcp-python-COM (MIT, COM)
 12. Found 2026-12-03 in HorizunGroup's benchmark (licenses not checked yet): DaniGhosy/civil3d-mcp-civil3d-mcp (typed
     pressure catalogs and part creation, sheet production), xuantinhnbs-rgb/civil3d-mcp (COM geometry extraction,
     as-built, check-point and profile reports, corridor shape quantities)

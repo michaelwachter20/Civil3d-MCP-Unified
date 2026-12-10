@@ -336,7 +336,10 @@ public static class SurveyCommands
   // -------------------------------------------------------------------------
 
   /// <summary><c>addSurveySetup</c>: reads <c>databaseName</c>, <c>networkName</c>, <c>stationPoint</c>,
-  /// <c>backsightPoint</c> (required) and <c>observations</c> (array, see <see cref="ReadShots"/>). Adds a setup and its
+  /// <c>backsightPoint</c> (required), <c>instrumentHeight</c> (database units) and <c>backsightCircleDegrees</c> (the
+  /// horizontal circle reading on the backsight) (optional; without the height, elevations from vertical angles leave
+  /// it out, seen in the review of KevinGriffin-new/civil3d-mcp, 2026-12-10) and <c>observations</c> (array, see
+  /// <see cref="ReadShots"/>). Adds a setup and its
   /// shots to the survey database. CIVIL3D.INVALID_INPUT when the station or backsight point isn't in the database or
   /// an observation is malformed, CIVIL3D.OBJECT_NOT_FOUND.</summary>
   public static Task<object?> AddSurveySetupAsync(JsonObject? parameters)
@@ -348,6 +351,12 @@ public static class SurveyCommands
     var backsight = PluginRuntime.GetOptionalInt(parameters, "backsightPoint")
       ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "backsightPoint is required.");
     var shots = ReadShots(parameters);
+    var instrumentHeight = PluginRuntime.GetOptionalDouble(parameters, "instrumentHeight");
+    var backsightCircle = PluginRuntime.GetOptionalDouble(parameters, "backsightCircleDegrees");
+    if (instrumentHeight is < 0)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "instrumentHeight can't be negative: give the height of the instrument above the station point.");
+    }
 
     return OnCom(() => WithNetwork(databaseName, networkName, true, (project, network) =>
     {
@@ -360,6 +369,9 @@ public static class SurveyCommands
 
       var units = (Units)Units.Of(project);
       var setup = network.Setups.Create(station, backsight);
+      // Before the shots, so their elevations count it. COM takes metres and radians, as for the observations.
+      if (instrumentHeight.HasValue) setup.InstrumentHeight = units.ToMetres(instrumentHeight.Value);
+      if (backsightCircle.HasValue) setup.BacksightFace1 = backsightCircle.Value * Math.PI / 180.0;
       foreach (var shot in shots)
       {
         setup.Observations.Create(shot.Point, shot.AngleType, shot.Angle, shot.DistanceType, units.ToMetres(shot.Distance), shot.VerticalType, shot.Vertical, TargetPrism, units.ToMetres(shot.TargetHeight), shot.Description);
@@ -374,6 +386,9 @@ public static class SurveyCommands
         ["networkName"] = networkName,
         ["stationPoint"] = station,
         ["backsightPoint"] = backsight,
+        // Read back from the setup, in the database's units and degrees.
+        ["instrumentHeight"] = units.Length(() => (double)setup.InstrumentHeight),
+        ["backsightCircleDegrees"] = units.Angle(() => (double)setup.BacksightFace1),
         ["observationCount"] = (int)setup.Observations.Count,
       };
     }));

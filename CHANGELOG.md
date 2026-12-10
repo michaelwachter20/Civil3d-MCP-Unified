@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **From the reviews of five more servers (Lisson87, KevinGriffin-new, hmertkaramann, lianzheduohuanxi,
+  antonhofstader; ideas taken, nothing copied):**
+  - **A sheet viewport made without a centre goes in the middle of the sheet.** It used to go at paper 0,0, the corner
+    of the printable area, where three quarters of it didn't plot. The answer warns when a viewport runs off the sheet.
+  - **Sheet viewports are locked** once their scale is set, so a zoom inside one can't change its scale.
+  - **Survey setups take the instrument height and the backsight circle reading** (`setup_add`: `instrumentHeight`,
+    `backsightCircleDegrees`); without the height, elevations from vertical angles left it out.
+  - **`contour_interval_set` says it changed the surface's style**, and lists the other surfaces using that style.
+  - **When Civil 3D doesn't answer at all**, the AI is told to ask you to open it and turn the AI connection on, not to
+    keep retrying.
+  - **civil3d_health shows which plugin build is running** (`pluginFile`: the DLL's SHA-256), and the live tests stop
+    when it isn't the build of this source.
+  - **New surface reads:** `volume_to_elevation` (cut and fill against a flat elevation, in a boundary or the whole
+    surface, with no temporary surface) and `definition_get` (what a surface is built from, in order).
 - **From the review of puran-water/autocad-mcp (MIT; ideas taken, nothing copied):**
   - **A workflow that makes several changes no longer says "nothing ran" when a later step is refused.** It says
     `failed`, and that the steps already done stay: project_startup made the template drawing, then its save was

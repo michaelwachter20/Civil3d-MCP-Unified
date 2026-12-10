@@ -425,10 +425,10 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes; as-built deviation check |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
-| `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals |
+| `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
 | `civil3d_surface_sample_elevations` | Elevations at grid points, points, or along a line |
 | `civil3d_surface_analyze_elevation` | Area and percentage per elevation band |
 | `civil3d_surface_analyze_slope` | Area and percentage per slope range |
@@ -590,9 +590,9 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_sheet_set_title_block` | Sets the title block on a sheet |
 | `civil3d_sheet_add` | Adds a sheet to a sheet set |
 | `civil3d_sheet_get_properties` | Properties of a sheet |
-| `civil3d_sheet_publish_pdf` | Publishes layouts to PDF |
-| `civil3d_sheet_view_create` | Creates a viewport on a layout |
-| `civil3d_sheet_view_set_scale` | Changes a viewport's scale |
+| `civil3d_sheet_publish_pdf` | Publishes layouts to PDF, each on the paper of its size; reports each page's paper, plot scale and size read back from the PDF |
+| `civil3d_sheet_view_create` | Creates a locked viewport on a layout (in the middle of the sheet unless placed) |
+| `civil3d_sheet_view_set_scale` | Changes a viewport's scale (and locks it) |
 | `civil3d_plan_profile_sheet_update_alignment` | Changes the alignment or profile of a sheet |
 
 </details>

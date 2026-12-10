@@ -7,6 +7,11 @@
 // Automated sessions must not run it. Exit code 1 with a message when the plugin can't be reached.
 import { withApplicationConnection } from "../build/utils/ConnectionManager.js";
 import { getProjectContext } from "../build/orchestration/ProjectContextService.js";
+import { withApplicationConnection as connectForGuard } from "../build/utils/ConnectionManager.js";
+import { requireCurrentPlugin } from "./live-plugin-guard.mjs";
+
+// Stop first when the plugin in Civil 3D isn't the one built from this source (scripts/live-plugin-guard.mjs).
+await requireCurrentPlugin(() => connectForGuard(async (client) => client.sendCommand("getCivil3DHealth", {})));
 
 /** Reads health and project context from the plugin and writes them to stdout. */
 async function main() {

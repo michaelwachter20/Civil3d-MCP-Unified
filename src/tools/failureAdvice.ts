@@ -15,7 +15,19 @@ const MAX_REMEMBERED = 500;
 /** Normal flow, not failures to advise on. */
 const NO_ADVICE = new Set(["CIVIL3D.APPROVAL_REQUIRED", "CIVIL3D.APPROVAL_INVALID", "CIVIL3D.PERMISSION_DENIED", "CIVIL3D.PAUSED"]);
 /** Failures that say nothing about the call itself: trying again later can work. */
-const TRANSIENT = new Set(["CIVIL3D.HOST_BUSY", "CIVIL3D.CANCELLED", "CIVIL3D.TIMEOUT", "CIVIL3D.CONNECTION_FAILED", "CIVIL3D.NO_DRAWING"]);
+const TRANSIENT = new Set(["CIVIL3D.HOST_BUSY", "CIVIL3D.CANCELLED", "CIVIL3D.TIMEOUT", "CIVIL3D.NO_DRAWING"]);
+/**
+ * Nothing in Civil 3D is listening: it is closed, or its AI connection is off. Retrying can't help until the user acts;
+ * the note used to say "trying again once Civil 3D is free can work" (review of hmertkaramann/aec-pilot-mcp, 2026-12-10).
+ */
+export const NOT_LISTENING_NOTE = "Civil 3D isn't listening: it is closed, or its AI connection is off. Ask the user to open " +
+  "Civil 3D and turn the AI connection on (Civil 3D MCP ribbon tab, or the C3DMCPSTART command); don't keep retrying until they have.";
+
+/** Whether a failure means no Civil 3D is listening (as opposed to one that is busy). */
+export function isNotListening(code: string, message: string): boolean {
+  return code === "CIVIL3D.CONNECTION_FAILED"
+    || /failed to connect|connection to civil 3d plugin .*(timed out|closed before it was made)/i.test(message);
+}
 
 const failures = new Map<string, { count: number; last: number }>();
 
@@ -79,7 +91,10 @@ export async function adviseOnFailure(
     // (it used to say exactly that, next to the outcome advice saying never to resend).
     return { note: "This call may still have run in Civil 3D: check the drawing before sending it again." };
   }
-  if (TRANSIENT.has(code) || /failed to connect/i.test(message)) {
+  if (isNotListening(code, message)) {
+    return { note: NOT_LISTENING_NOTE };
+  }
+  if (TRANSIENT.has(code)) {
     // About Civil 3D's state, not the call: no lessons.
     return { note: "This failure is about Civil 3D's state, not the call: trying again once Civil 3D is free can work." };
   }

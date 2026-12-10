@@ -389,7 +389,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_view_set_scale: {
       action: "sheet_view_set_scale",
       inputSchema: SheetViewSetScaleArgsSchema,
-      responseSchema: z.object({ handle: z.string(), scale: z.number(), scaleMeans: z.string().optional(), annotationScale: z.string().nullable().optional(), updated: z.boolean() }),
+      responseSchema: z.object({ handle: z.string(), scale: z.number(), scaleMeans: z.string().optional(), annotationScale: z.string().nullable().optional(), locked: z.boolean().optional(), updated: z.boolean() }),
       capabilities: ["edit"],
       requiresActiveDrawing: true,
       safeForRetry: false,

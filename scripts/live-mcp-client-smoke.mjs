@@ -9,6 +9,11 @@
 // machine; automated sessions must not run it.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { withApplicationConnection as connectForGuard } from "../build/utils/ConnectionManager.js";
+import { requireCurrentPlugin } from "./live-plugin-guard.mjs";
+
+// Stop first when the plugin in Civil 3D isn't the one built from this source (scripts/live-plugin-guard.mjs).
+await requireCurrentPlugin(() => connectForGuard(async (client) => client.sendCommand("getCivil3DHealth", {})));
 
 const transport = new StdioClientTransport({
   command: process.execPath,

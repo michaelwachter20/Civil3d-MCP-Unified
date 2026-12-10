@@ -23,6 +23,8 @@ const HealthResponseSchema = z.object({
   aiPermissions: z.object({}).passthrough().optional(),
   civil3dVersion: z.string().optional(),
   pluginVersion: z.string().optional(),
+  /** The loaded plugin DLL's SHA-256 and write time: which build is running (the version is the same for every build of a release). */
+  pluginFile: z.object({}).passthrough().optional(),
   /** Added by the server: its own version, and a warning when the plugin in Civil 3D is a different one. */
   serverVersion: z.string().optional(),
   versionWarning: z.string().optional(),

@@ -74,6 +74,10 @@ public static class DrawingCommands
       ["note"] = responsive ? null : HealthNote(status),
       ["civil3dVersion"] = _lastVersion,
       ["pluginVersion"] = typeof(PluginEntry).Assembly.GetName().Version?.ToString(),
+      // Which build is running: the version doesn't change between builds of one release, so a live test could
+      // "confirm" a fix on an old install (review of lianzheduohuanxi/acad-mcp-loop, 2026-12-10). The live scripts
+      // compare this with the DLL built from the source (scripts/live-plugin-guard.mjs).
+      ["pluginFile"] = PluginFileInfo.Value,
       ["drawingLoaded"] = _lastDrawingLoaded,
       ["operationInProgress"] = status.OperationInProgress,
       ["currentOperation"] = status.CurrentOperation,
@@ -113,6 +117,26 @@ public static class DrawingCommands
 
     return response;
   }
+
+  /// <summary>SHA-256 and write time of the loaded plugin DLL, read once (the file doesn't change while it is loaded).</summary>
+  private static readonly Lazy<Dictionary<string, object?>> PluginFileInfo = new(() =>
+  {
+    try
+    {
+      var path = typeof(PluginEntry).Assembly.Location;
+      using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+      var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+      return new Dictionary<string, object?>
+      {
+        ["sha256"] = hash,
+        ["builtUtc"] = File.GetLastWriteTimeUtc(path).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture),
+      };
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+    {
+      return new Dictionary<string, object?> { ["sha256"] = null, ["note"] = "The plugin file couldn't be read." };
+    }
+  });
 
   // The last answers from the main thread, for health to give while it can't be asked.
   private static string _lastVersion = string.Empty;

@@ -54,6 +54,8 @@ const canonicalSurveyInputShape = {
   control: z.boolean().optional().describe("true for a control point (the default), false for a non-control point"),
   stationPoint: z.number().int().positive().optional(),
   backsightPoint: z.number().int().positive().optional(),
+  instrumentHeight: z.number().nonnegative().optional().describe("setup_add: height of the instrument above the station point (database units); without it elevations from vertical angles leave it out"),
+  backsightCircleDegrees: z.number().optional().describe("setup_add: horizontal circle reading on the backsight, degrees"),
   observations: z.array(z.object({}).passthrough()).optional()
     .describe("Shots from the setup: pointNumber, angleDegrees, distance, and optionally angleType, distanceType, verticalDegrees, targetHeight, description"),
   pointNumbers: z.array(z.number().int().positive()).optional(),
@@ -125,6 +127,8 @@ const SurveySetupAddArgsSchema = z.object({
   networkName: z.string(),
   stationPoint: z.number().int().positive(),
   backsightPoint: z.number().int().positive(),
+  instrumentHeight: z.number().nonnegative().optional(),
+  backsightCircleDegrees: z.number().optional(),
   observations: z.array(SurveyShotSchema).optional(),
 });
 
@@ -314,6 +318,8 @@ export const SURVEY_DOMAIN_DEFINITION: DomainToolDefinition = {
           networkName: args.networkName,
           stationPoint: args.stationPoint,
           backsightPoint: args.backsightPoint,
+          instrumentHeight: args.instrumentHeight,
+          backsightCircleDegrees: args.backsightCircleDegrees,
           observations: args.observations ?? [],
         }),
       ),

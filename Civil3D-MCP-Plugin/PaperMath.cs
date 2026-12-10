@@ -77,6 +77,15 @@ internal static class PaperMath
     var r => $"{r.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}:1",
   };
 
+  /// <summary>Whether a sheet viewport (centre, width, height) runs off the sheet (its layout's limits), all in paper
+  /// units; a hair over (0.001) counts as on.</summary>
+  internal static bool RunsOff((double X, double Y, double Width, double Height) viewport, (double MinX, double MinY, double MaxX, double MaxY) sheet)
+  {
+    const double slack = 0.001;
+    return viewport.X - viewport.Width / 2 < sheet.MinX - slack || viewport.X + viewport.Width / 2 > sheet.MaxX + slack
+      || viewport.Y - viewport.Height / 2 < sheet.MinY - slack || viewport.Y + viewport.Height / 2 > sheet.MaxY + slack;
+  }
+
   /// <summary>Whether two sizes (mm) are the same within 1 mm, either way round.</summary>
   internal static bool SameSize((double Width, double Height) a, (double Width, double Height) b) =>
     (Math.Abs(a.Width - b.Width) <= 1 && Math.Abs(a.Height - b.Height) <= 1)

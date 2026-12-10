@@ -24,7 +24,7 @@ describe("ed-fos/autocad-mcp review fixes", () => {
     expect(commands).toMatch(/viewport\.AnnotationScale = match;/);
     // The set-scale answer's schema keeps the field (zod strips unknown keys; seen live 2026-12-04).
     const domain = readFileSync(join(import.meta.dirname, "..", "src", "tools", "domains", "planProductionDomain.ts"), "utf8");
-    expect(domain).toContain("annotationScale: z.string().nullable().optional(), updated: z.boolean()");
+    expect(domain).toContain("annotationScale: z.string().nullable().optional(), locked: z.boolean().optional(), updated: z.boolean()");
   });
 
   it("reports a read-only drawing in drawing info and tells the AI what that means", () => {

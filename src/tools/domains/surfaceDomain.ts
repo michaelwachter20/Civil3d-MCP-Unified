@@ -263,8 +263,11 @@ const canonicalSurfaceInputShape = {
     "add_boundary_from_object",
     "paste",
     "set_analysis",
+    "volume_to_elevation",
+    "definition_get",
   ]),
   name: z.string().optional(),
+  elevation: z.number().optional().describe("volume_to_elevation: the flat elevation the surface is compared with"),
   handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs; add_contours_from_objects: handles of contour polylines"),
   includeZero: z.boolean().optional().describe("add_contours_from_objects: also use objects at elevation 0 (left out by default: contours never given an elevation)"),
   handle: z.string().optional().describe("add_boundary_from_object: handle of a closed polyline, 3D polyline or feature line"),
@@ -522,6 +525,20 @@ const SurfaceContourIntervalSetArgsSchema = z.object({
   name: z.string(),
   minorInterval: z.number().positive(),
   majorInterval: z.number().positive(),
+});
+
+/** `volume_to_elevation`: cut and fill between a surface and a flat elevation, in a boundary or the surface's extents. */
+const SurfaceVolumeToElevationArgsSchema = z.object({
+  action: z.literal("volume_to_elevation"),
+  name: z.string().min(1),
+  elevation: z.number(),
+  boundary: z.array(Point2DSchema).min(3).optional(),
+});
+
+/** `definition_get`: what a surface is built from (its Definition tab), in order. */
+const SurfaceDefinitionGetArgsSchema = z.object({
+  action: z.literal("definition_get"),
+  name: z.string().min(1),
 });
 
 const SurfaceStatisticsGetArgsSchema = z.object({
@@ -899,6 +916,36 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    // Read-only: getSurfaceVolumeToElevation (Surface.GetBoundedVolumes with a datum; no temporary surface).
+    volume_to_elevation: {
+      action: "volume_to_elevation",
+      inputSchema: SurfaceVolumeToElevationArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getSurfaceVolumeToElevation"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getSurfaceVolumeToElevation", {
+          name: args.name,
+          elevation: args.elevation,
+          boundary: args.boundary,
+        }),
+      ),
+    },
+    // Read-only: getSurfaceDefinition (the TIN's operations: point groups, breaklines, boundaries, files, edits).
+    definition_get: {
+      action: "definition_get",
+      inputSchema: SurfaceDefinitionGetArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getSurfaceDefinition"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getSurfaceDefinition", { name: args.name }),
+      ),
+    },
     statistics_get: {
       action: "statistics_get",
       inputSchema: SurfaceStatisticsGetArgsSchema,
@@ -1182,9 +1229,11 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in. volume_to_elevation: cut (surface above) and fill (below) against a flat elevation, in a boundary or the whole surface. definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
+        "volume_to_elevation",
+        "definition_get",
         "deviation_check",
         "add_breaklines_from_objects",
         "add_contours_from_objects",
@@ -1376,7 +1425,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface_contour_interval_set",
       displayName: "Civil 3D Surface Contour Interval Set",
-      description: "Set minor and major contour display intervals for a Civil 3D surface.",
+      description: "Set minor and major contour display intervals for a Civil 3D surface. The intervals belong to the surface's style, so every surface with that style changes too; the answer names the style and lists those surfaces (alsoChanged): tell the user.",
       inputShape: {
         name: z.string(),
         minorInterval: z.number().positive(),

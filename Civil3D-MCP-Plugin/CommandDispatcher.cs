@@ -114,6 +114,8 @@ public static class CommandDispatcher
       "addSurfaceWatershed" => SurfaceCommands.AddSurfaceWatershedsAsync(parameters),
       "addSurfaceWatersheds" => SurfaceCommands.AddSurfaceWatershedsAsync(parameters),
       "calculateSurfaceVolume" => SurfaceCommands.CalculateSurfaceVolumeAsync(parameters),
+      "getSurfaceVolumeToElevation" => SurfaceCommands.GetSurfaceVolumeToElevationAsync(parameters),
+      "getSurfaceDefinition" => SurfaceCommands.GetSurfaceDefinitionAsync(parameters),
       "getSurfaceVolumeReport" => SurfaceCommands.GetSurfaceVolumeReportAsync(parameters),
       "calculateSurfaceVolumeByRegion" => SurfaceCommands.CalculateSurfaceVolumeByRegionAsync(parameters),
       "analyzeSurfaceSlope" => SurfaceCommands.AnalyzeSurfaceSlopeAsync(parameters),

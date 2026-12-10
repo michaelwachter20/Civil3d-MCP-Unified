@@ -299,23 +299,26 @@ public static class PlanProductionCommands
 
   /// <summary>
   /// createSheetView (changes the drawing, one undo step): adds a viewport to layout <c>layoutName</c> (required) at
-  /// <c>centerX</c>/<c>centerY</c> (paper units, default 0,0), <c>width</c> x <c>height</c> (default 8 x 6 on an inch
+  /// <c>centerX</c>/<c>centerY</c> (paper units, default the middle of the sheet: 0,0 is the corner of the printable area,
+  /// where three quarters of the viewport didn't plot, review of lianzheduohuanxi/acad-mcp-loop 2026-12-10), <c>width</c>
+  /// x <c>height</c> (default 8 x 6 on an inch
   /// sheet, 200 x 150 on a millimetre one), aimed at the middle of the model extents. <c>scale</c> (optional) is the
   /// scale as people say it (<see cref="ViewportScale"/>: 40 for 1"=40' on an inch sheet of a feet drawing, 500 for
   /// 1:500 otherwise); without it the whole model fits. <c>viewName</c> (optional) recentres it on a named view
   /// and is ignored when there is no such view. With <c>alignmentName</c> it is centred instead on <c>station</c>
   /// (default the middle) of that alignment and, unless <c>rotateToAlignment</c> is false, twisted so the alignment
   /// runs left to right there; without a scale the alignment's length fits across. The viewport is turned on even
-  /// when its layout isn't the current tab (TurnViewportOn). Returns handle, layoutName, scale, created, on and
-  /// alongAlignment (station, point, twistDegrees). Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown layout or
+  /// when its layout isn't the current tab (TurnViewportOn), and locked, so a zoom inside it can't change its scale.
+  /// Returns handle, layoutName, center, scale, created, on, locked, alongAlignment (station, point, twistDegrees) and a
+  /// warning when it runs off the sheet. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown layout or
   /// alignment and CIVIL3D.INVALID_INPUT for Model, a scale of 0 or less or a station off the alignment.
   /// </summary>
   public static Task<object?> CreateSheetViewAsync(JsonObject? parameters)
   {
     var layoutName = PluginRuntime.GetRequiredString(parameters, "layoutName");
     var viewName = PluginRuntime.GetOptionalString(parameters, "viewName");
-    var centerX = PluginRuntime.GetOptionalDouble(parameters, "centerX") ?? 0.0;
-    var centerY = PluginRuntime.GetOptionalDouble(parameters, "centerY") ?? 0.0;
+    var centerX = PluginRuntime.GetOptionalDouble(parameters, "centerX");
+    var centerY = PluginRuntime.GetOptionalDouble(parameters, "centerY");
     var widthGiven = PluginRuntime.GetOptionalDouble(parameters, "width");
     var heightGiven = PluginRuntime.GetOptionalDouble(parameters, "height");
     var scale = PluginRuntime.GetOptionalDouble(parameters, "scale");
@@ -339,7 +342,7 @@ public static class PlanProductionCommands
       var millimetreSheet = layout.PlotPaperUnits == PlotPaperUnit.Millimeters;
       var viewport = new Viewport
       {
-        CenterPoint = new Point3d(centerX, centerY, 0),
+        CenterPoint = new Point3d(centerX ?? 0.0, centerY ?? 0.0, 0),
         Width = widthGiven ?? (millimetreSheet ? 200.0 : 8.0),
         Height = heightGiven ?? (millimetreSheet ? 150.0 : 6.0),
       };
@@ -355,6 +358,22 @@ public static class PlanProductionCommands
 
       var layoutBlock = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId, OpenMode.ForWrite);
       EnsureLayoutInitialized(layout, layoutBlock);
+
+      // The sheet in paper units (the layout's limits: paper size, offset by the printer margins). Without a given
+      // centre the viewport goes in its middle; one that runs off it is said.
+      var sheet = layout.Limits;
+      var sheetKnown = sheet.MaxPoint.X - sheet.MinPoint.X > 0 && sheet.MaxPoint.Y - sheet.MinPoint.Y > 0;
+      if (sheetKnown)
+      {
+        viewport.CenterPoint = new Point3d(
+          centerX ?? (sheet.MinPoint.X + sheet.MaxPoint.X) / 2,
+          centerY ?? (sheet.MinPoint.Y + sheet.MaxPoint.Y) / 2,
+          0);
+      }
+
+      var offSheet = sheetKnown && PaperMath.RunsOff(
+        (viewport.CenterPoint.X, viewport.CenterPoint.Y, viewport.Width, viewport.Height),
+        (sheet.MinPoint.X, sheet.MinPoint.Y, sheet.MaxPoint.X, sheet.MaxPoint.Y));
 
       layoutBlock.AppendEntity(viewport);
       transaction.AddNewlyCreatedDBObject(viewport, true);
@@ -412,8 +431,17 @@ public static class PlanProductionCommands
         TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
       }
 
-      // Turned on last, once its scale and view are all set: turning it on can open its layout for a moment.
+      // Turned on last, once its scale and view are all set: turning it on can open its layout for a moment. Then
+      // locked: a mouse-wheel zoom inside an unlocked viewport changes its scale (review of Lisson87/Civil3D-mcp).
       var turnedOn = TurnViewportOn(viewport, layout.LayoutName);
+      viewport.Locked = true;
+
+      var warnings = new List<string>();
+      if (!turnedOn) warnings.Add($"The viewport was made but Civil 3D wouldn't turn it on; open layout '{layoutName}' and turn it on (Properties > On).");
+      if (offSheet)
+      {
+        warnings.Add($"The viewport ({viewport.Width:0.##} x {viewport.Height:0.##}) at {viewport.CenterPoint.X:0.##}, {viewport.CenterPoint.Y:0.##} runs off the sheet ({sheet.MinPoint.X:0.##}, {sheet.MinPoint.Y:0.##} to {sheet.MaxPoint.X:0.##}, {sheet.MaxPoint.Y:0.##}): what is off it won't plot. Move or resize it.");
+      }
 
       return new Dictionary<string, object?>
       {
@@ -422,10 +450,12 @@ public static class PlanProductionCommands
         ["scale"] = scale,
         ["scaleMeans"] = scaleSet?.Means,
         ["annotationScale"] = annotationScale,
+        ["center"] = new[] { viewport.CenterPoint.X, viewport.CenterPoint.Y },
         ["created"] = true,
         ["on"] = turnedOn,
+        ["locked"] = viewport.Locked,
         ["alongAlignment"] = along,
-        ["warning"] = turnedOn ? null : $"The viewport was made but Civil 3D wouldn't turn it on; open layout '{layoutName}' and turn it on (Properties > On).",
+        ["warning"] = warnings.Count == 0 ? null : string.Join(" ", warnings),
       };
     });
   }
@@ -438,7 +468,8 @@ public static class PlanProductionCommands
   /// (required, above 0; as people say it, see <see cref="ViewportScale"/>) on the model viewport <c>viewportHandle</c> of layout
   /// <c>layoutName</c> (required). Without a handle the layout's only model viewport is used; with several, none, a
   /// handle that matches none of them, or the layout's own paper-space viewport, it refuses (see
-  /// <see cref="FindViewport"/>). Returns handle, scale and updated. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown
+  /// <see cref="FindViewport"/>). The viewport is locked afterwards (unlocked for the change if it was). Returns
+  /// handle, scale, annotationScale, locked and updated. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// layout and CIVIL3D.INVALID_INPUT for a bad scale or viewport choice (the message lists the model viewports).</summary>
   public static Task<object?> SetSheetViewScaleAsync(JsonObject? parameters)
   {
@@ -459,9 +490,11 @@ public static class PlanProductionCommands
       WithLayoutCurrent(layout.LayoutName, () =>
       {
         viewport.UpgradeOpen();
+        viewport.Locked = false;
         // Setting this makes the scale custom by itself; setting StandardScale to CustomScale as well is refused.
         viewport.CustomScale = customScale;
         annotationScale = SetAnnotationScale(database, viewport, customScale, means);
+        viewport.Locked = true;
       });
 
       return new Dictionary<string, object?>
@@ -470,6 +503,7 @@ public static class PlanProductionCommands
         ["scale"] = scale,
         ["scaleMeans"] = means,
         ["annotationScale"] = annotationScale,
+        ["locked"] = viewport.Locked,
         ["updated"] = true,
       };
     });

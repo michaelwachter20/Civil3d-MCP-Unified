@@ -14,6 +14,11 @@ const confirmation = "DISPOSABLE_DRAWING";
 if (process.env.CIVIL3D_LIVE_SMOKE_CONFIRM !== confirmation) {
   throw new Error(`Refusing to mutate Civil 3D. Set CIVIL3D_LIVE_SMOKE_CONFIRM=${confirmation} and use a disposable session.`);
 }
+import { withApplicationConnection as connectForGuard } from "../build/utils/ConnectionManager.js";
+import { requireCurrentPlugin } from "./live-plugin-guard.mjs";
+
+// Stop first when the plugin in Civil 3D isn't the one built from this source (scripts/live-plugin-guard.mjs).
+await requireCurrentPlugin(() => connectForGuard(async (client) => client.sendCommand("getCivil3DHealth", {})));
 
 const baseUrl = process.env.CIVIL3D_MCP_HTTP_URL ?? "http://127.0.0.1:3000";
 const headers = {
