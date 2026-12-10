@@ -52,7 +52,7 @@ describe("PDF publishing says which paper each page went on", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
     expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });');
     expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
-    expect(publisher).toContain("if (fit != null && !scale.FitToPaper)");
+    expect(publisher).toContain("if (fit != null && fallback && !scale.FitToPaper)");
     const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
     expect(paperMath).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
     expect(paperMath).toContain('"the whole sheet is on it, with blank paper around it"');
@@ -110,6 +110,18 @@ describe("sheets on different papers, and a PDF Civil 3D still holds", () => {
     // A plain read failed while Civil 3D still held the file.
     expect(publisher).toContain("FileShare.ReadWrite | FileShare.Delete");
     // A sheet set to Fit to paper gets the scaling warning only.
-    expect(publisher).toContain("if (fit != null && !scale.FitToPaper)");
+    expect(publisher).toContain("if (fit != null && fallback && !scale.FitToPaper)");
+  });
+});
+
+describe("a paper named in part, and a paper smaller than the sheet", () => {
+  it("takes the sheet's own way round from its size, and warns when an asked-for paper cuts a sheet off", () => {
+    const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
+    // Seen live 2026-12-10: "ARCH_D" put upright plotter sheets (no size in their paper names) on sideways ARCH D.
+    expect(publisher).toContain("?? (layoutSizeMm.Width > 0 && layoutSizeMm.Height > 0 ? layoutSizeMm.Width >= layoutSizeMm.Height : true);");
+    expect(publisher).toContain("give paperSize as one full paper name (e.g. {byPaper[0].Key})");
+    // Fit is set whenever the paper isn't the sheet's size, asked for or not.
+    expect(publisher).toContain("ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper))");
+    expect(publisher).toContain('if (fit != null && !fallback && !scale.FitToPaper && fit.Contains("cut off", StringComparison.Ordinal))');
   });
 });

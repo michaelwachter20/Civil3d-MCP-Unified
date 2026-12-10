@@ -89,7 +89,7 @@ internal static class PdfPublisher
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
           "These sheets go on different papers, and one PDF from Civil 3D holds one paper size: "
           + string.Join("; ", byPaper.Select(group => $"{group.Key}: {string.Join(", ", group.Select(sheet => sheet.Layout))}"))
-          + ". Publish each paper size to its own PDF, or give paperSize to put them all on one paper. Nothing was plotted.");
+          + $". Publish each paper size to its own PDF, or give paperSize as one full paper name (e.g. {byPaper[0].Key}) to put them all on it. Nothing was plotted.");
       }
 
       using var engine = PlotFactory.CreatePublishEngine();
@@ -98,7 +98,7 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var (info, paper, layoutPaper, fit, scale) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        var (info, paper, layoutPaper, fit, scale, fallback) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
         pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });
         papers.Add(paper);
         // The layout's own plot scale is used. A sheet set to Fit to paper is scaled whenever its paper isn't the
@@ -113,10 +113,16 @@ internal static class PdfPublisher
           warnings.Add($"Layout '{layoutNames[index]}' plots at {scale.Text} (its Page Setup), not full size: scale bars and drawing scales on it don't measure true unless that is meant (a half-size set).");
         }
 
+        // The paper asked for (paperSize) is smaller than the sheet: part of it is cut off.
+        if (fit != null && !fallback && !scale.FitToPaper && fit.Contains("cut off", StringComparison.Ordinal))
+        {
+          warnings.Add($"Layout '{layoutNames[index]}' is on '{paper}', the paper asked for: {fit}. Publish it with a paper of its own size.");
+        }
+
         // Neither the layout's own paper nor one of its size is on the PDF device (a page setup for an office plotter
-        // with a size the device lacks): it went on 11x17 or the device's first paper. Said, not refused (2026-12-10,
-        // from puran-water/autocad-mcp's review).
-        if (fit != null && !scale.FitToPaper)
+        // with a size the device lacks): it went on the smallest that holds it, else 11x17. Said, not refused
+        // (2026-12-10, from puran-water/autocad-mcp's review).
+        if (fit != null && fallback && !scale.FitToPaper)
         {
           warnings.Add($"Layout '{layoutNames[index]}' is set up for {(string.IsNullOrEmpty(layoutPaper) ? "no paper" : $"paper '{layoutPaper}'")}, and {PdfDevice} has no paper of that size, so it went on '{paper}': {fit}. Check the PDF, or publish again with paperSize (e.g. ANSI_D).");
         }
@@ -186,8 +192,9 @@ internal static class PdfPublisher
   /// device, the chosen paper, plot type Layout and the optional plot style table. The layout itself is not changed
   /// (the settings are an override). Throws CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// layout. Also returns the paper chosen, the layout's own paper, and, when neither it nor one of its size was on the
-  /// device, how the page fits the paper it went on (null otherwise), and the layout's plot scale.</summary>
-  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  /// device, how the page fits the paper it went on when that isn't the sheet's own size (null when it is), the
+  /// layout's plot scale, and whether the paper was a fallback (no paper of the sheet's size, none asked for).</summary>
+  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale, bool Fallback) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
@@ -210,7 +217,10 @@ internal static class PdfPublisher
 
     var info = new PlotInfo { Layout = layoutId, OverrideSettings = settings };
     new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled }.Validate(info);
-    return (info, paper, layout.CanonicalMediaName ?? string.Empty, fallback ? DescribeFit(layoutSize, MediaSizeMm(paper)) : null, ScaleOf(layout));
+    // Fit is set whenever the paper isn't the sheet's size, asked for or not: a Fit to paper sheet on any other size is
+    // scaled, and a sheet bigger than an asked-for paper is cut off (2026-12-10).
+    var ownSize = MediaSizeMm(paper) is { } paperMm && SameSize(layoutSize, paperMm);
+    return (info, paper, layout.CanonicalMediaName ?? string.Empty, ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper)), ScaleOf(layout), fallback);
   }
 
   /// <summary>A layout's plot scale from its Page Setup: Fit to paper, or paper units per drawing unit (1 is 1:1).</summary>
@@ -299,7 +309,10 @@ internal static class PdfPublisher
       if (exact != null) return (exact, false);
       var matches = media.Where(name => name.Contains(paperSize.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
       if (matches.Count == 0) throw LookupUtils.NotFound("Paper size", paperSize, media);
-      var landscape = IsLandscape(layoutMedia ?? string.Empty) ?? true;
+      // The layout's own way round: from its paper's name, else its size (a plotter's "ns0000:NorthAmericaArchitectureD
+      // Sheet" carries none and an upright sheet was taken as landscape, seen live 2026-12-10), else landscape.
+      var landscape = IsLandscape(layoutMedia ?? string.Empty)
+        ?? (layoutSizeMm.Width > 0 && layoutSizeMm.Height > 0 ? layoutSizeMm.Width >= layoutSizeMm.Height : true);
       return (matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0], false);
     }
 
