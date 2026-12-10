@@ -52,7 +52,10 @@ describe("PDF publishing says which paper each page went on", () => {
     expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
     expect(publisher).toContain("if (fit != null)");
     expect(publisher).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
-    expect(publisher).toContain('"the sheet is smaller than that paper, so it sits small on the page"');
+    expect(publisher).toContain('"the whole sheet is on it, with blank paper around it"');
+    // No paper of the sheet's size: the smallest one it fits on (a 32x24 sheet on 36x24), before 11x17.
+    expect(publisher).toContain("if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);");
+    expect(publisher.indexOf("SmallestHolding(media, layoutSizeMm)")).toBeLessThan(publisher.indexOf('name.Contains("ANSI_B"'));
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
     expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);

@@ -188,8 +188,8 @@ internal static class PdfPublisher
 
   /// <summary>The paper asked for (its full name, or part of it: "ANSI_D"), else the layout's own if the PDF device has
   /// it, else one of the same size (a plotter's "psk:NorthAmericaLetter" or "Letter" is the device's ANSI_A; seen
-  /// live 2026-12-10, both went on 11x17), else 11x17 landscape, else the device's first; Fallback is true for the
-  /// last two. Part of a name matches several papers ("ANSI_D" is landscape
+  /// live 2026-12-10, both went on 11x17), else the smallest paper the whole sheet fits on (a 32x24 sheet goes on 36x24
+  /// full bleed), else 11x17 landscape, else the device's first; Fallback is true for the last three. Part of a name matches several papers ("ANSI_D" is landscape
   /// and portrait): the one with the layout's own orientation is taken, landscape when that isn't known; it used to be
   /// the first in the list (2026-12-04, from LuiccianDev/autocad-mcp's review). An unmatched
   /// <paramref name="paperSize"/> throws CIVIL3D.OBJECT_NOT_FOUND listing the device's media (LookupUtils.NotFound).</summary>
@@ -208,6 +208,7 @@ internal static class PdfPublisher
 
     if (media.FirstOrDefault(name => name == layoutMedia) is { } own) return (own, false);
     if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);
+    if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);
     return (media.FirstOrDefault(name => name.Contains("ANSI_B", StringComparison.Ordinal) && name.Contains("17.00_x_11.00", StringComparison.Ordinal))
       ?? media.First(), true);
   }
@@ -223,6 +224,22 @@ internal static class PdfPublisher
       ?? sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Height) && Near(item.size.Value.Height, sizeMm.Width)).name;
   }
 
+  /// <summary>The smallest device paper the whole sheet fits on, the same way round first, then turned; of equal size,
+  /// a full-bleed one (no margins, so a sheet as tall as the paper isn't trimmed). Null when none is big enough or
+  /// the layout's size isn't known.</summary>
+  internal static string? SmallestHolding(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  {
+    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
+    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null)
+      .Select(item => (item.name, width: item.size!.Value.Width, height: item.size.Value.Height)).ToList();
+    string? Smallest(Func<(string name, double width, double height), bool> fits) => sized.Where(fits)
+      .OrderBy(item => item.width * item.height)
+      .ThenBy(item => item.name.Contains("full_bleed", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+      .Select(item => item.name).FirstOrDefault();
+    return Smallest(item => item.width >= sizeMm.Width - 1 && item.height >= sizeMm.Height - 1)
+      ?? Smallest(item => item.width >= sizeMm.Height - 1 && item.height >= sizeMm.Width - 1);
+  }
+
   /// <summary>A canonical media name's size in mm ("ANSI_B_(17.00_x_11.00_Inches)", "ISO_A3_(420.00_x_297.00_MM)");
   /// null when the name doesn't carry one.</summary>
   internal static (double Width, double Height)? MediaSizeMm(string mediaName)
@@ -234,8 +251,8 @@ internal static class PdfPublisher
     return (double.Parse(size.Groups[1].Value, invariant) * factor, double.Parse(size.Groups[2].Value, invariant) * factor);
   }
 
-  /// <summary>How a layout's paper fits the paper it went on: cut off when it is larger either way round, small on the
-  /// page when it fits; a plain "it may not fit" when a size isn't known.</summary>
+  /// <summary>How a layout's paper fits the paper it went on: cut off when it is larger either way round, whole with
+  /// blank paper around it when it fits; a plain "it may not fit" when a size isn't known.</summary>
   internal static string DescribeFit((double Width, double Height) layoutMm, (double Width, double Height)? paperMm)
   {
     if (layoutMm.Width <= 0 || layoutMm.Height <= 0 || paperMm is not { } paper) return "it may not fit the page";
@@ -243,6 +260,6 @@ internal static class PdfPublisher
     var (longPaper, shortPaper) = (Math.Max(paper.Width, paper.Height), Math.Min(paper.Width, paper.Height));
     return longSheet > longPaper + 1 || shortSheet > shortPaper + 1
       ? "the sheet is bigger than that paper, so part of it may be cut off"
-      : "the sheet is smaller than that paper, so it sits small on the page";
+      : "the whole sheet is on it, with blank paper around it";
   }
 }
