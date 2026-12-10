@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.2.0 — 2026-12-10
 
 - **Commands that write files now ask you first:** `acad_command` runs SAVEAS, SAVE, WBLOCK, EXPORT, DXFOUT, PLOT,
   ETRANSMIT and the other file-writing commands only after you click Allow in a window in Civil 3D that shows the
