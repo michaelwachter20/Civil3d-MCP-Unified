@@ -117,6 +117,9 @@ internal static class ScriptToolChecks
     Assert(none == null && apart!.Contains("don't overlap"), "Surfaces apart give no grid and say why.");
     var (tooMany, why) = DeviationMath.Grid((0, 0, 1000, 1000), (0, 0, 1000, 1000), 1, 0, null, 20000);
     Assert(tooMany == null && why!.Contains("larger gridSpacing"), "Too many points are refused with advice.");
+    // 2026-12-10 audit: a tiny spacing overflowed columns * rows (a long) and passed the limit.
+    var (overflow, overflowWhy) = DeviationMath.Grid((0, 0, 3500, 3500), (0, 0, 3500, 3500), 1e-6, 0, null, 20000);
+    Assert(overflow == null && overflowWhy!.Contains("larger gridSpacing"), "A grid too fine to count in a long is refused, not overflowed.");
   }
 
   /// <summary>Known answers for the as-built check (DeviationMath): a constant +0.05 offset gives mean and RMSE 0.05

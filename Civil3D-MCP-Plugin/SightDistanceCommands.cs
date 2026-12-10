@@ -114,7 +114,16 @@ public static class SightDistanceCommands
         try
         {
           var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName!);
-          var profileId = FindProfileId(alignment, transaction, profileName!);
+          var profileId = FindProfileId(alignment, transaction, profileName!, out var available);
+          // A misspelt profile gave no curves, then "N/A" and kValueCompliant false under a success (plugin audit
+          // 2026-12-10): it fails the call, as in checkStoppingDistance.
+          if (profileId == ObjectId.Null)
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+              $"Alignment '{alignmentName}' has no profile '{profileName}'. Its profiles: "
+              + (available.Count == 0 ? "none." : string.Join(", ", available.Select(name => $"'{name}'")) + "."));
+          }
+
           var curve = CurveAtStation(ReadVerticalCurves(transaction, profileId), checkStation.Value);
           // A profile's K is in the drawing's units, whichever units the speed came in.
           var (sagTable, crestTable) = ProfileEditCommands.MinimumK(metricDrawing ? speedKmh : speedMph, metricDrawing);
@@ -124,7 +133,8 @@ public static class SightDistanceCommands
           result["stationChecked"] = checkStation;
           result["kValueAtStation"] = curve is { } found ? Math.Round(found.K, 1) : (object?)"N/A";
           result["curveTypeAtStation"] = curve is { } atStation ? (atStation.Sag ? "sag" : "crest") : null;
-          result["kValueCompliant"] = curve is { } c && c.K >= (c.Sag ? sagLimit : crestLimit);
+          // Null on a tangent: there is no K to comply or not (it read false, as if failing).
+          result["kValueCompliant"] = curve is { } c ? c.K >= (c.Sag ? sagLimit : crestLimit) : null;
         }
         catch (JsonRpcDispatchException)
         {
@@ -225,10 +235,12 @@ public static class SightDistanceCommands
       var checkedCount = 0;
 
       // The interval is checked positive and the count capped above, so this ends.
+      var sampledCurves = new HashSet<VerticalCurve>();
       for (double sta = startSta; sta <= endSta; sta += stationInterval)
       {
         checkedCount++;
         if (CurveAtStation(curves, sta) is not { } curve) continue;
+        sampledCurves.Add(curve);
         var required = curve.Sag ? ksagMin : kcrestMin;
         if (curve.K < required)
         {
@@ -242,6 +254,25 @@ public static class SightDistanceCommands
             ["severity"] = curve.K < required * 0.75 ? "FAIL" : "WARN",
           });
         }
+      }
+
+      // A curve shorter than the interval can fall between two samples (1005 to 1020 with samples at 1000 and 1025)
+      // and was never looked at, so a profile read "compliant" (plugin audit 2026-12-10): every curve in the range
+      // that no sample landed on is checked too, at its start.
+      foreach (var curve in curves.Where(curve => curve.End >= startSta && curve.Start <= endSta && !sampledCurves.Contains(curve)))
+      {
+        var required = curve.Sag ? ksagMin : kcrestMin;
+        if (curve.K >= required) continue;
+        violations.Add(new Dictionary<string, object?>
+        {
+          ["station"] = Math.Round(Math.Max(curve.Start, startSta), 2),
+          ["curveType"] = curve.Sag ? "sag" : "crest",
+          ["kValue"] = Math.Round(curve.K, 1),
+          ["kValueRequired"] = required,
+          ["deficiency"] = Math.Round(required - curve.K, 1),
+          ["severity"] = curve.K < required * 0.75 ? "FAIL" : "WARN",
+          ["note"] = "a curve between two sampled stations",
+        });
       }
 
       return new Dictionary<string, object?>

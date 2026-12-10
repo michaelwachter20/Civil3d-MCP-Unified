@@ -434,6 +434,9 @@ public static class PlanProductionCommands
       if (!string.IsNullOrWhiteSpace(viewName) && along == null)
       {
         TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
+        // The named view sets the view height, which changes the scale: the scale asked for wins again, centred on
+        // the view (the answer reported a scale the viewport no longer had; plugin audit 2026-12-10).
+        if (scaleSet.HasValue) viewport.CustomScale = scaleSet.Value.CustomScale;
       }
 
       // Turned on last, once its scale and view are all set: turning it on can open its layout for a moment. Then

@@ -390,7 +390,26 @@ internal static class McpRibbon
 
     public bool CanExecute(object? parameter) => true;
 
-    public void Execute(object? parameter) => _action(parameter);
+    public void Execute(object? parameter) => Guarded(() => _action(parameter));
+  }
+
+  /// <summary>
+  /// Runs a ribbon button's action so an error can't escape into Civil 3D: it is logged, said on the command line and
+  /// the ribbon redrawn from the real state (a permissions file that couldn't be written threw out of the handler and
+  /// left the ribbon showing the old level; plugin audit 2026-12-10).
+  /// </summary>
+  private static void Guarded(Action action)
+  {
+    try
+    {
+      action();
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Error("Ribbon", "A ribbon button failed.", exception);
+      PluginEntry.Say($"Civil 3D MCP: that didn't work: {exception.Message}");
+      try { Refresh(); } catch (Exception) { /* the ribbon itself is gone: nothing more to show */ }
+    }
   }
 
   /// <summary>Minimal WPF <see cref="ICommand"/> that runs an action; always enabled.</summary>
@@ -404,6 +423,6 @@ internal static class McpRibbon
 
     public bool CanExecute(object? parameter) => true;
 
-    public void Execute(object? parameter) => _action();
+    public void Execute(object? parameter) => Guarded(_action);
   }
 }

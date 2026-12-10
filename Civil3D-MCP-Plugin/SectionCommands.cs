@@ -153,6 +153,13 @@ public static class SectionCommands
       }
       else if (interval.HasValue && interval.Value > 0)
       {
+        // Every sample line is made in one write on the main thread: interval 0.01 on 2,000 ft asked for 200,001
+        // (plugin audit 2026-12-10).
+        if ((alignment.EndingStation - alignment.StartingStation) / interval.Value > 5000)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"An interval of {interval.Value} gives more than 5,000 sample lines along '{alignment.Name}'; use a larger one. Nothing was created.");
+        }
+
         stations.AddRange(StationMath.IntervalStations(alignment.StartingStation, alignment.EndingStation, interval.Value));
         if (alignment.EndingStation - stations[^1] > 0.001)
         {

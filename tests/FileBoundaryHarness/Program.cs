@@ -365,7 +365,8 @@ DesignCheckChecks.Run();
     Assert(SightMath.StoppingFeet(speed) == stopping, $"Stopping at {speed} mph is {stopping} ft: {SightMath.StoppingFeet(speed)}");
     Assert(SightMath.PassingDistanceFeet(speed) == passing, $"Passing at {speed} mph is {passing} ft.");
   }
-  (double Kmh, double Metres)[] aashtoMetric = [(50, 65), (60, 85), (80, 130), (100, 185), (120, 250)];
+  // 90 and 110 km/h were 5 m short until 2026-12-10 (the braking term).
+  (double Kmh, double Metres)[] aashtoMetric = [(50, 65), (60, 85), (80, 130), (90, 160), (100, 185), (110, 220), (120, 250)];
   foreach (var (kmh, metres) in aashtoMetric)
   {
     Assert(SightMath.StoppingMetres(kmh) == metres, $"Stopping at {kmh} km/h is {metres} m: {SightMath.StoppingMetres(kmh)}");
@@ -421,6 +422,17 @@ DesignCheckChecks.Run();
     "Handing the point collection to other code asks, since what it does there can't be seen.");
   Assert(!PointCreationRules.ScriptRemovesPoints("foreach (ObjectId id in CivilDoc.CogoPoints) Count++;"),
     "Reading points doesn't count as deleting them.");
+  // 2026-12-10 plugin audit: an alias from any expression, erasing while walking the collection, and every
+  // CREATEPOINT... command ask too; reading the collection and point groups still don't.
+  Assert(PointCreationRules.ScriptAddsPoints("var pts = CivilDocument.GetCivilDocument(Database).CogoPoints; pts.Add(new Point3d(1, 2, 3), \"x\", true);")
+    && PointCreationRules.ScriptRemovesPoints("var pts = CivilDoc?.CogoPoints; pts.Clear();")
+    && PointCreationRules.ScriptRemovesPoints("foreach (ObjectId id in CivilDoc.CogoPoints) Transaction.GetObject(id, OpenMode.ForWrite).Erase();")
+    && !PointCreationRules.ScriptAddsPoints("var count = CivilDoc.CogoPoints.Count; names.Add(\"a\");"),
+    "Points made or deleted through an alias of any expression, or erased while walking the collection, must ask.");
+  Assert(PointCreationRules.IsCreateCommand("CREATEPOINTAUTOMATIC") && PointCreationRules.IsCreateCommand("AeccCreatePointOnGrid")
+    && PointCreationRules.IsCreateCommand("CREATEPTSTATIONOFFSET") && !PointCreationRules.IsCreateCommand("CREATEPOINTGROUP")
+    && !PointCreationRules.IsCreateCommand("CREATEPOINTCLOUD"),
+    "Every CREATEPOINT... command asks; point groups and point clouds don't.");
   Assert(PointCreationRules.IsCreateCommand("CREATEPOINTS") && PointCreationRules.IsCreateCommand("createpoints")
          && !PointCreationRules.IsCreateCommand("IMPORTPOINTS"),
     "CREATEPOINTS asks; IMPORTPOINTS (Civil 3D's own importer) doesn't.");

@@ -82,10 +82,13 @@ public static class PipeHydraulicsCommands
         byName[key] = (pipe, qFull, headLoss);
         nodeNames[pipe.StartNode] = pipe.StartStructure ?? $"{pipe.Name} start (no structure)";
         nodeNames[pipe.EndNode] = pipe.EndStructure ?? $"{pipe.Name} end (no structure)";
+        // InvertIn is the start's invert: startDown means water runs from start to end, so the start node is the
+        // upstream one. The two were swapped, so the walk ran uphill: the top structure came out as the outfall and
+        // pipes showed surcharged (plugin audit 2026-12-10).
         var startDown = pipe.InvertIn >= pipe.InvertOut;
         walk.Add(new PipeMath.HglPipe(key,
-          startDown ? pipe.EndNode : pipe.StartNode,
           startDown ? pipe.StartNode : pipe.EndNode,
+          startDown ? pipe.EndNode : pipe.StartNode,
           headLoss,
           Math.Min(pipe.InvertIn, pipe.InvertOut)));
       }

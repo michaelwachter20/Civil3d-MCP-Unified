@@ -281,12 +281,14 @@ public static class CivilObjectUtils
   /// <summary>The profile named <paramref name="name"/> (case-insensitive) on <paramref name="alignment"/>. CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
   public static Profile FindProfileByName(Alignment alignment, Transaction transaction, string name, OpenMode openMode)
   {
+    // Each candidate is read only; only the match is opened as asked. Opening every one for write refused a write to
+    // FG when an earlier EG was on a locked layer, naming EG (plugin audit 2026-12-10).
     foreach (ObjectId objectId in alignment.GetProfileIds())
     {
-      var profile = GetRequiredObject<Profile>(transaction, objectId, openMode);
+      var profile = GetRequiredObject<Profile>(transaction, objectId, OpenMode.ForRead);
       if (string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase))
       {
-        return profile;
+        return openMode == OpenMode.ForWrite ? GetRequiredObject<Profile>(transaction, objectId, OpenMode.ForWrite) : profile;
       }
     }
 
@@ -296,12 +298,13 @@ public static class CivilObjectUtils
   /// <summary>The surface named <paramref name="name"/> (case-insensitive), any surface type. CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
   public static CivilSurface FindSurfaceByName(CivilDocument civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    // Read only until the match, as for profiles.
     foreach (ObjectId objectId in civilDoc.GetSurfaceIds())
     {
-      var surface = GetRequiredObject<CivilSurface>(transaction, objectId, openMode);
+      var surface = GetRequiredObject<CivilSurface>(transaction, objectId, OpenMode.ForRead);
       if (string.Equals(surface.Name, name, StringComparison.OrdinalIgnoreCase))
       {
-        return surface;
+        return openMode == OpenMode.ForWrite ? GetRequiredObject<CivilSurface>(transaction, objectId, OpenMode.ForWrite) : surface;
       }
     }
 
@@ -311,12 +314,13 @@ public static class CivilObjectUtils
   /// <summary>The corridor named <paramref name="name"/> (case-insensitive). CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
   public static Corridor FindCorridorByName(CivilDocument civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
+    // Read only until the match, as for profiles.
     foreach (ObjectId objectId in civilDoc.CorridorCollection)
     {
-      var corridor = GetRequiredObject<Corridor>(transaction, objectId, openMode);
+      var corridor = GetRequiredObject<Corridor>(transaction, objectId, OpenMode.ForRead);
       if (string.Equals(corridor.Name, name, StringComparison.OrdinalIgnoreCase))
       {
-        return corridor;
+        return openMode == OpenMode.ForWrite ? GetRequiredObject<Corridor>(transaction, objectId, OpenMode.ForWrite) : corridor;
       }
     }
 

@@ -95,7 +95,9 @@ internal static class ScriptSymbolCheck
     new("Autodesk.AutoCAD.DatabaseServices.DBTransactionManager", new[] { "Start" }, "starting a separate transaction"),
     new("Autodesk.AutoCAD.DatabaseServices.ObjectId", new[] { "Open" }, "opening objects outside the script's transaction"),
     new("Autodesk.AutoCAD.DatabaseServices.DBObject", new[] { "Close$", "Cancel$" }, "closing objects outside the script's transaction"),
-    new("Autodesk.AutoCAD.DatabaseServices.Database", new[] { "Save", "SaveAs" }, "saving or closing drawings"),
+    // DxfOut too: a read-only script wrote a DXF anywhere the user can write, outside FileBoundary (plugin audit
+    // 2026-12-10). A denylist can't be complete; this closes the drawing-export one.
+    new("Autodesk.AutoCAD.DatabaseServices.Database", new[] { "Save", "SaveAs", "DxfOut", "Wblock" }, "saving, exporting or closing drawings"),
     new("Autodesk.AutoCAD.ApplicationServices.Document", new[] { "LockDocument", "SendStringToExecute", "CloseAndSave", "CloseAndDiscard" }, "locking the drawing or running commands"),
     new("Autodesk.AutoCAD.ApplicationServices.DocumentExtension", null, "saving or closing drawings"),
     new("Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension", null, "opening or creating drawings"),

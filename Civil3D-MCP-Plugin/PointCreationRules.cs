@@ -23,14 +23,20 @@ public static class PointCreationRules
   // `CogoPointCollection pts = ...`), so `pts.Add(...)` counts as well as `CivilDoc.CogoPoints.Add(...)`. An Add on
   // anything else (a list, an ObjectIdCollection) does not: before, any Add in a script that also used CogoPoints asked
   // "create points?", even for a script that only deleted points and listed point groups.
-  private static readonly Regex Alias = new(@"\b(\w+)\s*=\s*[\w\.]*\bCogoPoints\s*;|\bCogoPointCollection\s+(\w+)\b", RegexOptions.Compiled);
+  // Any assignment whose value is the collection itself (not a member of it), however it is reached:
+  // `= CivilDocument.GetCivilDocument(Database).CogoPoints;`, `= CivilDoc?.CogoPoints;`, `= ... as CogoPointCollection;`
+  // slipped past the plain dotted path this used to need, so points were made or deleted with no window (plugin audit
+  // 2026-12-10).
+  private static readonly Regex Alias = new(@"\b(\w+)\s*=[^;=]*\bCogoPoints\b(?!\s*\??\s*\.)[^;]*;|\bCogoPointCollection\s+(\w+)\b", RegexOptions.Compiled);
 
   // The collection handed on to other code (a method argument, a tuple): what is done with it there can't be seen, so
   // it errs toward asking. A foreach over it (`in CivilDoc.CogoPoints)`) is only reading.
   private static readonly Regex HandedOn = new(@"(?<!\bin\s+[\w\.]*)\bCogoPoints\s*[,)]", RegexOptions.Compiled);
 
-  // A CogoPoint object erased directly: deletes a point too.
-  private static readonly Regex ErasesPoint = new(@"\bCogoPoint\b[\s\S]*\.\s*Erase\s*\(", RegexOptions.Compiled);
+  // A CogoPoint object erased directly, or anything erased in code that walks the collection (`foreach (ObjectId id in
+  // CivilDoc.CogoPoints) ... .Erase()`; `\bCogoPoint\b` didn't match the word CogoPoints): deletes a point too. It
+  // errs toward asking (plugin audit 2026-12-10).
+  private static readonly Regex ErasesPoint = new(@"\bCogoPoints?\b[\s\S]*\.\s*Erase\s*\(", RegexOptions.Compiled);
 
   // Civil 3D's point-making commands (not IMPORTPOINTS: that is its own importer, with its own dialog).
   private static readonly HashSet<string> CreateCommands = new(StringComparer.OrdinalIgnoreCase)
@@ -55,6 +61,16 @@ public static class PointCreationRules
   public static bool ScriptRemovesPoints(string code) => CallsOnCollection(code, @"Remove\w*|Clear") || ErasesPoint.IsMatch(code);
 
   /// <summary>True when <paramref name="commandName"/> (without its _ . - prefixes) is one of Civil 3D's
-  /// point-making commands.</summary>
-  public static bool IsCreateCommand(string commandName) => CreateCommands.Contains(commandName);
+  /// point-making commands: the listed ones, and any CREATEPOINT... / CREATEPT... command (CREATEPOINTAUTOMATIC,
+  /// CREATEPOINTONGRID, CREATEPOINTSTATIONOFFSET, ...: five names were listed, so the rest asked nothing; plugin audit
+  /// 2026-12-10), with or without the AECC prefix, except point groups and point clouds.</summary>
+  public static bool IsCreateCommand(string commandName)
+  {
+    if (CreateCommands.Contains(commandName)) return true;
+    var name = commandName.StartsWith("AECC", StringComparison.OrdinalIgnoreCase) ? commandName[4..] : commandName;
+    var creates = name.StartsWith("CREATEPOINT", StringComparison.OrdinalIgnoreCase) || name.StartsWith("CREATEPT", StringComparison.OrdinalIgnoreCase);
+    return creates
+      && !name.StartsWith("CREATEPOINTGROUP", StringComparison.OrdinalIgnoreCase)
+      && !name.StartsWith("CREATEPOINTCLOUD", StringComparison.OrdinalIgnoreCase);
+  }
 }

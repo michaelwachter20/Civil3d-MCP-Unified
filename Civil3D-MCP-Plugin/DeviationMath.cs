@@ -96,12 +96,16 @@ internal static class DeviationMath
       return (null, "the two surfaces' extents don't overlap there (after the inset and boundary)");
     }
 
-    var columns = (long)Math.Ceiling((maxX - minX) / spacing);
-    var rows = (long)Math.Ceiling((maxY - minY) / spacing);
-    if (columns * rows > maxPoints)
+    // Counted in doubles: a tiny spacing made columns * rows overflow a long and slip past the limit (plugin audit).
+    var columnCount = Math.Ceiling((maxX - minX) / spacing);
+    var rowCount = Math.Ceiling((maxY - minY) / spacing);
+    if (columnCount * rowCount > maxPoints)
     {
-      return (null, $"a grid every {spacing} over {maxX - minX:0.##} x {maxY - minY:0.##} has {columns * rows} points, over the {maxPoints} one check takes: give a larger gridSpacing");
+      return (null, $"a grid every {spacing} over {maxX - minX:0.##} x {maxY - minY:0.##} has {columnCount * rowCount:0} points, over the {maxPoints} one check takes: give a larger gridSpacing");
     }
+
+    var columns = (long)columnCount;
+    var rows = (long)rowCount;
 
     var points = new List<(double X, double Y)>((int)(columns * rows));
     for (var row = 0; row < rows; row++)

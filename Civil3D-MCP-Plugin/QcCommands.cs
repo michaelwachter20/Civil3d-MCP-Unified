@@ -416,16 +416,16 @@ public static class QcCommands
         var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, name, OpenMode.ForRead);
         var findings = new List<Dictionary<string, object?>>();
 
-        // Check overall corridor validity via reflection
-        var isValid = CivilObjectUtils.GetBoolProperty(corridor, "IsValid") ?? true;
-        if (!isValid)
+        // Civil 3D 2027's Corridor has no IsValid (read late-bound, it always came back "valid", so this never fired;
+        // plugin audit 2026-12-10): it has IsOutOfDate, true when it needs a rebuild.
+        if (corridor.IsOutOfDate)
         {
           findings.Add(new Dictionary<string, object?>
           {
             ["severity"] = "error",
             ["type"] = "corridor_invalid",
             ["corridorName"] = corridor.Name,
-            ["message"] = $"Corridor '{corridor.Name}' reports IsValid = false. A rebuild may be required.",
+            ["message"] = $"Corridor '{corridor.Name}' is out of date: rebuild it before trusting its sections, surfaces and quantities.",
           });
         }
 
@@ -607,7 +607,22 @@ public static class QcCommands
 
           if (minVelocity.HasValue || maxVelocity.HasValue)
           {
-            var velocity = GetAnyDouble(pipe, "Velocity", "FlowVelocity") ?? 0;
+            // A pipe has no velocity property on Civil 3D 2027, so this read gave 0 and no velocity finding ever came out
+            // (plugin audit 2026-12-10): say it can't be checked here, as for cover, rather than nothing.
+            var readVelocity = GetAnyDouble(pipe, "Velocity", "FlowVelocity");
+            if (readVelocity == null)
+            {
+              findings.Add(new Dictionary<string, object?>
+              {
+                ["severity"] = "info",
+                ["type"] = "pipe_velocity_unknown",
+                ["pipeName"] = pipeName,
+                ["message"] = $"Pipe '{pipeName}': Civil 3D gives no velocity for a pipe, so it can't be checked here. Run civil3d_pipe hydraulic_analysis (with the design flows) for velocities.",
+              });
+              continue;
+            }
+
+            var velocity = readVelocity.Value;
             if (minVelocity.HasValue && velocity < minVelocity.Value && velocity > 0)
             {
               findings.Add(new Dictionary<string, object?>
@@ -1071,10 +1086,10 @@ public static class QcCommands
           foreach (ObjectId corrId in civilDoc.CorridorCollection)
           {
             var corridor = CivilObjectUtils.GetRequiredObject<Corridor>(transaction, corrId, OpenMode.ForRead);
-            var isValid = CivilObjectUtils.GetBoolProperty(corridor, "IsValid") ?? true;
-            if (!isValid)
+            // IsOutOfDate, not IsValid (no such property on 2027's Corridor: every corridor printed [OK]).
+            if (corridor.IsOutOfDate)
             {
-              sb.AppendLine($"  [ERROR] {corridor.Name}: IsValid=false — rebuild required");
+              sb.AppendLine($"  [ERROR] {corridor.Name}: out of date, rebuild required");
               totalViolations++;
             }
             else
@@ -1088,14 +1103,15 @@ public static class QcCommands
         // Pipe Networks
         if (includePipeNetworks)
         {
-          checksRun++;
+          // Only listed, not checked (it printed [OK] and counted as a check; plugin audit 2026-12-10): the pipe checks
+          // need limits, which check_pipe_network takes.
           sectionsIncluded.Add("pipeNetworks");
-          sb.AppendLine("--- PIPE NETWORK CHECKS ---");
+          sb.AppendLine("--- PIPE NETWORKS (listed, not checked: run check_pipe_network with cover and velocity limits) ---");
           foreach (var networkObj in EnumerateAllPipeNetworks(civilDoc, transaction))
           {
             var networkName = CivilObjectUtils.GetName(networkObj) ?? "unknown";
             var pipeIds = GetChildObjectIds(networkObj, "GetPipeIds", "PipeIds", "Pipes", "PipeCollection").ToList();
-            sb.AppendLine($"  [OK] {networkName} ({pipeIds.Count} pipes)");
+            sb.AppendLine($"  {networkName} ({pipeIds.Count} pipes)");
           }
           sb.AppendLine();
         }

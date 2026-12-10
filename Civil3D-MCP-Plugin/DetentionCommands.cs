@@ -211,6 +211,13 @@ public static class DetentionCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "elevationIncrement must be positive.");
     }
 
+    // Each step extracts contours on Civil 3D's main thread: a tiny increment (0.0001 over 10 ft is 100,000 steps)
+    // froze it (plugin audit 2026-12-10).
+    if ((topElevation - bottomElevation) / elevIncrement > 1000)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"elevationIncrement {elevIncrement} gives more than 1,000 steps from {bottomElevation} to {topElevation}; use a larger one.");
+    }
+
     // Contours are extracted into the drawing to measure them. MeasureAsync never commits, so none are left behind.
     return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {

@@ -186,15 +186,21 @@ public static class WorkflowCommands
       }),
       "syncDataShortcuts");
 
+    // Said from what the two steps answered: it read "published and synchronized" and both "completed" whatever
+    // they said (already_published, not_confirmed, up_to_date, manual_step_required; plugin audit 2026-12-10).
+    var publishStatus = publishResult.TryGetValue("status", out var publishValue) ? publishValue as string : null;
+    var syncStatus = syncResult.TryGetValue("status", out var syncValue) ? syncValue as string : null;
+    var publishStep = dryRun ? "skipped" : publishStatus is "published" or "already_published" ? "completed" : publishStatus ?? "unknown";
+    var syncStep = syncStatus is "synchronized" or "up_to_date" ? "completed" : syncStatus ?? "unknown";
     return WorkflowResult(
       "data_shortcut_publish_sync",
       dryRun
         ? $"Dry run: nothing was published for '{shortcutName}'."
-        : $"Published and synchronized data shortcut '{shortcutName}'.",
+        : $"Data shortcut '{shortcutName}': publish {publishStatus ?? "unknown"}, sync {syncStatus ?? "unknown"}.",
       new List<Dictionary<string, object?>>
       {
-        WorkflowStep("Publish data shortcut", "project.data_shortcut_create", dryRun ? "skipped" : "completed", publishResult),
-        WorkflowStep("Synchronize published shortcut", "project.data_shortcut_sync", "completed", syncResult),
+        WorkflowStep("Publish data shortcut", "project.data_shortcut_create", publishStep, publishResult),
+        WorkflowStep("Synchronize published shortcut", "project.data_shortcut_sync", syncStep, syncResult),
       },
       new Dictionary<string, object?>
       {

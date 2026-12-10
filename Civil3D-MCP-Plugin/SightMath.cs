@@ -50,7 +50,13 @@ public static class SightMath
   public static double StoppingMetres(double kmh, double gradePercent = 0, double reactionSeconds = 2.5, double? friction = null)
   {
     CheckGrade(gradePercent, friction);
-    var distance = 0.278 * kmh * reactionSeconds + kmh * kmh / (254.0 * ((friction ?? DesignFriction) + gradePercent / 100.0));
+    // On the level with the design deceleration, AASHTO's metric braking term is 0.039 V^2 / a with a = 3.4 m/s^2.
+    // V^2 / (254 x 0.348) came out 5 m short at 90 and 110 km/h (155 and 215 instead of 160 and 220; plugin audit
+    // 2026-12-10); with a grade or a given friction the friction form stays, as AASHTO's grade formula has it.
+    var braking = Math.Abs(gradePercent) < 1e-9 && friction == null
+      ? 0.039 * kmh * kmh / 3.4
+      : kmh * kmh / (254.0 * ((friction ?? DesignFriction) + gradePercent / 100.0));
+    var distance = 0.278 * kmh * reactionSeconds + braking;
     return RoundedForDesign(distance, gradePercent, friction);
   }
 

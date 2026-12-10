@@ -468,16 +468,26 @@ public static class AssemblyCreationCommands
       return true;
     }
 
+    // Yes/no parameters (ParamsBool) were never looked at, so the AI was told such a parameter doesn't exist
+    // (civil3dfactory review 2026-12-10).
+    var flag = subassembly.ParamsBool.FirstOrDefault(parameter => string.Equals(parameter.Key, key, StringComparison.OrdinalIgnoreCase));
+    if (flag != null)
+    {
+      flag.Value = Convert.ToBoolean(value, System.Globalization.CultureInfo.InvariantCulture);
+      return true;
+    }
+
     return false;
   }
 
-  /// <summary>All of a stock subassembly's parameters (double, long and string) by key.</summary>
+  /// <summary>All of a stock subassembly's parameters (double, long, string and yes/no) by key.</summary>
   private static Dictionary<string, object?> ParameterValues(Subassembly subassembly)
   {
     var values = new Dictionary<string, object?>();
     foreach (var parameter in subassembly.ParamsDouble) values[parameter.Key] = parameter.Value;
     foreach (var parameter in subassembly.ParamsLong) values[parameter.Key] = parameter.Value;
     foreach (var parameter in subassembly.ParamsString) values[parameter.Key] = parameter.Value;
+    foreach (var parameter in subassembly.ParamsBool) values[parameter.Key] = parameter.Value;
     return values;
   }
 

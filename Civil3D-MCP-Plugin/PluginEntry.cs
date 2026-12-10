@@ -39,9 +39,19 @@ public sealed class PluginEntry : IExtensionApplication
       // CIVIL3D_MCP_AUTOSTART=true restores starting the listener as soon as the plugin loads.
       if (string.Equals(Environment.GetEnvironmentVariable("CIVIL3D_MCP_AUTOSTART"), "true", StringComparison.OrdinalIgnoreCase))
       {
-        PluginRuntime.StartServer();
-        PluginLog.Info("PluginEntry", $"Civil3D MCP plugin loaded; listener auto-started on port {PluginRuntime.Port}. Log file: {PluginLog.LogFilePath}");
-        WriteMessage($"Civil3D MCP plugin loaded; AI connection is ON (port {PluginRuntime.Port}). C3DMCPSTOP turns it off.");
+        // Its own try: a failed autostart (no free port, session file not writable) jumped past McpRibbon.Initialize
+        // below, so that session had no ribbon tab (permissions, pause, password; plugin audit 2026-12-10).
+        try
+        {
+          PluginRuntime.StartServer();
+          PluginLog.Info("PluginEntry", $"Civil3D MCP plugin loaded; listener auto-started on port {PluginRuntime.Port}. Log file: {PluginLog.LogFilePath}");
+          WriteMessage($"Civil3D MCP plugin loaded; AI connection is ON (port {PluginRuntime.Port}). C3DMCPSTOP turns it off.");
+        }
+        catch (System.Exception exception)
+        {
+          PluginLog.Error("PluginEntry", "The AI connection didn't start automatically.", exception);
+          WriteMessage($"Civil3D MCP plugin loaded, but the AI connection didn't start: {exception.Message} Try C3DMCPSTART.");
+        }
       }
       else
       {

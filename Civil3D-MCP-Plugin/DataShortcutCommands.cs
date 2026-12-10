@@ -92,6 +92,14 @@ public static class DataShortcutCommands
         RestoreProject(workingFolder, current);
       }
 
+      // Whether each of the drawing's own objects is published: by name in the current project's list, as publishing
+      // itself checks (line ~697). It was read from property names Civil 3D 2027 doesn't have, so always false (ADN
+      // review and plugin audit 2026-12-10).
+      foreach (var item in exportable)
+      {
+        item["isExported"] = published.Any(entry => string.Equals((string?)entry["name"], (string?)item["objectName"], StringComparison.OrdinalIgnoreCase));
+      }
+
       return new Dictionary<string, object?>
       {
         ["incoming"] = incoming,
@@ -762,7 +770,9 @@ public static class DataShortcutCommands
 
     if (isReference && IsIncomingSupportedType(objectType))
     {
-      var sourceFilePath = GetAnyString(dbObject, "SourceFilePath", "ReferencePath", "SourceDrawingPath", "SourceDrawing", "ShortcutSourceFile") ?? string.Empty;
+      // Civil 3D 2027 gives a reference's source through GetReferenceInfo() (a DataShortcutKey), not a property: the
+      // names read before don't exist, so this was always "" (ADN review, checked in the 2027 metadata, 2026-12-10).
+      var sourceFilePath = ReferenceSourceDrawing(dbObject) ?? string.Empty;
       var isValid = GetAnyBool(dbObject, "IsReferenceValid", "ReferenceIsValid", "IsValid") ?? true;
       var isStale = GetAnyBool(dbObject, "IsReferenceStale", "ReferenceIsStale", "IsOutOfDate", "IsReferenceOutOfDate") ?? false;
 
@@ -777,13 +787,28 @@ public static class DataShortcutCommands
       return;
     }
 
-    var isExported = GetAnyBool(dbObject, "IsExportedToDataShortcuts", "IsPublishedAsDataShortcut", "IsSharedAsShortcut") ?? false;
+    // isExported is set by the caller from the project's published list (no entity property says it).
     exportable.Add(new Dictionary<string, object?>
     {
       ["objectName"] = name,
       ["objectType"] = objectType,
-      ["isExported"] = isExported,
+      ["isExported"] = null,
     });
+  }
+
+  /// <summary>The source drawing of a data shortcut reference (Entity.GetReferenceInfo().SourceDrawing), or null when
+  /// it isn't a Civil entity or Civil 3D can't say.</summary>
+  internal static string? ReferenceSourceDrawing(AcDbObject dbObject)
+  {
+    if (dbObject is not Autodesk.Civil.DatabaseServices.Entity civilEntity) return null;
+    try
+    {
+      return civilEntity.GetReferenceInfo()?.SourceDrawing;
+    }
+    catch (System.Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or InvalidOperationException or ArgumentException)
+    {
+      return null;
+    }
   }
 
   /// <summary>Whether a reference of this type is listed as incoming. 2026-12-03 review: referenced pressure networks

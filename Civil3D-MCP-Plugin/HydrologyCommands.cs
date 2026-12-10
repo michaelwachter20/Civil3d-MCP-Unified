@@ -218,6 +218,15 @@ public static class HydrologyCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "traceHydrologyFlowPath requires maxSteps greater than zero.");
     }
 
+    // Capped, and the loop can be cancelled: an unbounded maxSteps ran on Civil 3D's main thread with no way out
+    // (plugin audit 2026-12-10).
+    if (maxSteps > 10_000)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"maxSteps {maxSteps} is over the 10,000 one trace takes; use a larger stepDistance.");
+    }
+
+    // Taken here: the main-thread callback doesn't see the request's context.
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
@@ -233,6 +242,7 @@ public static class HydrologyCommands
 
       for (var stepIndex = 0; stepIndex < maxSteps; stepIndex++)
       {
+        cancellation.ThrowIfCancellationRequested();
         var nextPoint = FindSteepestDescentPoint(surface, currentX, currentY, currentElevation, stepDistance);
         if (nextPoint == null)
         {
@@ -558,7 +568,6 @@ public static class HydrologyCommands
       
       var watershedPoints = new List<Dictionary<string, object?>>();
       var contributingPoints = new HashSet<(double x, double y)>();
-      var testedPoints = new HashSet<(double x, double y)>();
       
       var minX = outletX - searchRadius;
       var maxX = outletX + searchRadius;
@@ -570,12 +579,9 @@ public static class HydrologyCommands
         cancellation.ThrowIfCancellationRequested();
         for (var testY = minY; testY <= maxY; testY += gridSpacing)
         {
-          var key = (Math.Round(testX / gridSpacing) * gridSpacing, Math.Round(testY / gridSpacing) * gridSpacing);
-          if (testedPoints.Contains(key))
-          {
-            continue;
-          }
-          testedPoints.Add(key);
+          // No "already tested" check: the two loops never visit a point twice, and the rounded key (halves to even)
+          // made neighbouring columns share one, so about half the grid was skipped for some outlet coordinates
+          // (plugin audit 2026-12-10).
 
           double testElevation;
           try

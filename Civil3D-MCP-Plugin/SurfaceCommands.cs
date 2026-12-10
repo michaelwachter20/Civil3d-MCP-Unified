@@ -48,7 +48,8 @@ public static class SurfaceCommands
           ["handle"] = CivilObjectUtils.GetHandle(surface),
           ["type"] = MapSurfaceType(surface),
           ["isReference"] = surface.IsReferenceObject,
-          ["sourcePath"] = CivilObjectUtils.GetStringProperty(surface, "ReferencePath"),
+          // No ReferencePath on 2027's surfaces (always null): the data shortcut's own source (ADN review 2026-12-10).
+          ["sourcePath"] = surface.IsReferenceObject ? DataShortcutCommands.ReferenceSourceDrawing(surface) : null,
         })
         .ToList();
 
@@ -517,7 +518,8 @@ public static class SurfaceCommands
   /// <summary>
   /// Extracts contours of surface <c>name</c> as drawing objects at <c>minorInterval</c>, and again at
   /// <c>majorInterval</c> when it differs, returning their handles. It is a write (new objects in model space) although
-  /// the surface itself is only read. Elevations on both intervals (every major contour, usually) are extracted twice.
+  /// the surface itself is only read. A minor contour at a major elevation is erased again, so each major contour is
+  /// drawn once (it was drawn twice and counted twice; Ligorote72 review 2026-12-10).
   /// </summary>
   public static Task<object?> ExtractSurfaceContoursAsync(JsonObject? parameters)
   {
@@ -528,7 +530,7 @@ public static class SurfaceCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
-      var extracted = ExtractContourEntities(surface, minorInterval, majorInterval);
+      var extracted = ExtractContourEntities(surface, minorInterval, majorInterval, transaction);
 
       return new Dictionary<string, object?>
       {
@@ -716,19 +718,22 @@ public static class SurfaceCommands
       var maxX = boundary.OfType<Point2d>().Max(p => p.X);
       var minY = boundary.OfType<Point2d>().Min(p => p.Y);
       var maxY = boundary.OfType<Point2d>().Max(p => p.Y);
-      var gridSpacing = Math.Max((maxX - minX), (maxY - minY)) / 50.0;
-      if (gridSpacing < 0.01) gridSpacing = 0.01;
+      // About 50 cells each way, sized per axis: one square cell from the longer side skipped a long thin strip
+      // entirely (5000 x 40: cells of 100, the first row at y 50, off the strip, so 0 cut and 0 fill) or counted a row
+      // wider than it (plugin audit 2026-12-10).
+      var spacingX = Math.Max((maxX - minX) / 50.0, 0.01);
+      var spacingY = Math.Max((maxY - minY) / 50.0, 0.01);
 
       double cutVolume = 0;
       double fillVolume = 0;
       double cutArea = 0;
       double fillArea = 0;
       var cellsOffSurface = 0;
-      var cellArea = gridSpacing * gridSpacing;
+      var cellArea = spacingX * spacingY;
 
-      for (var x = minX + gridSpacing / 2; x < maxX; x += gridSpacing)
+      for (var x = minX + spacingX / 2; x < maxX; x += spacingX)
       {
-        for (var y = minY + gridSpacing / 2; y < maxY; y += gridSpacing)
+        for (var y = minY + spacingY / 2; y < maxY; y += spacingY)
         {
           if (!IsPointInPolygon(x, y, boundary))
           {
@@ -774,7 +779,7 @@ public static class SurfaceCommands
         ["regionBoundaryPointCount"] = boundary.Count,
         ["cellsOffSurface"] = cellsOffSurface,
         ["note"] = cellsOffSurface > 0
-          ? $"{cellsOffSurface} grid cells of about {gridSpacing:0.##} square fell outside a surface and aren't counted."
+          ? $"{cellsOffSurface} grid cells of {spacingX:0.##} x {spacingY:0.##} fell outside a surface and aren't counted."
           : null,
         ["units"] = new Dictionary<string, object?>
         {
@@ -1607,7 +1612,7 @@ public static class SurfaceCommands
   /// <summary>Extracts contour entities into the drawing at the minor interval and, when different, the major one
   /// (TIN and grid surfaces only, CIVIL3D.API_ERROR otherwise); CIVIL3D.INVALID_INPUT for bad intervals (see
   /// <see cref="RequireContourIntervals"/>), an empty surface, or more than <see cref="MaxContourLevels"/> elevations.</summary>
-  private static List<ObjectId> ExtractContourEntities(CivilSurface surface, double minorInterval, double majorInterval)
+  private static List<ObjectId> ExtractContourEntities(CivilSurface surface, double minorInterval, double majorInterval, Transaction transaction)
   {
     RequireContourIntervals(minorInterval, majorInterval);
     if (IsEmpty(surface))
@@ -1632,6 +1637,24 @@ public static class SurfaceCommands
     var extracted = minorContours.Cast<ObjectId>().ToList();
     if (Math.Abs(majorInterval - minorInterval) > 1.0e-9)
     {
+      // The minor pass also draws every major elevation: those copies go, so the major pass draws each once.
+      static bool OnMajor(double elevation, double interval) =>
+        Math.Abs(elevation / interval - Math.Round(elevation / interval)) * interval < 1.0e-6;
+      foreach (var id in extracted.ToList())
+      {
+        var elevation = transaction.GetObject(id, OpenMode.ForRead) switch
+        {
+          Autodesk.AutoCAD.DatabaseServices.Polyline polyline => polyline.Elevation,
+          Polyline2d polyline2d => polyline2d.Elevation,
+          _ => double.NaN,
+        };
+        if (double.IsFinite(elevation) && OnMajor(elevation, majorInterval))
+        {
+          transaction.GetObject(id, OpenMode.ForWrite).Erase();
+          extracted.Remove(id);
+        }
+      }
+
       var majorContours = surface switch
       {
         TinSurface tinSurface => tinSurface.ExtractContours(majorInterval),

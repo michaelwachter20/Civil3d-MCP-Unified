@@ -124,9 +124,10 @@ public static class SurveyCommands
         };
       });
     }
-    catch (COMException exception)
+    catch (Exception exception) when (exception is COMException || exception is JsonRpcDispatchException { Code: "CIVIL3D.CONFLICT" })
     {
-      // One database another user has locked shouldn't hide the others.
+      // One database another user has locked shouldn't hide the others; nor should the one open in this Civil 3D,
+      // which SurveyCom refuses with CIVIL3D.CONFLICT for the rest (the whole list failed; plugin audit 2026-12-10).
       return new Dictionary<string, object?> { ["name"] = name, ["path"] = path, ["openError"] = exception.Message };
     }
   }
@@ -572,21 +573,37 @@ public static class SurveyCommands
       }
 
       var figures = new List<object?>();
+      var skipped = new List<string>();
       foreach (var name in names.Where(name => databaseName == null || string.Equals(name, databaseName, StringComparison.OrdinalIgnoreCase)))
       {
-        SurveyCom.WithDatabase<object?>(name, false, project =>
+        try
         {
-          var units = (Units)Units.Of(project);
-          foreach (var figure in SurveyCom.Items(project.Figures))
+          SurveyCom.WithDatabase<object?>(name, false, project =>
           {
-            figures.Add(DescribeFigure(figure, name, units, false));
-          }
+            var units = (Units)Units.Of(project);
+            foreach (var figure in SurveyCom.Items(project.Figures))
+            {
+              figures.Add(DescribeFigure(figure, name, units, false));
+            }
 
-          return null;
-        });
+            return null;
+          });
+        }
+        catch (JsonRpcDispatchException exception) when (databaseName == null && exception.Code == "CIVIL3D.CONFLICT")
+        {
+          // Searching every database: one Civil 3D won't open next to the one the user has open is skipped and named,
+          // instead of failing the whole list (plugin audit 2026-12-10).
+          skipped.Add(name);
+        }
       }
 
-      return new Dictionary<string, object?> { ["figureCount"] = figures.Count, ["figures"] = figures };
+      return new Dictionary<string, object?>
+      {
+        ["figureCount"] = figures.Count,
+        ["figures"] = figures,
+        ["skippedDatabases"] = skipped.Count > 0 ? skipped : null,
+        ["note"] = skipped.Count > 0 ? "Some survey databases couldn't be opened while another one is open in Civil 3D; their figures aren't listed." : null,
+      };
     });
   }
 
@@ -608,11 +625,21 @@ public static class SurveyCommands
 
       foreach (var candidate in names.Where(item => databaseName == null || string.Equals(item, databaseName, StringComparison.OrdinalIgnoreCase)))
       {
-        var answer = SurveyCom.WithDatabase<object?>(candidate, false, project =>
+        object? answer;
+        try
         {
-          var figure = SurveyCom.Find(project.Figures, name);
-          return figure == null ? null : (object?)DescribeFigure(figure, candidate, (Units)Units.Of(project), true);
-        });
+          answer = SurveyCom.WithDatabase<object?>(candidate, false, project =>
+          {
+            var figure = SurveyCom.Find(project.Figures, name);
+            return figure == null ? null : (object?)DescribeFigure(figure, candidate, (Units)Units.Of(project), true);
+          });
+        }
+        catch (JsonRpcDispatchException exception) when (databaseName == null && exception.Code == "CIVIL3D.CONFLICT")
+        {
+          // Searching every database: go on to the next (it failed even when the figure was in the open one).
+          continue;
+        }
+
         if (answer != null) return answer;
       }
 
