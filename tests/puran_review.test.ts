@@ -3,7 +3,8 @@
 // ("nothing ran"). Found in review: project_startup made the template drawing, then its save was refused
 // (CIVIL3D.CONFLICT) and the AI was told nothing ran, inviting a resend that would make a second drawing.
 // Also from that review (plugin changes checked in its source; no Civil 3D here):
-// - a PDF page says which paper it went on, with a warning when the layout's own paper isn't one DWG To PDF has;
+// - a PDF page says which paper it went on; a layout whose paper DWG To PDF doesn't name goes on the device's paper of
+//   the same size (Letter is ANSI_A; seen live 2026-12-10, it went on 11x17), with a warning only when none fits;
 // - a call that ends after the server stopped waiting is kept (how it ended) and shown by health.
 
 import { readFileSync } from "node:fs";
@@ -45,10 +46,13 @@ describe("workflows with several changes", () => {
 const read = (...parts: string[]) => readFileSync(join(import.meta.dirname, "..", ...parts), "utf8");
 
 describe("PDF publishing says which paper each page went on", () => {
-  it("returns the paper per layout and warns when the layout's own paper wasn't available", () => {
+  it("returns the paper per layout, matches by size, and warns only when it fell back", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
     expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });');
-    expect(publisher).toContain("if (paperSize == null && paper != layoutPaper)");
+    expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
+    expect(publisher).toContain("if (fit != null)");
+    expect(publisher).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
+    expect(publisher).toContain('"the sheet is smaller than that paper, so it sits small on the page"');
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
     expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);
@@ -67,5 +71,7 @@ describe("a call that ends after the server stopped waiting", () => {
     expect(runtime).toContain("while (LateFinishes.Count > LateFinishesKept) LateFinishes.Dequeue();");
     expect(read("Civil3D-MCP-Plugin", "DrawingCommands.cs")).toContain('["finishedAfterCallerLeft"] = PluginRuntime.FinishedAfterCallerLeft(),');
     expect(read("src", "utils", "callOutcome.ts")).toContain("finishedAfterCallerLeft");
+    // The id as text, not with its JSON quotes.
+    expect(runtime).toContain('["requestId"] = requestId?.Trim(\'"\'),');
   });
 });

@@ -30,7 +30,7 @@ describe("PDF publishing checks everything before it plots", () => {
 
   it("takes an exact paper name first, else the match with the layout's orientation", () => {
     expect(publisher).toContain("var exact = media.FirstOrDefault(name => string.Equals(name, paperSize.Trim(), StringComparison.OrdinalIgnoreCase));");
-    expect(publisher).toContain("return matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0];");
+    expect(publisher).toContain("return (matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0], false);");
     expect(publisher).not.toContain("return media.FirstOrDefault(name => name.Contains(paperSize, StringComparison.OrdinalIgnoreCase))");
   });
 });

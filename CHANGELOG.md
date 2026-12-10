@@ -6,8 +6,9 @@
   - **A workflow that makes several changes no longer says "nothing ran" when a later step is refused.** It says
     `failed`, and that the steps already done stay: project_startup made the template drawing, then its save was
     refused (file exists) and the AI was told nothing happened, inviting a resend that would make a second drawing.
-  - **PDF publishing says which paper each page went on** (`pages`), and warns when a layout is set up for a paper
-    DWG To PDF doesn't have, so it went on 11x17 and part of the sheet may be cut off.
+  - **PDF publishing says which paper each page went on** (`pages`). A layout set up for a paper DWG To PDF names
+    differently (a plotter's Letter) now goes on the PDF paper of the same size (ANSI_A) instead of 11x17; when no
+    paper of its size exists, the answer warns whether the sheet is cut off or sits small on the page.
   - **A call that ends after the server stopped waiting is remembered**: `civil3d_health` shows the last five as
     `finishedAfterCallerLeft` (completed, error or cancelled), so after "outcome unknown" the AI can tell whether a
     long change went in instead of guessing.

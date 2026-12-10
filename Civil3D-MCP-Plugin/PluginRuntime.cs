@@ -347,7 +347,8 @@ public static class PluginRuntime
     var entry = new Dictionary<string, object?>
     {
       ["method"] = method,
-      ["requestId"] = requestId,
+      // The JSON-RPC id as text, without the JSON quotes CurrentRequestId keeps ("\"72df...\"", seen live 2026-12-10).
+      ["requestId"] = requestId?.Trim('"'),
       ["finishedAt"] = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture),
       ["durationMs"] = durationMs,
       // completed: it finished, and a change it made is in the drawing; error: it answered with an error (a single

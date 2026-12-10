@@ -258,8 +258,8 @@ approves, test, commit, then delete the clone.
   slow, busy or restarted (claim or provable cancellation, a fence after an uncertain timeout, no retries).
 - **Fixed in ours:** a workflow that makes several changes reports a refused later step as `failed` (finished steps
   stay), not `not_started`: project_startup made the template drawing, then its save was refused and the AI was told
-  nothing ran (callOutcome.ts markStepsMayHaveRun); a PDF answer gives the paper each page went on and warns when a
-  layout's own paper isn't one DWG To PDF has (it went on 11x17, maybe cut off); a call that ends after the server
+  nothing ran (callOutcome.ts markStepsMayHaveRun); a PDF answer gives the paper each page went on; a layout whose paper DWG To PDF names
+  differently goes on the PDF paper of the same size (it went on 11x17), with a warning when none fits; a call that ends after the server
   stopped waiting is kept with how it ended (completed, error, cancelled) and shown by civil3d_health as
   `finishedAfterCallerLeft`, which the "outcome unknown" advice points to.
 - **Not taken yet:** a check that a published PDF draws something (their PLOT_RENDER_RULE is a good base, worth

@@ -70,14 +70,14 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var (info, paper, layoutPaper) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        var (info, paper, layoutPaper, fit) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
         pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });
-        // The layout's own paper isn't one the PDF device has (a page setup for an office plotter): it went on 11x17 or
-        // the device's first paper, so part of the sheet may be cut off. Said, not refused (2026-12-10, from
-        // puran-water/autocad-mcp's review).
-        if (paperSize == null && paper != layoutPaper)
+        // Neither the layout's own paper nor one of its size is on the PDF device (a page setup for an office plotter
+        // with a size the device lacks): it went on 11x17 or the device's first paper. Said, not refused (2026-12-10,
+        // from puran-water/autocad-mcp's review).
+        if (fit != null)
         {
-          warnings.Add($"Layout '{layoutNames[index]}' is set up for {(string.IsNullOrEmpty(layoutPaper) ? "no paper" : $"paper '{layoutPaper}'")}, which {PdfDevice} doesn't have, so it went on '{paper}': part of the sheet may be cut off. Check the PDF, or publish again with paperSize (e.g. ANSI_D).");
+          warnings.Add($"Layout '{layoutNames[index]}' is set up for {(string.IsNullOrEmpty(layoutPaper) ? "no paper" : $"paper '{layoutPaper}'")}, and {PdfDevice} has no paper of that size, so it went on '{paper}': {fit}. Check the PDF, or publish again with paperSize (e.g. ANSI_D).");
         }
 
         if (index == 0)
@@ -120,8 +120,9 @@ internal static class PdfPublisher
   /// <summary>Makes the layout current and builds its validated plot info: the layout's own settings with the PDF
   /// device, the chosen paper, plot type Layout and the optional plot style table. The layout itself is not changed
   /// (the settings are an override). Throws CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown
-  /// layout. Also returns the paper chosen and the layout's own paper.</summary>
-  private static (PlotInfo Info, string Paper, string LayoutPaper) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  /// layout. Also returns the paper chosen, the layout's own paper, and, when neither it nor one of its size was on the
+  /// device, how the page fits the paper it went on (null otherwise).</summary>
+  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
@@ -133,7 +134,8 @@ internal static class PdfPublisher
     var validator = PlotSettingsValidator.Current;
     validator.SetPlotConfigurationName(settings, PdfDevice, null);
     validator.RefreshLists(settings);
-    var paper = ChooseMedia(validator, settings, layout.CanonicalMediaName, paperSize);
+    var layoutSize = (layout.PlotPaperSize.X, layout.PlotPaperSize.Y);
+    var (paper, fallback) = ChooseMedia(validator, settings, layout.CanonicalMediaName, layoutSize, paperSize);
     validator.SetPlotConfigurationName(settings, PdfDevice, paper);
     validator.SetPlotType(settings, Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
     if (!string.IsNullOrWhiteSpace(plotStyleTable))
@@ -143,7 +145,7 @@ internal static class PdfPublisher
 
     var info = new PlotInfo { Layout = layoutId, OverrideSettings = settings };
     new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled }.Validate(info);
-    return (info, paper, layout.CanonicalMediaName ?? string.Empty);
+    return (info, paper, layout.CanonicalMediaName ?? string.Empty, fallback ? DescribeFit(layoutSize, MediaSizeMm(paper)) : null);
   }
 
   /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND (listing the layouts) for a
@@ -185,25 +187,62 @@ internal static class PdfPublisher
   }
 
   /// <summary>The paper asked for (its full name, or part of it: "ANSI_D"), else the layout's own if the PDF device has
-  /// it, else 11x17 landscape, else the device's first. Part of a name matches several papers ("ANSI_D" is landscape
+  /// it, else one of the same size (a plotter's "psk:NorthAmericaLetter" or "Letter" is the device's ANSI_A; seen
+  /// live 2026-12-10, both went on 11x17), else 11x17 landscape, else the device's first; Fallback is true for the
+  /// last two. Part of a name matches several papers ("ANSI_D" is landscape
   /// and portrait): the one with the layout's own orientation is taken, landscape when that isn't known; it used to be
   /// the first in the list (2026-12-04, from LuiccianDev/autocad-mcp's review). An unmatched
   /// <paramref name="paperSize"/> throws CIVIL3D.OBJECT_NOT_FOUND listing the device's media (LookupUtils.NotFound).</summary>
-  private static string ChooseMedia(PlotSettingsValidator validator, PlotSettings settings, string layoutMedia, string? paperSize)
+  private static (string Media, bool Fallback) ChooseMedia(PlotSettingsValidator validator, PlotSettings settings, string layoutMedia, (double Width, double Height) layoutSizeMm, string? paperSize)
   {
     var media = validator.GetCanonicalMediaNameList(settings).Cast<string>().ToList();
     if (!string.IsNullOrWhiteSpace(paperSize))
     {
       var exact = media.FirstOrDefault(name => string.Equals(name, paperSize.Trim(), StringComparison.OrdinalIgnoreCase));
-      if (exact != null) return exact;
+      if (exact != null) return (exact, false);
       var matches = media.Where(name => name.Contains(paperSize.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
       if (matches.Count == 0) throw LookupUtils.NotFound("Paper size", paperSize, media);
       var landscape = IsLandscape(layoutMedia ?? string.Empty) ?? true;
-      return matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0];
+      return (matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0], false);
     }
 
-    return media.FirstOrDefault(name => name == layoutMedia)
-      ?? media.FirstOrDefault(name => name.Contains("ANSI_B", StringComparison.Ordinal) && name.Contains("17.00_x_11.00", StringComparison.Ordinal))
-      ?? media.First();
+    if (media.FirstOrDefault(name => name == layoutMedia) is { } own) return (own, false);
+    if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);
+    return (media.FirstOrDefault(name => name.Contains("ANSI_B", StringComparison.Ordinal) && name.Contains("17.00_x_11.00", StringComparison.Ordinal))
+      ?? media.First(), true);
+  }
+
+  /// <summary>The device paper whose size is the layout's (within 1 mm), the same way round first, then turned;
+  /// null when none is or the layout's size isn't known.</summary>
+  internal static string? SameSizeMedia(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  {
+    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
+    bool Near(double a, double b) => Math.Abs(a - b) <= 1.0;
+    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null).ToList();
+    return sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Width) && Near(item.size.Value.Height, sizeMm.Height)).name
+      ?? sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Height) && Near(item.size.Value.Height, sizeMm.Width)).name;
+  }
+
+  /// <summary>A canonical media name's size in mm ("ANSI_B_(17.00_x_11.00_Inches)", "ISO_A3_(420.00_x_297.00_MM)");
+  /// null when the name doesn't carry one.</summary>
+  internal static (double Width, double Height)? MediaSizeMm(string mediaName)
+  {
+    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)_(Inches|MM)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    if (!size.Success) return null;
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    var factor = size.Groups[3].Value.Equals("Inches", StringComparison.OrdinalIgnoreCase) ? 25.4 : 1.0;
+    return (double.Parse(size.Groups[1].Value, invariant) * factor, double.Parse(size.Groups[2].Value, invariant) * factor);
+  }
+
+  /// <summary>How a layout's paper fits the paper it went on: cut off when it is larger either way round, small on the
+  /// page when it fits; a plain "it may not fit" when a size isn't known.</summary>
+  internal static string DescribeFit((double Width, double Height) layoutMm, (double Width, double Height)? paperMm)
+  {
+    if (layoutMm.Width <= 0 || layoutMm.Height <= 0 || paperMm is not { } paper) return "it may not fit the page";
+    var (longSheet, shortSheet) = (Math.Max(layoutMm.Width, layoutMm.Height), Math.Min(layoutMm.Width, layoutMm.Height));
+    var (longPaper, shortPaper) = (Math.Max(paper.Width, paper.Height), Math.Min(paper.Width, paper.Height));
+    return longSheet > longPaper + 1 || shortSheet > shortPaper + 1
+      ? "the sheet is bigger than that paper, so part of it may be cut off"
+      : "the sheet is smaller than that paper, so it sits small on the page";
   }
 }
