@@ -372,6 +372,9 @@ public static class SurveyCommands
       // Before the shots, so their elevations count it. COM takes metres and radians, as for the observations.
       if (instrumentHeight.HasValue) setup.InstrumentHeight = units.ToMetres(instrumentHeight.Value);
       if (backsightCircle.HasValue) setup.BacksightFace1 = backsightCircle.Value * Math.PI / 180.0;
+      // Saved before the shots: unsaved, the points the shots make were placed without the height (an observation
+      // computed 105.25, its point stored 100, seen live 2026-12-10).
+      if (instrumentHeight.HasValue || backsightCircle.HasValue) setup.Save();
       foreach (var shot in shots)
       {
         setup.Observations.Create(shot.Point, shot.AngleType, shot.Angle, shot.DistanceType, units.ToMetres(shot.Distance), shot.VerticalType, shot.Vertical, TargetPrism, units.ToMetres(shot.TargetHeight), shot.Description);

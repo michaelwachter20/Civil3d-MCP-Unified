@@ -1229,7 +1229,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in. volume_to_elevation: cut (surface above) and fill (below) against a flat elevation, in a boundary or the whole surface. definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, worst samples), from a built surface, a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "volume_to_elevation",

@@ -730,6 +730,9 @@ public static class DrawingCommands
 
       var plan = UndoGuard.Plan(doc, steps);
       UndoGuard.StartUndo(doc, plan.Groups);
+      // Survey writes change the survey database on disk, not the drawing: undo only uses up their (empty) steps. They
+      // were listed as undone, though their data stayed (seen live 2026-12-10).
+      var keptOnDisk = plan.Runs.Where(run => SurveyDiskMethods.Contains(run)).ToList();
       return new Dictionary<string, object?>
       {
         ["steps"] = steps,
@@ -737,9 +740,19 @@ public static class DrawingCommands
         ["undoSteps"] = plan.Groups,
         ["undone"] = plan.Runs,
         ["aiChangesLeft"] = plan.Left,
+        ["keptOnDisk"] = keptOnDisk.Count > 0 ? keptOnDisk : null,
+        ["note"] = keptOnDisk.Count > 0
+          ? $"{string.Join(", ", keptOnDisk)} changed the survey database on disk, which undo doesn't touch: those steps were used up, but their survey data is still there. Tell the user."
+          : null,
       };
     });
   }
+
+  /// <summary>Plugin methods that write only the survey database on disk: undo uses up their step but keeps their data.</summary>
+  private static readonly HashSet<string> SurveyDiskMethods = new(StringComparer.Ordinal)
+  {
+    "createSurveyDatabase", "createSurveyNetwork", "addSurveyPoint", "addSurveySetup", "createSurveyFigure",
+  };
 
   /// <summary>Redoes <c>steps</c> (default 1) undone steps by queuing <c>MREDO n</c> on the command line, like undo: REDO itself takes no count.</summary>
   public static Task<object?> RedoDrawingAsync(JsonObject? parameters)

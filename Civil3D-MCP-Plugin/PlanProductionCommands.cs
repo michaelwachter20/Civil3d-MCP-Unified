@@ -353,7 +353,6 @@ public static class PlanProductionCommands
       {
         scaleSet = ViewportScale(CivilObjectUtils.UnitsName(database), layout.PlotPaperUnits, scale.Value);
         viewport.CustomScale = scaleSet.Value.CustomScale;
-        annotationScale = SetAnnotationScale(database, viewport, scaleSet.Value.CustomScale, scaleSet.Value.Means);
       }
 
       var layoutBlock = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId, OpenMode.ForWrite);
@@ -377,6 +376,12 @@ public static class PlanProductionCommands
 
       layoutBlock.AppendEntity(viewport);
       transaction.AddNewlyCreatedDBObject(viewport, true);
+      // Once it is in the drawing: set on a viewport not yet added, the annotation scale was refused (eInvalidInput,
+      // seen live 2026-12-10), so a new sheet view kept 1" = 1'.
+      if (scaleSet.HasValue)
+      {
+        annotationScale = SetAnnotationScale(database, viewport, scaleSet.Value.CustomScale, scaleSet.Value.Means);
+      }
 
       Dictionary<string, object?>? along = null;
       if (!string.IsNullOrWhiteSpace(alignmentName))

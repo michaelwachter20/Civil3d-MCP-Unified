@@ -97,3 +97,33 @@ describe("new surface reads", () => {
     expect(read("Civil3D-MCP-Plugin", "SurfaceCommands.cs")).toContain("surface.GetBoundedVolumes(polygon, elevation)");
   });
 });
+
+describe("found in the live check (2026-12-10)", () => {
+  it("sets a new sheet view's annotation scale once the viewport is in the drawing", () => {
+    const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
+    const added = commands.indexOf("transaction.AddNewlyCreatedDBObject(viewport, true);");
+    const annotation = commands.indexOf("annotationScale = SetAnnotationScale(database, viewport, scaleSet.Value.CustomScale, scaleSet.Value.Means);");
+    expect(added).toBeGreaterThan(0);
+    expect(annotation).toBeGreaterThan(added);
+  });
+
+  it("names the volume above and below the elevation (Civil 3D's fill is the surface above it)", () => {
+    const surface = read("Civil3D-MCP-Plugin", "SurfaceCommands.cs");
+    expect(surface).toContain('["volumeAbove"] = volumes.Fill,');
+    expect(surface).toContain('["volumeBelow"] = volumes.Cut,');
+    expect(SURFACE_DOMAIN_DEFINITION.exposures[0].description).toMatch(/volumeAbove \(surface above it; Civil 3D calls it fill\)/);
+  });
+
+  it("saves a survey setup's height before its shots place their points", () => {
+    const survey = read("Civil3D-MCP-Plugin", "SurveyCommands.cs");
+    const save = survey.indexOf("if (instrumentHeight.HasValue || backsightCircle.HasValue) setup.Save();");
+    expect(save).toBeGreaterThan(0);
+    expect(save).toBeLessThan(survey.indexOf("setup.Observations.Create(shot.Point"));
+  });
+
+  it("says when an undo only used up survey steps whose data stays on disk", () => {
+    const drawing = read("Civil3D-MCP-Plugin", "DrawingCommands.cs");
+    expect(drawing).toContain('["keptOnDisk"] = keptOnDisk.Count > 0 ? keptOnDisk : null,');
+    expect(drawing).toMatch(/"createSurveyDatabase", "createSurveyNetwork", "addSurveyPoint", "addSurveySetup", "createSurveyFigure"/);
+  });
+});

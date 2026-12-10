@@ -14,8 +14,11 @@
     keep retrying.
   - **civil3d_health shows which plugin build is running** (`pluginFile`: the DLL's SHA-256), and the live tests stop
     when it isn't the build of this source.
-  - **New surface reads:** `volume_to_elevation` (cut and fill against a flat elevation, in a boundary or the whole
+  - **New surface reads:** `volume_to_elevation` (the volume above and below a flat elevation, in a boundary or the whole
     surface, with no temporary surface) and `definition_get` (what a surface is built from, in order).
+  - **Found in the live check:** a new sheet view's annotation scale was refused (it was set before the viewport was
+    in the drawing), so it kept 1" = 1'; a survey setup's points were stored without its instrument height; an undo
+    listed survey steps as undone although their data stays in the survey database on disk (now `keptOnDisk`).
 - **From the review of puran-water/autocad-mcp (MIT; ideas taken, nothing copied):**
   - **A workflow that makes several changes no longer says "nothing ran" when a later step is refused.** It says
     `failed`, and that the steps already done stay: project_startup made the template drawing, then its save was

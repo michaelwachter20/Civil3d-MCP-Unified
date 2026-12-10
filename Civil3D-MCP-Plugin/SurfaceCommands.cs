@@ -1021,9 +1021,10 @@ public static class SurfaceCommands
 
   /// <summary>
   /// getSurfaceVolumeToElevation (read-only): cut and fill between surface <c>name</c> and a flat <c>elevation</c>
-  /// (required), inside <c>boundary</c> (at least three {x, y}; default the surface's extents). Cut is the surface above
-  /// the elevation, fill below it, as Civil 3D's bounded volumes give them (Surface.GetBoundedVolumes with a datum), so no
-  /// temporary flat surface is made and nothing is left in the drawing (the reviewed server built and erased one; idea
+  /// (required), inside <c>boundary</c> (at least three {x, y}; default the surface's extents), from Civil 3D's bounded
+  /// volumes (Surface.GetBoundedVolumes with a datum), which take the elevation as the base: fill is where the surface
+  /// is above it, cut where below (checked live 2026-12-10 against planar sums). volumeAbove / volumeBelow say it
+  /// without the cut/fill convention. No temporary flat surface is made and nothing is left in the drawing (the reviewed server built and erased one; idea
   /// from KevinGriffin-new/civil3d-mcp, 2026-12-10). Volumes in cubic drawing units. CIVIL3D.OBJECT_NOT_FOUND for an
   /// unknown surface, CIVIL3D.INVALID_INPUT for a boundary of fewer than three points.
   /// </summary>
@@ -1065,10 +1066,13 @@ public static class SurfaceCommands
       {
         ["surfaceName"] = surface.Name,
         ["elevation"] = elevation,
+        // Civil 3D's bounded volumes take the datum as the base: fill = surface above it, cut = surface below.
+        ["volumeAbove"] = volumes.Fill,
+        ["volumeBelow"] = volumes.Cut,
         ["cutVolume"] = volumes.Cut,
         ["fillVolume"] = volumes.Fill,
         ["netVolume"] = volumes.Net,
-        ["meaning"] = "cut: the surface above the elevation; fill: below it; net as Civil 3D gives it",
+        ["meaning"] = "volumeAbove: between the elevation and the surface where the surface is above it (Civil 3D's fill, the elevation taken as the base); volumeBelow: where the surface is below it (cut); net = fill - cut",
         ["boundary"] = boundary != null ? "given" : "the surface's extents",
         ["units"] = new Dictionary<string, object?> { ["volume"] = $"{units}^3" },
       };
