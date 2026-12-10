@@ -2,7 +2,12 @@
 // several changes in one call reports a refused later step as failed (finished steps stay), never not_started
 // ("nothing ran"). Found in review: project_startup made the template drawing, then its save was refused
 // (CIVIL3D.CONFLICT) and the AI was told nothing ran, inviting a resend that would make a second drawing.
+// Also from that review (plugin changes checked in its source; no Civil 3D here):
+// - a PDF page says which paper it went on, with a warning when the layout's own paper isn't one DWG To PDF has;
+// - a call that ends after the server stopped waiting is kept (how it ended) and shown by health.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { markStepsMayHaveRun, outcomeOf, outcomeOfExecuteError } from "../src/utils/callOutcome.js";
 import { WORKFLOW_DOMAIN_DEFINITION } from "../src/tools/domains/workflowDomain.js";
@@ -34,5 +39,33 @@ describe("workflows with several changes", () => {
     }
     // A read-only workflow is left as it was.
     expect(WORKFLOW_DOMAIN_DEFINITION.actions.drawing_readiness_audit.execute.toString()).not.toContain("markStepsMayHaveRun");
+  });
+});
+
+const read = (...parts: string[]) => readFileSync(join(import.meta.dirname, "..", ...parts), "utf8");
+
+describe("PDF publishing says which paper each page went on", () => {
+  it("returns the paper per layout and warns when the layout's own paper wasn't available", () => {
+    const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
+    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });');
+    expect(publisher).toContain("if (paperSize == null && paper != layoutPaper)");
+    const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
+    expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
+    expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);
+    // The publish answer used to keep only three fields; the pages and warnings must reach the AI.
+    expect(read("src", "tools", "domains", "planProductionDomain.ts"))
+      .toContain("responseSchema: z.object({ outputPath: z.string(), sheetsPublished: z.number(), published: z.boolean() }).passthrough(),");
+  });
+});
+
+describe("a call that ends after the server stopped waiting", () => {
+  it("is kept with how it ended and shown by health, and the unknown advice points there", () => {
+    const runtime = read("Civil3D-MCP-Plugin", "PluginRuntime.cs");
+    expect(runtime).toMatch(/if \(cancellationToken\.IsCancellationRequested\)\s*\{\s*NoteFinishedAfterCallerLeft\(method, CurrentRequestId\.Value, timer\.ElapsedMilliseconds, ended, endCode\);/);
+    expect(runtime).toContain('(ended, endCode) = ("error", ex.Code);');
+    expect(runtime).toContain('(ended, endCode) = ("cancelled", "CIVIL3D.CANCELLED");');
+    expect(runtime).toContain("while (LateFinishes.Count > LateFinishesKept) LateFinishes.Dequeue();");
+    expect(read("Civil3D-MCP-Plugin", "DrawingCommands.cs")).toContain('["finishedAfterCallerLeft"] = PluginRuntime.FinishedAfterCallerLeft(),');
+    expect(read("src", "utils", "callOutcome.ts")).toContain("finishedAfterCallerLeft");
   });
 });

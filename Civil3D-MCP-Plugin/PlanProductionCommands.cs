@@ -502,14 +502,16 @@ public static class PlanProductionCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var size = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
+      var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
       return new Dictionary<string, object?>
       {
         ["outputPath"] = outputPath,
         ["sheetsPublished"] = layoutNames.Count,
         ["layouts"] = layoutNames,
-        ["sizeBytes"] = size,
+        ["pages"] = pdf.Pages,
+        ["sizeBytes"] = pdf.SizeBytes,
         ["published"] = true,
+        ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
       };
     });
   }
@@ -555,7 +557,7 @@ public static class PlanProductionCommands
       }
 
       var layoutNames = plotted.Select(sheet => sheet.Layout!).ToList();
-      var size = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
+      var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
       return new Dictionary<string, object?>
       {
         ["sheetSetName"] = sheetSetPath,
@@ -563,8 +565,10 @@ public static class PlanProductionCommands
         ["sheetsExported"] = layoutNames.Count,
         ["sheetsSkipped"] = sheets.Count - layoutNames.Count,
         ["layouts"] = layoutNames,
-        ["sizeBytes"] = size,
+        ["pages"] = pdf.Pages,
+        ["sizeBytes"] = pdf.SizeBytes,
         ["exported"] = true,
+        ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
       };
     });
   }

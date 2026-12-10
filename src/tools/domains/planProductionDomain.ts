@@ -408,7 +408,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_publish_pdf: {
       action: "sheet_publish_pdf",
       inputSchema: SheetPublishPdfArgsSchema,
-      responseSchema: z.object({ outputPath: z.string(), sheetsPublished: z.number(), published: z.boolean() }),
+      responseSchema: z.object({ outputPath: z.string(), sheetsPublished: z.number(), published: z.boolean() }).passthrough(),
       capabilities: ["export", "generate"],
       requiresActiveDrawing: true,
       safeForRetry: false,

@@ -26,16 +26,20 @@ internal static class PdfPublisher
 {
   private const string PdfDevice = "DWG To PDF.pc3";
 
+  /// <summary>What a publish wrote: the PDF's size, the paper each page went on (layout, paper) and warnings, e.g. a
+  /// layout whose own paper the PDF device doesn't have, so it went on another one.</summary>
+  public sealed record Result(long SizeBytes, List<Dictionary<string, object?>> Pages, List<string> Warnings);
+
   /// <summary>
   /// Plots <paramref name="layoutNames"/> (in that order, one page each) to <paramref name="outputPath"/> and returns
-  /// the PDF's size in bytes. <paramref name="paperSize"/> is part of a media name ("ANSI_D"); <paramref
+  /// the PDF's size, the paper each page used and warnings. <paramref name="paperSize"/> is part of a media name ("ANSI_D"); <paramref
   /// name="plotStyleTable"/> a .ctb/.stb name. Throws CIVIL3D.HOST_BUSY when AutoCAD is already plotting,
   /// CIVIL3D.INVALID_INPUT for Model or a missing output folder, CIVIL3D.OBJECT_NOT_FOUND for an unknown layout, paper
   /// size or plot style (all checked before the plot starts), and
   /// CIVIL3D.API_ERROR when the engine finishes but no file (or an empty one) exists, or the file there wasn't written by
   /// this plot (an old one kept because the new one couldn't replace it).
   /// </summary>
-  public static long Publish(Document document, Transaction transaction, IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable)
+  public static Result Publish(Document document, Transaction transaction, IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable)
   {
     if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
     {
@@ -52,6 +56,8 @@ internal static class PdfPublisher
     // 2026-12-03 review: with overwrite, a PDF left from an earlier run passed the check below even when this plot
     // wrote nothing. The file must be written after this moment (a little slack for file-system time resolution).
     var started = DateTime.UtcNow.AddSeconds(-2);
+    var pages = new List<Dictionary<string, object?>>();
+    var warnings = new List<string>();
     var manager = LayoutManager.Current;
     var previousLayout = manager.CurrentLayout;
     var previousBackground = App.GetSystemVariable("BACKGROUNDPLOT");
@@ -64,7 +70,16 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var info = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        var (info, paper, layoutPaper) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });
+        // The layout's own paper isn't one the PDF device has (a page setup for an office plotter): it went on 11x17 or
+        // the device's first paper, so part of the sheet may be cut off. Said, not refused (2026-12-10, from
+        // puran-water/autocad-mcp's review).
+        if (paperSize == null && paper != layoutPaper)
+        {
+          warnings.Add($"Layout '{layoutNames[index]}' is set up for {(string.IsNullOrEmpty(layoutPaper) ? "no paper" : $"paper '{layoutPaper}'")}, which {PdfDevice} doesn't have, so it went on '{paper}': part of the sheet may be cut off. Check the PDF, or publish again with paperSize (e.g. ANSI_D).");
+        }
+
         if (index == 0)
         {
           engine.BeginDocument(info, document.Name, null, 1, true, outputPath);
@@ -99,14 +114,14 @@ internal static class PdfPublisher
         $"Civil 3D finished plotting, but the file at {outputPath} is the old one (last written {written.LastWriteTime:yyyy-MM-dd HH:mm:ss}): this plot didn't write it. Check that the PDF isn't open in a viewer, then try again.");
     }
 
-    return written.Length;
+    return new Result(written.Length, pages, warnings);
   }
 
   /// <summary>Makes the layout current and builds its validated plot info: the layout's own settings with the PDF
   /// device, the chosen paper, plot type Layout and the optional plot style table. The layout itself is not changed
   /// (the settings are an override). Throws CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown
-  /// layout.</summary>
-  private static PlotInfo PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  /// layout. Also returns the paper chosen and the layout's own paper.</summary>
+  private static (PlotInfo Info, string Paper, string LayoutPaper) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
@@ -118,7 +133,8 @@ internal static class PdfPublisher
     var validator = PlotSettingsValidator.Current;
     validator.SetPlotConfigurationName(settings, PdfDevice, null);
     validator.RefreshLists(settings);
-    validator.SetPlotConfigurationName(settings, PdfDevice, ChooseMedia(validator, settings, layout.CanonicalMediaName, paperSize));
+    var paper = ChooseMedia(validator, settings, layout.CanonicalMediaName, paperSize);
+    validator.SetPlotConfigurationName(settings, PdfDevice, paper);
     validator.SetPlotType(settings, Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
     if (!string.IsNullOrWhiteSpace(plotStyleTable))
     {
@@ -127,7 +143,7 @@ internal static class PdfPublisher
 
     var info = new PlotInfo { Layout = layoutId, OverrideSettings = settings };
     new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled }.Validate(info);
-    return info;
+    return (info, paper, layout.CanonicalMediaName ?? string.Empty);
   }
 
   /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND (listing the layouts) for a

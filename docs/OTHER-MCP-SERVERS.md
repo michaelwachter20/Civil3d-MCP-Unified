@@ -249,12 +249,31 @@ approves, test, commit, then delete the clone.
 - **Not better:** Idle-queue threading in application context, receipts stored in the drawing, LISP and raw command
   strings, the CLI fallback, AutoCAD's own Roslyn, Architecture and solid tools, architectural drafting symbols.
 
+### puran-water/autocad-mcp - done 2026-12-10
+
+- <https://github.com/puran-water/autocad-mcp>, MIT ("Copyright (c) 2024 AutoCAD MCP Server Contributors"), reviewed
+  at commit 5bf5c7d (2026-12-05, v3.2.0, AutoCAD LT 2024-2027). Code may be reused with that copyright line and the
+  MIT notice; nothing was copied. Python MCP server, 8 tools, plain AutoCAD only, talking to AutoCAD LT through JSON
+  files read by a resident AutoLISP loop; most of its work is about never losing track of a request when AutoCAD is
+  slow, busy or restarted (claim or provable cancellation, a fence after an uncertain timeout, no retries).
+- **Fixed in ours:** a workflow that makes several changes reports a refused later step as `failed` (finished steps
+  stay), not `not_started`: project_startup made the template drawing, then its save was refused and the AI was told
+  nothing ran (callOutcome.ts markStepsMayHaveRun); a PDF answer gives the paper each page went on and warns when a
+  layout's own paper isn't one DWG To PDF has (it went on 11x17, maybe cut off); a call that ends after the server
+  stopped waiting is kept with how it ended (completed, error, cancelled) and shown by civil3d_health as
+  `finishedAfterCallerLeft`, which the "outcome unknown" advice points to.
+- **Not taken yet:** a check that a published PDF draws something (their PLOT_RENDER_RULE is a good base, worth
+  adapting with the MIT notice); the layout's own plot style checked before plotting.
+- **Not better:** file IPC with claim/cancel folders and a pending fence (our serialized TCP queue already never runs
+  late work and never retries), stopping after any failed request, expected old values on every edit (our approvals
+  bind parameters and drawing), journals on disk, the AI clicking dialog buttons, launching its own AutoCAD
+  process, session expiry, build-hash qualification, LISP, the DXF backend and P&ID tools.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
 never copy code.
 
-10. puran-water/autocad-mcp (MIT) - AutoCAD LT, file IPC; robustness ideas for long operations
 11. Lisson87/Civil3D-mcp (MIT), KevinGriffin-new/civil3d-mcp (MIT), hmertkaramann/aec-pilot-mcp (no clear license),
     lianzheduohuanxi/acad-mcp-loop (MIT, dev loop), antonhofstader/Civil3D-mcp-python-COM (MIT, COM)
 12. Found 2026-12-03 in HorizunGroup's benchmark (licenses not checked yet): DaniGhosy/civil3d-mcp-civil3d-mcp (typed

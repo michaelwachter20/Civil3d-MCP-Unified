@@ -324,7 +324,7 @@ export class ApplicationClientConnection {
         if (pending) {
           this.responseCallbacks.delete(requestId);
           log.warn("Command timed out", { method: command, requestId, timeoutMs });
-          pending.reject(withOutcome(new Error(`Command timed out after ${timeoutMs}ms: ${command}. Civil 3D may still be working on it and show as Not Responding until it finishes: wait, and don't run it again or end Civil 3D.`), "unknown"));
+          pending.reject(withOutcome(new Error(`Command timed out after ${timeoutMs}ms: ${command}. Civil 3D may still be working on it and show as Not Responding until it finishes: wait, and don't run it again or end Civil 3D. civil3d_health says when it ended and how (finishedAfterCallerLeft).`), "unknown"));
         }
       }, timeoutMs);
 

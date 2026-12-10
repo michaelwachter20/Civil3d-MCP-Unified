@@ -97,8 +97,10 @@ export function markStepsMayHaveRun<T>(error: T, sent: boolean | undefined = req
  */
 export function outcomeAdvice(outcome: CallOutcome): string | undefined {
   if (outcome === "unknown") {
-    return "Outcome unknown: Civil 3D gave no answer, so the change may or may not be in the drawing. Check the drawing " +
-      "with a read-only query (civil3d_query) before doing anything else, and never simply resend this call.";
+    return "Outcome unknown: Civil 3D gave no answer, so the change may or may not be in the drawing. Before doing " +
+      "anything else, call civil3d_health (currentOperation: still running; finishedAfterCallerLeft: how a call that " +
+      "outlived its wait ended) or check the drawing with a read-only query (civil3d_query), and never simply resend " +
+      "this call.";
   }
   if (outcome === "failed") {
     return "Civil 3D reported this failure: a single change was rolled back, so the drawing is as it was (steps of a " +

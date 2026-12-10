@@ -34,6 +34,9 @@ const HealthResponseSchema = z.object({
   currentOperationStartedAtUnixMs: z.number().nullable(),
   currentRequestId: z.string().nullable(),
   currentOperationDurationMs: z.number().nullable(),
+  /** The last calls (up to 5) that ended after this server stopped waiting for them, and how: ended completed (its
+   * change is in the drawing), error (code; a single change rolled back) or cancelled. The answer to "outcome unknown". */
+  finishedAfterCallerLeft: z.array(z.object({}).passthrough()).optional(),
   /** What the running call is doing now ("waiting for Civil 3D to be idle", "running script", "plotting sheet 3 of 12"). */
   currentStage: z.string().nullable().optional(),
   currentStageDurationMs: z.number().nullable().optional(),

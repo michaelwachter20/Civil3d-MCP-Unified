@@ -87,6 +87,9 @@ public static class DrawingCommands
       ["currentOperationDurationMs"] = status.CurrentOperationStartedAtUnixMs is long startedAt
         ? Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startedAt)
         : null,
+      // Calls that ended after their caller stopped waiting, and how (PluginRuntime.FinishedAfterCallerLeft): the
+      // answer to an "outcome unknown".
+      ["finishedAfterCallerLeft"] = PluginRuntime.FinishedAfterCallerLeft(),
       ["currentStage"] = status.CurrentStage,
       ["currentStageDurationMs"] = status.CurrentStageStartedAtUnixMs is long stageStartedAt
         ? Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - stageStartedAt)

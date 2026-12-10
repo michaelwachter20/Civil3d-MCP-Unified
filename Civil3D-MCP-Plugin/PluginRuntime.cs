@@ -269,6 +269,8 @@ public static class PluginRuntime
     CurrentRequestCancellation.Value = cancellationToken;
 
     var timer = System.Diagnostics.Stopwatch.StartNew();
+    var ended = "completed";
+    string? endCode = null;
     try
     {
       // At Info, so that after a crash the log's last line says what was running.
@@ -281,16 +283,19 @@ public static class PluginRuntime
     {
       // Domain-level errors are part of the contract; record at info so they
       // show up in diagnostics without looking like runtime faults.
+      (ended, endCode) = ("error", ex.Code);
       PluginLog.Info("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] dispatch error {ex.Code} durationMs={timer.ElapsedMilliseconds}: {ex.Message}");
       return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(ex.Code), ex.Code, ex.Message);
     }
     catch (OperationCanceledException)
     {
+      (ended, endCode) = ("cancelled", "CIVIL3D.CANCELLED");
       PluginLog.Info("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] cancelled durationMs={timer.ElapsedMilliseconds}");
       return JsonRpcProtocol.SerializeError(id, -32010, "CIVIL3D.CANCELLED", $"Operation '{method}' was cancelled.");
     }
     catch (Exception ex)
     {
+      (ended, endCode) = ("error", ThrownByCivil3D(ex) ? "CIVIL3D.API_ERROR" : "CIVIL3D.INTERNAL_ERROR");
       PluginLog.Error("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] unhandled failure durationMs={timer.ElapsedMilliseconds} category={ex.GetType().Name}", ex);
       // Thrown inside Civil 3D, not the plugin: it refused this request, and its own words say why ("Duplicate alignment
       // name"). That is no fault of the plugin's, and asking differently can work.
@@ -308,10 +313,55 @@ public static class PluginRuntime
     }
     finally
     {
+      // The caller stopped waiting (its time ran out, or it hung up) before this ended: keep how it ended for health.
+      if (cancellationToken.IsCancellationRequested)
+      {
+        NoteFinishedAfterCallerLeft(method, CurrentRequestId.Value, timer.ElapsedMilliseconds, ended, endCode);
+      }
+
       CurrentRequestOperation.Value = previousOperation;
       CurrentRequestId.Value = previousRequestId;
       CurrentRequestCancellation.Value = previousCancellation;
     }
+  }
+
+  /// <summary>
+  /// The last calls that ended after their caller had stopped waiting, oldest first: how each ended, which the caller
+  /// never heard (RpcTcpServer drops the answer once the client has gone). Health shows them as finishedAfterCallerLeft,
+  /// so after an "outcome unknown" the AI can tell whether a long write finished (its changes kept), failed (rolled
+  /// back) or was cancelled, instead of guessing from the drawing. Memory only, outcome only. Idea from
+  /// puran-water/autocad-mcp (MIT), which keeps every late result file; written for this plugin (2026-12-10).
+  /// </summary>
+  private static readonly Queue<Dictionary<string, object?>> LateFinishes = new();
+
+  private const int LateFinishesKept = 5;
+
+  /// <summary>The calls that ended after their caller left (newest last), for health.</summary>
+  internal static List<Dictionary<string, object?>> FinishedAfterCallerLeft()
+  {
+    lock (LateFinishes) return LateFinishes.ToList();
+  }
+
+  private static void NoteFinishedAfterCallerLeft(string method, string? requestId, long durationMs, string ended, string? code)
+  {
+    var entry = new Dictionary<string, object?>
+    {
+      ["method"] = method,
+      ["requestId"] = requestId,
+      ["finishedAt"] = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture),
+      ["durationMs"] = durationMs,
+      // completed: it finished, and a change it made is in the drawing; error: it answered with an error (a single
+      // change rolled back); cancelled: it stopped because the caller left.
+      ["ended"] = ended,
+      ["code"] = code,
+    };
+    lock (LateFinishes)
+    {
+      LateFinishes.Enqueue(entry);
+      while (LateFinishes.Count > LateFinishesKept) LateFinishes.Dequeue();
+    }
+
+    PluginLog.Info("Dispatch", $"{method} [{requestId ?? "no-id"}] ended ({ended}{(code is null ? string.Empty : " " + code)}) after its caller stopped waiting.");
   }
 
   private static DateTime _lastActivityUtc = DateTime.MinValue;
