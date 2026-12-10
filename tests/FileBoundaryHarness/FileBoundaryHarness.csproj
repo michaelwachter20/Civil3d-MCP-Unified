@@ -34,6 +34,8 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\GeometricDesignChecks.cs" Link="GeometricDesignChecks.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\EarthworkMath.cs" Link="EarthworkMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\PaperMath.cs" Link="PaperMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\AlignmentPiMath.cs" Link="AlignmentPiMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\LandXml.cs" Link="LandXml.cs" />
   </ItemGroup>
 
   <ItemGroup>

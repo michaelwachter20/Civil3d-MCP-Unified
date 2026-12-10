@@ -333,6 +333,8 @@ try
   NetworkMathChecks.Run();
   // Paper choice, fit, plot-scale text and PDF page sizes for PDF publishing (PaperMathChecks.cs).
   PaperMathChecks.Run();
+// The PI table of an alignment (AlignmentPiChecks.cs).
+AlignmentPiChecks.Run();
 DesignCheckChecks.Run();
 
   // A section keeps its ends and thins evenly (StationMath.EvenIndices).

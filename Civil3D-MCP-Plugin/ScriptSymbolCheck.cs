@@ -1,7 +1,8 @@
 // ScriptSymbolCheck.cs - second half of the script sandbox for the Roslyn code-execution engine. ScriptEngine.Compile
 // calls Validate with the compiled script on every call (cached or not), because the same code can be allowed in a
 // write run and refused in a read run. It refuses names that resolve to blocked types or members, with the same
-// reasons and CIVIL3D.SANDBOX_VIOLATION code as ScriptSandbox. Some type names are split ("System." + ...) on purpose
+// reasons and CIVIL3D.SANDBOX_VIOLATION code as ScriptSandbox. In a write or a preview it also refuses a direct write
+// to an object the script opened only for read (RefuseWritesToReadOpened). Some type names are split ("System." + ...) on purpose
 // so the repository's reflection boundary test doesn't flag this file; keep them that way. No drawing, no files.
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -137,6 +138,9 @@ internal static class ScriptSymbolCheck
     foreach (var tree in compilation.SyntaxTrees)
     {
       var model = compilation.GetSemanticModel(tree);
+      // A query can't write at all (the read-only rules below); a write or a preview can, so a write to an object it
+      // opened only for read is caught here instead of failing halfway through the run.
+      if (mode != ScriptMode.Read) RefuseWritesToReadOpened(tree, model);
       foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
       {
         var symbol = model.GetSymbolInfo(name).Symbol
@@ -192,6 +196,88 @@ internal static class ScriptSymbolCheck
     throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
       $"Script line {line}: '{name.Identifier.Text}' ({typeName}) changes Civil 3D data, which is not allowed in {where}.");
   }
+
+  /// <summary>
+  /// Refuses, in a write or a preview, a direct write to an object the script opened only for read (idea from the review
+  /// of Andy-rba30/civil3d-mcp, ideas only, written fresh, 2026-12-10): at run time Civil 3D throws eNotOpenForWrite
+  /// halfway through, or, for a profile's grade points, applies the change outside the transaction. Narrow on purpose,
+  /// so it never refuses good code: only a local whose one assignment opens a DBObject for read
+  /// (<c>Transaction.GetObject(id, OpenMode.ForRead)</c> or <c>Get&lt;T&gt;(id)</c>, which opens for read by default,
+  /// through casts or <c>as</c>), then a property assigned on it or a changing call (Set..., Add..., Erase...) made on
+  /// it directly; a script that calls <c>UpgradeOpen()</c> on it, assigns it again, or opens anything for write with the
+  /// same variable is left alone. Throws CIVIL3D.SANDBOX_VIOLATION naming both lines.
+  /// </summary>
+  private static void RefuseWritesToReadOpened(SyntaxTree tree, SemanticModel model)
+  {
+    var root = tree.GetRoot();
+    foreach (var declarator in root.DescendantNodes().OfType<VariableDeclaratorSyntax>())
+    {
+      if (declarator.Initializer?.Value is not { } value || !OpensForRead(value, model)) continue;
+      if (model.GetDeclaredSymbol(declarator) is not ILocalSymbol local || !IsDatabaseObjectType(local.Type)) continue;
+
+      // Every use of this local in the script.
+      var uses = root.DescendantNodes().OfType<IdentifierNameSyntax>()
+        .Where(identifier => identifier.Identifier.Text == local.Name
+          && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier).Symbol, local))
+        .ToList();
+      // Assigned again, or upgraded: the script handles it; say nothing.
+      if (uses.Any(identifier => identifier.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment && assignment.Left == identifier)) continue;
+      if (uses.Any(identifier => identifier.Parent is MemberAccessExpressionSyntax access && access.Expression == identifier
+        && access.Name.Identifier.Text is "UpgradeOpen" or "UpgradeFromNotify")) continue;
+
+      foreach (var identifier in uses)
+      {
+        if (identifier.Parent is not MemberAccessExpressionSyntax access || access.Expression != identifier) continue;
+        var member = model.GetSymbolInfo(access.Name).Symbol;
+        var writes = member switch
+        {
+          IPropertySymbol or IFieldSymbol => IsAssignedTo(access.Name),
+          IMethodSymbol method => method.MethodKind == MethodKind.Ordinary
+            && (method.Name == "Erase" || CivilChangingVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal))
+              && !method.Name.StartsWith("Get", StringComparison.Ordinal)),
+          _ => false,
+        };
+        if (!writes) continue;
+        var line = access.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        var opened = declarator.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+          $"Script line {line}: '{local.Name}.{access.Name.Identifier.Text}' changes an object opened for read on line {opened}; Civil 3D would throw eNotOpenForWrite there (or keep a profile edit outside the transaction). Open it with OpenMode.ForWrite (Get<T>(id, OpenMode.ForWrite)) or call {local.Name}.UpgradeOpen() first.");
+      }
+    }
+  }
+
+  /// <summary>Whether <paramref name="expression"/> (through casts, <c>as</c> and parentheses) opens an object for read:
+  /// a GetObject call whose mode is OpenMode.ForRead, or the script global Get&lt;T&gt;(id) with no mode (read by
+  /// default) or ForRead.</summary>
+  private static bool OpensForRead(ExpressionSyntax expression, SemanticModel model)
+  {
+    while (true)
+    {
+      switch (expression)
+      {
+        case ParenthesizedExpressionSyntax parenthesized: expression = parenthesized.Expression; continue;
+        case CastExpressionSyntax cast: expression = cast.Expression; continue;
+        case BinaryExpressionSyntax binary when binary.OperatorToken.Text == "as": expression = binary.Left; continue;
+      }
+
+      break;
+    }
+
+    if (expression is not InvocationExpressionSyntax invocation || model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method) return false;
+    var arguments = invocation.ArgumentList.Arguments;
+    bool IsForRead(ArgumentSyntax argument) =>
+      model.GetSymbolInfo(argument.Expression).Symbol is IFieldSymbol field && field.Name == "ForRead"
+      && field.ContainingType?.Name == "OpenMode";
+    return method.Name switch
+    {
+      "GetObject" => arguments.Count >= 2 && IsForRead(arguments[1]),
+      "Get" when method.ContainingType?.Name == "ScriptContext" => arguments.Count == 1 || arguments.Count >= 2 && IsForRead(arguments[1]),
+      _ => false,
+    };
+  }
+
+  /// <summary>Whether <paramref name="type"/> is an AutoCAD DBObject or derives from one.</summary>
+  private static bool IsDatabaseObjectType(ITypeSymbol type) => type is INamedTypeSymbol named && IsDatabaseObject(named);
 
   /// <summary>Whether <paramref name="type"/> is an AutoCAD DBObject (a whole drawing object, which Civil 3D refuses to
   /// change unless it is open for write), as opposed to a sub-object such as a grade point.</summary>

@@ -47,6 +47,7 @@ const canonicalQcInputShape = {
     "check_pipe_network",
     "check_surface",
     "generate_report",
+    "clearance_check",
   ]),
   exampleLimit: z.number().int().min(0).max(200).optional(),
   name: z.string().optional(),
@@ -72,6 +73,10 @@ const canonicalQcInputShape = {
   flatTriangleThreshold: z.number().optional(),
   outputPath: z.string().optional(),
   overwrite: z.boolean().optional(),
+  pathLayers: z.array(z.string()).optional().describe("clearance_check: layers of the path, * and ? allowed (default ATR*, Vehicle Tracking's swept paths)"),
+  obstacleLayers: z.array(z.string()).optional().describe("clearance_check: layers of what the path must clear (kerbs, buildings, poles), * and ? allowed"),
+  minClearance: z.number().nonnegative().optional().describe("clearance_check: list every path closer than this, drawing units"),
+  sampleSpacing: z.number().positive().optional().describe("clearance_check: how far apart the path is measured along (default its length / 200)"),
   includeAlignments: z.boolean().optional(),
   includeProfiles: z.boolean().optional().describe(`generate_report: ${INCLUDE_PROFILES_NOTE}`),
   includeCorridors: z.boolean().optional(),
@@ -286,6 +291,30 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    // The least plan distance from path layers (swept paths) to obstacle layers; changes nothing.
+    clearance_check: {
+      action: "clearance_check",
+      inputSchema: z.object({
+        action: z.literal("clearance_check"),
+        obstacleLayers: z.array(z.string().min(1)).min(1),
+        pathLayers: z.array(z.string().min(1)).optional(),
+        minClearance: z.number().nonnegative().optional(),
+        sampleSpacing: z.number().positive().optional(),
+      }),
+      responseSchema: GenericQcResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["qcClearanceCheck"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("qcClearanceCheck", {
+          obstacleLayers: args.obstacleLayers,
+          pathLayers: args.pathLayers,
+          minClearance: args.minClearance,
+          sampleSpacing: args.sampleSpacing,
+        }),
+      ),
+    },
     // Writes a text file (inside the export roots), so it is declared "export" and needs the user's approval.
     generate_report: {
       action: "generate_report",
@@ -315,7 +344,7 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc",
       displayName: "Civil 3D QC",
-      description: "Runs Civil 3D quality-control checks for alignments, profiles, corridors, pipe networks, surfaces, and consolidated QC reporting through a single domain tool. audit_drawing is a whole-drawing health check worth running before working in a drawing: unresolved xrefs, stale or broken data-shortcut references, out-of-date surfaces and corridors, units and coordinate system.",
+      description: "Runs Civil 3D quality-control checks for alignments, profiles, corridors, pipe networks, surfaces, and consolidated QC reporting through a single domain tool. audit_drawing is a whole-drawing health check worth running before working in a drawing: unresolved xrefs, stale or broken data-shortcut references, out-of-date surfaces and corridors, units and coordinate system. clearance_check measures the least plan distance from objects on path layers (default ATR*, Vehicle Tracking's swept paths) to objects on obstacle layers, and lists every path closer than minClearance.",
       inputShape: canonicalQcInputShape,
       supportedActions: [
         "audit_drawing",
@@ -325,6 +354,7 @@ export const QC_DOMAIN_DEFINITION: DomainToolDefinition = {
         "check_pipe_network",
         "check_surface",
         "generate_report",
+        "clearance_check",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

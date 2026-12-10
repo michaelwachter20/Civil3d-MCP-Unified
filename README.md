@@ -355,7 +355,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_alignment` | Lists, reads, creates and deletes alignments; station/point conversion; reports; tangents, curves, spirals, station equations, offsets and widenings |
+| `civil3d_alignment` | Lists, reads, creates and deletes alignments; station/point conversion; reports; tangents, curves, spirals, station equations, offsets and widenings; the PI table (`pi_table`); curb returns between two roads (`create_curb_return`); LandXML export of alignments and profiles (`export_landxml`) |
 | `civil3d_alignment_report` | Structured alignment geometry report |
 | `civil3d_alignment_get_station_offset` | Station and offset of a point (positive = right, looking up-station) |
 | `civil3d_alignment_add_tangent` | Appends a fixed tangent |
@@ -631,7 +631,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_qc` | Drawing audit and checks of alignments, profiles, corridors, pipe networks and surfaces; a QC report file |
+| `civil3d_qc` | Drawing audit and checks of alignments, profiles, corridors, pipe networks and surfaces; a QC report file; clearance from swept paths (or any path layers) to obstacles (`clearance_check`) |
 | `civil3d_qc_check_alignment` | Zero-length pieces, curve radii against AASHTO 2018's minimum (with `maxSuperelevation`), broken-back curves, short reverse tangents |
 | `civil3d_qc_check_profile` | Grades in percent: maximum and minimum grade, K-values, minimum curve length, grade breaks without a curve |
 | `civil3d_qc_check_corridor` | Out of date, invalid regions, missing assemblies, and corridors built but empty (no stations, no links, empty corridor surfaces) |

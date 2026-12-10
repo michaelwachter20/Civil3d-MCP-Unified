@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Ideas from the review of queue group 18 (ideas only, nothing copied):**
+  - **PI table:** `civil3d_alignment action=pi_table` gives each PI's station, coordinates, deflection, radius, tangent
+    and PC/PT, worked out from the alignment's pieces (spiral groups and angle points too), with Civil 3D's own PI
+    beside it for simple curves.
+  - **Curb returns:** `civil3d_alignment action=create_curb_return` makes a curb return between two roads as Civil 3D's
+    connected alignment (one arc, offsets and overlaps), tied to both roads. The API can't create intersections.
+  - **LandXML export:** `civil3d_alignment action=export_landxml` writes alignments (lines, arcs, spirals) and their
+    profiles as LandXML 1.2 without a dialog, then reads the file back and says whether it matches the drawing.
+  - **Clearance check:** `civil3d_qc action=clearance_check` measures the least plan distance from objects on path
+    layers (Vehicle Tracking's swept paths, `ATR*`) to obstacle layers and lists every path closer than a limit.
+  - **Scripts:** `civil3d_execute` refuses, before running, code that writes to an object it opened only for read
+    (it failed halfway with eNotOpenForWrite).
+  - **Corridor targets:** `target_mapping_set` answers with the targets it replaced.
+  - **AI test set:** `tests/evals/cases.json` and `npm run eval:ai` grade the AI on the drawing's state after a task,
+    with a control run on the untouched drawing where every check must fail.
 - **Ideas from the 2026-12-10 reviews, built:**
   - **Slope at a point:** `civil3d_surface action=get_elevation` also gives the slope there (ratio and percent, Civil
     3D's own) and which way the ground falls (`downhillAzimuth`, degrees clockwise from north).

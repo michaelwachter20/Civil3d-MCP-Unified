@@ -1,6 +1,6 @@
 // Alignment reads, station/point conversion, create and delete.
-// JSON-RPC methods (CommandDispatcher): listAlignments, getAlignment, alignmentStationToPoint, alignmentSampleStations,
-// alignmentPointToStation, createAlignment, deleteAlignment. Called by src/tools/domains/alignmentDomain.ts
+// JSON-RPC methods (CommandDispatcher): listAlignments, getAlignment, alignmentPiTable, alignmentStationToPoint, alignmentSampleStations,
+// alignmentPointToStation, createAlignment, createCurbReturn, deleteAlignment. Called by src/tools/domains/alignmentDomain.ts
 // (civil3d_alignment; its report action samples stations through these in TypeScript).
 // Reads use CivilExecution.ReadAsync (no undo step); createAlignment and deleteAlignment use WriteAsync (one undo
 // step each; delete is approval-gated in TypeScript). RequireStation and StationOffsetOf are shared with
@@ -109,6 +109,89 @@ public static class AlignmentCommands
           ["type"] = equation.EquationType.ToString(),
         }).ToList(),
         ["stationNote"] = RawStationNote(alignment),
+      };
+    });
+  }
+
+  /// <summary>
+  /// alignmentPiTable: the PI table of alignment <c>name</c> (required), a standard deliverable: the start, each PI
+  /// (station, x, y, deflection in degrees and side, radii, back tangent T, curve length, PC/TS and PT/ST stations), the
+  /// end. Worked out from the pieces in station order by AlignmentPiMath, since Civil 3D keeps a PI only on a simple
+  /// arc; where it does, <c>civil3dPi</c> gives Civil 3D's own PI point and station beside the computed one, as a check.
+  /// Raw (measured) stations. Read only. CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
+  /// </summary>
+  public static Task<object?> GetAlignmentPiTableAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, name);
+      var pieces = new List<AlignmentPiece>();
+      var stored = new Dictionary<double, (double X, double Y, double Station)>();
+      for (var entityIndex = 0; entityIndex < alignment.Entities.Count; entityIndex++)
+      {
+        var entity = alignment.Entities.GetEntityByOrder(entityIndex);
+        for (var subIndex = 0; subIndex < entity.SubEntityCount; subIndex++)
+        {
+          var sub = entity[subIndex];
+          var (kind, radius) = sub switch
+          {
+            AlignmentSubEntityLine => ("line", (double?)null),
+            AlignmentSubEntityArc arc => ("arc", arc.Radius),
+            AlignmentSubEntitySpiral => ("spiral", (double?)null),
+            _ => ("other", (double?)null),
+          };
+          if (sub is AlignmentSubEntityArc simple)
+          {
+            try { stored[Math.Round(sub.StartStation, 6)] = (simple.PIPoint.X, simple.PIPoint.Y, simple.PIStation); }
+            catch (Exception) { /* an arc Civil 3D can't give a PI for (over 180 degrees) */ }
+          }
+
+          pieces.Add(new AlignmentPiece(kind, sub.StartStation, sub.EndStation, sub.StartPoint.X, sub.StartPoint.Y, sub.EndPoint.X, sub.EndPoint.Y, radius));
+        }
+      }
+
+      pieces = pieces.OrderBy(piece => piece.StartStation).ToList();
+      var rows = AlignmentPiMath.Table(pieces).Select(row =>
+      {
+        var answer = new Dictionary<string, object?>
+        {
+          ["kind"] = row.Kind,
+          ["station"] = Math.Round(row.Station, 4),
+          ["x"] = Math.Round(row.X, 4),
+          ["y"] = Math.Round(row.Y, 4),
+          ["deflection"] = row.Deflection,
+          ["side"] = row.Side,
+          ["radii"] = row.Radii.Count > 0 ? row.Radii.Select(radius => Math.Round(radius, 4)).ToList() : null,
+          ["tangent"] = row.Tangent is { } tangent ? Math.Round(tangent, 4) : null,
+          ["curveLength"] = row.CurveLength is { } length ? Math.Round(length, 4) : null,
+          ["curveStart"] = row.CurveStart is { } start ? Math.Round(start, 4) : null,
+          ["curveEnd"] = row.CurveEnd is { } end ? Math.Round(end, 4) : null,
+          ["note"] = row.Note,
+        };
+        // A simple arc's own PI from Civil 3D, beside the computed one.
+        if (row.Kind == "PI" && row.CurveStart is { } curveStart && row.Radii.Count == 1
+          && stored.TryGetValue(Math.Round(curveStart, 6), out var own))
+        {
+          answer["civil3dPi"] = new Dictionary<string, object?>
+          {
+            ["x"] = Math.Round(own.X, 4),
+            ["y"] = Math.Round(own.Y, 4),
+            ["station"] = Math.Round(own.Station, 4),
+          };
+        }
+
+        return answer;
+      }).ToList();
+
+      return new Dictionary<string, object?>
+      {
+        ["name"] = alignment.Name,
+        ["rows"] = rows,
+        ["piCount"] = rows.Count(row => (string?)row["kind"] == "PI"),
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["stationNote"] = RawStationNote(alignment),
+        ["note"] = "Deflection is in degrees, positive to the left; tangent is the back tangent from the curve's start (PC or TS) to the PI; stations are raw (measured).",
       };
     });
   }
@@ -334,6 +417,122 @@ public static class AlignmentCommands
         ["note"] = radii == null && vertices.Count > 2
           ? "Curves were added between the tangents, at the radius in the drawing's alignment settings, so the alignment passes near the interior points, not through them. Send radii (one per interior point) to choose them."
           : null,
+      };
+    });
+  }
+
+  /// <summary>
+  /// createCurbReturn: a curb return between two road alignments, as Civil 3D's connected alignment (idea from the
+  /// review of Andy-rba30/civil3d-mcp, ideas only, written fresh, 2026-12-10). The API can't create an Intersection
+  /// object, but Alignment.CreateConnectedAlignment makes the curb return itself, tied to both roads: it leaves
+  /// <c>incomingAlignment</c> at <c>incomingStation</c> (<c>offsetIn</c> from it, right positive) and joins
+  /// <c>outgoingAlignment</c> at <c>outgoingStation</c> (<c>offsetOut</c>), with one arc of <c>radius</c> and straight
+  /// overlaps <c>overlapIn</c> / <c>overlapOut</c> (default 0) onto each road. <c>name</c> is required; style, layer
+  /// and label set default to the incoming road's (labels to the drawing's default), the site to the incoming road's.
+  /// Only a simple arc: three-centred and spiral returns are set up in Civil 3D's dialog. A write (one undo step);
+  /// verified after the commit. CIVIL3D.INVALID_INPUT for a station off its road, a radius of 0 or less, the same road
+  /// twice or a name in use; CIVIL3D.API_ERROR when Civil 3D can't fit the return (nothing is made).
+  /// Checked live 2026-12-10: R 25 between a road and a crossing one gave an arc between two 5 ft overlaps, AlignmentType
+  /// CurbReturn.
+  /// </summary>
+  public static Task<object?> CreateCurbReturnAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var incomingName = PluginRuntime.GetRequiredString(parameters, "incomingAlignment");
+    var outgoingName = PluginRuntime.GetRequiredString(parameters, "outgoingAlignment");
+    var incomingStation = PluginRuntime.GetRequiredDouble(parameters, "incomingStation");
+    var outgoingStation = PluginRuntime.GetRequiredDouble(parameters, "outgoingStation");
+    var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
+    var offsetIn = PluginRuntime.GetOptionalDouble(parameters, "offsetIn") ?? 0;
+    var offsetOut = PluginRuntime.GetOptionalDouble(parameters, "offsetOut") ?? 0;
+    var overlapIn = PluginRuntime.GetOptionalDouble(parameters, "overlapIn") ?? 0;
+    var overlapOut = PluginRuntime.GetOptionalDouble(parameters, "overlapOut") ?? 0;
+    if (!double.IsFinite(radius) || radius <= 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "radius must be more than 0.");
+    if (overlapIn < 0 || overlapOut < 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "overlapIn and overlapOut can't be negative.");
+    if (string.Equals(incomingName, outgoingName, StringComparison.OrdinalIgnoreCase))
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "A curb return joins two different alignments.");
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      if (civilDoc.GetAlignmentIds().Cast<ObjectId>().Any(id =>
+        string.Equals(CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).Name, name, StringComparison.OrdinalIgnoreCase)))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"An alignment named '{name}' already exists. Give another name.");
+      }
+
+      var incoming = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, incomingName);
+      var outgoing = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, outgoingName);
+      RequireStation(incoming, incomingStation);
+      RequireStation(outgoing, outgoingStation);
+
+      var layerId = string.IsNullOrWhiteSpace(PluginRuntime.GetOptionalString(parameters, "layer"))
+        ? incoming.LayerId
+        : LookupUtils.GetObjectLayerId(civilDoc, database, transaction, PluginRuntime.GetOptionalString(parameters, "layer"), SettingsObjectLayerType.Alignment);
+      var styleId = string.IsNullOrWhiteSpace(PluginRuntime.GetOptionalString(parameters, "style"))
+        ? incoming.StyleId
+        : LookupUtils.GetAlignmentStyleId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "style"));
+      var labelSetId = LookupUtils.GetAlignmentLabelSetId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "labelSet"));
+      var settings = new ConnectedAlignmentParams
+      {
+        IncomingParentAlignmentId = incoming.ObjectId,
+        IncomingParentAlignmentStation = incomingStation,
+        OutgoingParentAlignmentId = outgoing.ObjectId,
+        OutgoingParentAlignmentStation = outgoingStation,
+        OffsetIn = offsetIn,
+        OffsetOut = offsetOut,
+        CurveGroupType = Autodesk.Civil.CurbReturnCurveGroupType.Arc,
+        CurveRadius = radius,
+        ConnectionOverlapLengthIn = overlapIn,
+        ConnectionOverlapLengthOut = overlapOut,
+      };
+
+      ObjectId returnId;
+      try
+      {
+        returnId = Alignment.CreateConnectedAlignment(name, incoming.SiteId, layerId, styleId, labelSetId, settings);
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+          $"Civil 3D couldn't fit a curb return of radius {radius} there ({exception.Message}): check that the stations and offsets put the return in a corner both roads reach, or try another radius. Nothing was made.");
+      }
+
+      var curbReturn = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, returnId, OpenMode.ForRead);
+      var pieces = new List<Dictionary<string, object?>>();
+      for (var entityIndex = 0; entityIndex < curbReturn.Entities.Count; entityIndex++)
+      {
+        var entity = curbReturn.Entities.GetEntityByOrder(entityIndex);
+        for (var subIndex = 0; subIndex < entity.SubEntityCount; subIndex++)
+        {
+          var sub = entity[subIndex];
+          pieces.Add(new Dictionary<string, object?>
+          {
+            ["type"] = sub.SubEntityType.ToString().ToLowerInvariant(),
+            ["startStation"] = Math.Round(sub.StartStation, 4),
+            ["endStation"] = Math.Round(sub.EndStation, 4),
+            ["radius"] = sub is AlignmentSubEntityArc arc ? Math.Round(arc.Radius, 4) : null,
+          });
+        }
+      }
+
+      PostCommitVerification.ExpectFact<Alignment>(returnId, "a connected (curb return) alignment", a => a.IsConnectedAlignment && a.Length > 0);
+      PostCommitVerification.ExpectFact<Alignment>(returnId, $"an arc of radius {radius}",
+        a => a.Entities.Cast<AlignmentEntity>().OfType<AlignmentArc>().Any(arc => Math.Abs(arc.Radius - radius) < 1e-6));
+
+      return new Dictionary<string, object?>
+      {
+        ["name"] = curbReturn.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(curbReturn),
+        ["created"] = true,
+        ["incomingAlignment"] = incoming.Name,
+        ["outgoingAlignment"] = outgoing.Name,
+        ["length"] = Math.Round(curbReturn.Length, 4),
+        ["start"] = new Dictionary<string, object?> { ["x"] = Math.Round(curbReturn.StartPoint.X, 4), ["y"] = Math.Round(curbReturn.StartPoint.Y, 4) },
+        ["end"] = new Dictionary<string, object?> { ["x"] = Math.Round(curbReturn.EndPoint.X, 4), ["y"] = Math.Round(curbReturn.EndPoint.Y, 4) },
+        ["pieces"] = pieces,
+        ["note"] = "A connected alignment: it follows both roads when they move. Three-centred and spiral returns are set up in Civil 3D's dialog.",
       };
     });
   }

@@ -422,11 +422,11 @@ approves, test, commit, then delete the clone.
 - **Checked live, not a problem for us:** their 2027 test notes (Restauraciones.cs) say UNDO and Ctrl+Z don't take
   back `BaselineRegion.SetTargets`. Ours does: `target_mapping_set` (one write, rebuilt inside it), then the AI's undo,
   put the target back and left the corridor up to date (2026-12-10).
-- **Not taken yet:** curb returns as connected alignments (`Alignment.CreateConnectedAlignment` with
-  `ConnectedAlignmentParams`, since the API can't create Intersection objects; Herramientas.Intersecciones.cs);
-  LandXML export of alignments (spirals too) and design profiles, written by the plugin and read back, with no
-  dialog (LandXml.cs); a compile-time refusal in `civil3d_execute` of code that writes to an object opened for read
-  without `UpgradeOpen` (CodigoAperturas.cs); a PI table (station, x/y, deflection, R, T, PC/PT) in alignment `get`.
+- **Built 2026-12-10 (ideas only, written fresh):** curb returns as connected alignments
+  (`civil3d_alignment create_curb_return`, `Alignment.CreateConnectedAlignment`); LandXML export of alignments and
+  profiles, read back (`export_landxml`); a refusal in `civil3d_execute` of code that writes to an object opened for
+  read without `UpgradeOpen` (ScriptSymbolCheck); a PI table (`pi_table`, spiral groups and angle points worked out
+  from the geometry); `target_mapping_set` returns the targets it replaced.
 - **Already ours:** reading style ids from write-only redeclarations (`Civil3DCompatibility.ReadableProperty`), the
   unsigned `AddWidening` distance, sample line names prefixed with the group's name, empty superelevation curves not
   counted as designed (`hasSuperelevation`).
@@ -438,10 +438,9 @@ approves, test, commit, then delete the clone.
 - <https://github.com/solomonkalema/civil3d-vehicle-tracking-mcp>, no license, so ideas only. Reviewed at commit
   084b557 (2026-11-14, Civil 3D 2027 Metric + Vehicle Tracking 2027). A Python server driving Civil 3D from outside
   through COM, LISP and window automation: swept paths, kerb returns, sight splays, road drafting and PDF sheet checks.
-- **Not taken yet:** a read-only Vehicle Tracking check: list the swept paths (objects whose ObjectName has
-  Vehicle/Path on `ATR*` layers) and measure the clearance from their outline to obstacle layers (vt.py,
-  `check_vt_path`); checks of a published PDF (a page with almost no text, a sheet count that doesn't match;
-  sheetcheck.py).
+- **Built 2026-12-10 (ideas only, written fresh):** a read-only clearance check (`civil3d_qc clearance_check`): the
+  least plan distance from objects on path layers (default `ATR*`) to obstacle layers, blocks and custom objects
+  measured through their exploded linework. **Not taken:** checks of a published PDF.
 - **Not better:** the AI clicking dialogs and typing picks into DRIVEFOLLOW, launching and quitting Civil 3D, COPY +
   EXPLODE to read paths, its own swept-path kinematics.
 
@@ -474,8 +473,9 @@ approves, test, commit, then delete the clone.
   NLSkillBench, an agent benchmark that grades the application's state after the run, with hard gates for claimed
   success the state contradicts and for deletes without confirmation, and a "live-inert" negative control; Civil 3D is
   one simulated case). None is better than ours for driving a live drawing; nothing was copied.
-- **Not taken yet:** a small agent eval set in the NLSkillBench style (instruction, expected drawing state, fail on
-  claimed success the state contradicts), run against a plugin that does nothing as a negative control.
+- **Built 2026-12-10:** a small AI test set in the NLSkillBench style (`tests/evals/cases.json`, `npm run eval:ai`):
+  graded on the drawing's state, a hard failure for claimed success the state contradicts, and a control run on the
+  untouched drawing where every state check must fail.
 - **Not better:** COM from outside the process, raw commands and LISP, hot reload.
 
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)

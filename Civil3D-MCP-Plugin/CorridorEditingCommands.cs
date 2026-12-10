@@ -423,6 +423,9 @@ public static class CorridorEditingCommands
         foreach (var info in matches)
         {
           RequireTargetFits(info, targetType!, targetName!);
+          // What it pointed at before (idea from the review of Andy-rba30/civil3d-mcp, 2026-12-10): a record of the
+          // old targets, to put them back later with the same call (undo works too, checked live).
+          var previous = TargetNames(info, transaction);
           info.TargetIds = new ObjectIdCollection { targetId.Value };
           appliedCount++;
           applied.Add(new Dictionary<string, object?>
@@ -431,6 +434,7 @@ public static class CorridorEditingCommands
             ["subassemblyName"] = info.SubassemblyName,
             ["targetType"] = targetType,
             ["targetName"] = targetName,
+            ["previousTargetNames"] = previous,
           });
         }
       }
@@ -648,6 +652,14 @@ public static class CorridorEditingCommands
     return corridor.Baselines[index];
   }
 
+  /// <summary>The names of the objects a target points at (a polyline by its handle; erased ones left out).</summary>
+  private static List<string?> TargetNames(SubassemblyTargetInfo info, Transaction transaction) =>
+    info.TargetIds.Cast<ObjectId>()
+      .Where(id => !id.IsNull && !id.IsErased)
+      .Select(id => transaction.GetObject(id, OpenMode.ForRead))
+      .Select(target => CivilObjectUtils.GetName(target) ?? CivilObjectUtils.GetHandle(target))
+      .ToList();
+
   /// <summary>A region's targets as answer rows, with the names of the objects each one targets.</summary>
   private static List<Dictionary<string, object?>> ReadTargetMappings(
     BaselineRegion region, Transaction transaction)
@@ -658,11 +670,7 @@ public static class CorridorEditingCommands
     {
       // A polyline has no name: it is named by its handle, which is how set_target_mappings takes it back. An erased
       // target (deleted after it was mapped) is skipped: opening it threw and failed the whole read (2026-12-03 review).
-      var targetNames = info.TargetIds.Cast<ObjectId>()
-        .Where(id => !id.IsNull && !id.IsErased)
-        .Select(id => transaction.GetObject(id, OpenMode.ForRead))
-        .Select(target => CivilObjectUtils.GetName(target) ?? CivilObjectUtils.GetHandle(target))
-        .ToList();
+      var targetNames = TargetNames(info, transaction);
       mappings.Add(new Dictionary<string, object?>
       {
         ["index"] = index++,

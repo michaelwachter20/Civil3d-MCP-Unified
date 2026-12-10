@@ -52,7 +52,7 @@ AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RP
 | `Civil3D-MCP-Plugin/Script*.cs` | Roslyn code execution, the source sandbox, saved scripts, result serialization |
 | `Civil3D-MCP-Plugin/FileBoundary.cs`, `Civil3DCompatibility.cs`, `SharedFolder.cs` | The only places for caller-supplied paths and file writes, for reflection, and for finding the suite's shared folder |
 | `skills/` | Built-in skills (`*.skill.md`) and `lessons.seed.jsonl`: general know-how, shipped read-only |
-| `tests/` | Vitest tests (`*.test.ts`), `fixtures/` (copies of Project Analyzer's made-up job), `integration/`, `FileBoundaryHarness/` (.NET) |
+| `tests/` | Vitest tests (`*.test.ts`), `fixtures/` (copies of Project Analyzer's made-up job), `integration/`, `FileBoundaryHarness/` (.NET), `LateBoundNames/` (late-bound name check), `evals/` (the AI test set) |
 | `scripts/` | Build helpers, the tool-docs generator, version sync, live smoke tests, packaging and release |
 | `packaging/`, `prebuilt/` | Release bundle and Claude Desktop extension files; the prebuilt plugin DLL committed for the release workflow |
 | `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `tools.md` (extended reference), `tools.generated.md` (generated, don't edit), `OTHER-MCP-SERVERS.md` (other MCP servers reviewed, what we took, the queue: check it before reviewing one) |
@@ -96,7 +96,8 @@ The live suites (`npm run test:live-plugin`, `test:live-host`, `test:live-mcp-cl
 3D open with the AI connection on, and `test:live-host` and `test:live-fixture` change disposable drawings only when
 `CIVIL3D_LIVE_SMOKE_CONFIRM=DISPOSABLE_DRAWING` is set. `test:live-fixture` builds a drawing with hand-worked answers
 (planar surfaces, a straight alignment) through the tools and checks every answer against them. They are for a person sitting at Civil 3D: an automated session must not start Civil 3D, AutoCAD or
-`accoreconsole`.
+`accoreconsole`. `npm run eval:ai` grades the AI itself on the cases in `tests/evals/cases.json` (the drawing's state
+after each task; `control` checks the untouched drawing first).
 
 Job paths are Windows paths on purpose (`path.win32`), so `npm test` needs Windows: on Linux a backslash in
 `Packages\2026-02\C-101.dwg` is part of the file's name. CI runs on Windows for this reason.

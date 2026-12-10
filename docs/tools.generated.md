@@ -7,7 +7,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 
 | Tool | Domain | Operations | Plugin methods | Safe retry |
 |---|---|---|---|---|
-| `civil3d_alignment` | alignment | list, get, station_to_point, point_to_station, create, delete, report, add_tangent, add_curve, add_spiral, delete_entity, set_station_equation, get_station_offset, offset_create, widen_transition | listAlignments, getAlignment, alignmentStationToPoint, alignmentPointToStation, createAlignment, deleteAlignment, alignmentSampleStations, alignmentAddTangent, alignmentAddCurve, alignmentAddSpiral, alignmentDeleteEntity, alignmentSetStationEquation, alignmentGetStationOffset, alignmentOffsetCreate, alignmentWidenTransition | no |
+| `civil3d_alignment` | alignment | list, get, pi_table, station_to_point, point_to_station, create, create_curb_return, export_landxml, delete, report, add_tangent, add_curve, add_spiral, delete_entity, set_station_equation, get_station_offset, offset_create, widen_transition | listAlignments, getAlignment, alignmentPiTable, alignmentStationToPoint, alignmentPointToStation, createAlignment, createCurbReturn, exportLandXml, deleteAlignment, alignmentSampleStations, alignmentAddTangent, alignmentAddCurve, alignmentAddSpiral, alignmentDeleteEntity, alignmentSetStationEquation, alignmentGetStationOffset, alignmentOffsetCreate, alignmentWidenTransition | no |
 | `civil3d_alignment_add_spiral` | alignment | — | alignmentAddSpiral | no |
 | `civil3d_alignment_add_tangent` | alignment | — | alignmentAddTangent | no |
 | `civil3d_alignment_delete_entity` | alignment | — | alignmentDeleteEntity | no |
@@ -138,7 +138,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_data_shortcut_reference` | project | — | referenceDataShortcut | no |
 | `civil3d_data_shortcut_sync` | project | — | syncDataShortcuts | no |
 | `civil3d_project` | project | data_shortcut_list, data_shortcut_create, data_shortcut_promote, data_shortcut_reference, data_shortcut_sync, data_shortcut_create_reference | listDataShortcuts, createDataShortcut, promoteDataShortcut, referenceDataShortcut, syncDataShortcuts, createDataShortcutReference | no |
-| `civil3d_qc` | qc | audit_drawing, check_alignment, check_profile, check_corridor, check_pipe_network, check_surface, generate_report | qcAuditDrawing, qcCheckAlignment, qcCheckProfile, qcCheckCorridor, qcCheckPipeNetwork, qcCheckSurface, qcReportGenerate | no |
+| `civil3d_qc` | qc | audit_drawing, check_alignment, check_profile, check_corridor, check_pipe_network, check_surface, generate_report, clearance_check | qcAuditDrawing, qcCheckAlignment, qcCheckProfile, qcCheckCorridor, qcCheckPipeNetwork, qcCheckSurface, qcReportGenerate, qcClearanceCheck | no |
 | `civil3d_qc_check_alignment` | qc | — | qcCheckAlignment | yes |
 | `civil3d_qc_check_corridor` | qc | — | qcCheckCorridor | yes |
 | `civil3d_qc_check_pipe_network` | qc | — | qcCheckPipeNetwork | yes |
