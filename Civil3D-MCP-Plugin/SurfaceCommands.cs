@@ -1628,10 +1628,16 @@ public static class SurfaceCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
         $"minorInterval {minorInterval} gives {levels:0} contour elevations over surface '{surface.Name}' ({general.MinimumElevation:0.###} to {general.MaximumElevation:0.###}), more than {MaxContourLevels}. Use a larger interval. Nothing was drawn.");
     }
-    var minorContours = surface switch
+    // From the first multiple of the interval above the lowest point, so contours sit at round elevations (100, 102,
+    // ...) as the surface style draws them: ExtractContours(interval) started at the lowest point itself (97.21 gave
+    // 99.21, 101.21, ...), and the majors at 107.21, 117.21 (seen live 2026-12-10).
+    double First(double interval) => Math.Ceiling(general.MinimumElevation / interval - 1e-9) * interval;
+    var top = general.MaximumElevation;
+    // A surface flatter than one interval has no contour at a multiple of it: nothing to extract for that pass.
+    var minorContours = First(minorInterval) > top ? new ObjectIdCollection() : surface switch
     {
-      TinSurface tinSurface => tinSurface.ExtractContours(minorInterval),
-      GridSurface gridSurface => gridSurface.ExtractContours(minorInterval),
+      TinSurface tinSurface => tinSurface.ExtractContours(First(minorInterval), top, minorInterval),
+      GridSurface gridSurface => gridSurface.ExtractContours(First(minorInterval), top, minorInterval),
       _ => throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Contour extraction is not supported for surface type '{surface.GetType().Name}'."),
     };
     var extracted = minorContours.Cast<ObjectId>().ToList();
@@ -1655,10 +1661,10 @@ public static class SurfaceCommands
         }
       }
 
-      var majorContours = surface switch
+      var majorContours = First(majorInterval) > top ? new ObjectIdCollection() : surface switch
       {
-        TinSurface tinSurface => tinSurface.ExtractContours(majorInterval),
-        GridSurface gridSurface => gridSurface.ExtractContours(majorInterval),
+        TinSurface tinSurface => tinSurface.ExtractContours(First(majorInterval), top, majorInterval),
+        GridSurface gridSurface => gridSurface.ExtractContours(First(majorInterval), top, majorInterval),
         _ => throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Contour extraction is not supported for surface type '{surface.GetType().Name}'."),
       };
       extracted.AddRange(majorContours.Cast<ObjectId>());

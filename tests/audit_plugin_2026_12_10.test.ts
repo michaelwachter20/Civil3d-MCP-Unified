@@ -87,4 +87,16 @@ describe("plugin audit 2026-12-10", () => {
     expect(assemblies).toContain("foreach (var parameter in subassembly.ParamsBool) values[parameter.Key] = parameter.Value;");
     expect(plugin("SurfaceCommands.cs")).toContain("if (double.IsFinite(elevation) && OnMajor(elevation, majorInterval))");
   });
+
+  it("found live: contours at round elevations, each major once; child label styles found by name and listed", () => {
+    const surface = plugin("SurfaceCommands.cs");
+    expect(surface).toContain("double First(double interval) => Math.Ceiling(general.MinimumElevation / interval - 1e-9) * interval;");
+    expect(surface).toContain("tinSurface.ExtractContours(First(minorInterval), top, minorInterval)");
+    const lookup = plugin("LookupUtils.cs");
+    expect(lookup).toContain("public static IEnumerable<(ObjectId Id, string? Parent)> WithChildStyles(");
+    expect(lookup).toContain("foreach (var (objectId, _) in WithChildStyles(EnumerateObjectIds(collection), transaction))");
+    const labels = plugin("LabelCommands.cs");
+    expect(labels).toContain('["parent"] = entry.Parent,');
+    expect(labels).toContain("var ids = LookupUtils.WithChildStyles(styles, transaction).Select(entry => entry.Id).ToList();");
+  });
 });

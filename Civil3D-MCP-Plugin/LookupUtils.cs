@@ -296,7 +296,8 @@ public static class LookupUtils
     var named = !string.IsNullOrWhiteSpace(styleName);
     var names = new List<string>();
 
-    foreach (var objectId in EnumerateObjectIds(collection))
+    // Child label styles count too (WithChildStyles); other style collections have none.
+    foreach (var (objectId, _) in WithChildStyles(EnumerateObjectIds(collection), transaction))
     {
       if (objectId == ObjectId.Null)
       {
@@ -321,6 +322,34 @@ public static class LookupUtils
     }
 
     return named ? throw NotFound("Style", styleName!, names) : ObjectId.Null;
+  }
+
+  /// <summary>
+  /// The styles of a collection with every child label style after its parent (depth first), each with its parent's
+  /// name (null at the top). Label styles form a tree, and a collection lists only the top level: a child style was
+  /// "not in this drawing" by name and missing from the lists (seen live 2026-12-10, five-repo review).
+  /// </summary>
+  public static IEnumerable<(ObjectId Id, string? Parent)> WithChildStyles(IEnumerable<ObjectId> ids, Transaction transaction)
+  {
+    foreach (var id in ids)
+    {
+      if (id == ObjectId.Null) continue;
+      yield return (id, null);
+      foreach (var child in ChildStyles(id, transaction, 0)) yield return child;
+    }
+  }
+
+  private static IEnumerable<(ObjectId Id, string? Parent)> ChildStyles(ObjectId parentId, Transaction transaction, int depth)
+  {
+    // A depth limit only as a guard: Civil 3D's style trees are a few levels deep.
+    if (depth > 16 || transaction.GetObject(parentId, OpenMode.ForRead) is not Autodesk.Civil.DatabaseServices.Styles.LabelStyle parent) yield break;
+    for (var index = 0; index < parent.ChildrenCount; index++)
+    {
+      var childId = parent[index];
+      if (childId == ObjectId.Null) continue;
+      yield return (childId, parent.Name);
+      foreach (var grandchild in ChildStyles(childId, transaction, depth + 1)) yield return grandchild;
+    }
   }
 
   /// <summary>The ObjectIds in any Civil 3D style collection (they share no common type, so this takes whatever enumerates ids).</summary>

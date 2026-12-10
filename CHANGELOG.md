@@ -19,6 +19,9 @@
     of the right type; `size_network` and `automate_profile_view` no longer say "nothing ran" after earlier changes;
     station notes, empty-surface notes and corridor surface ids reach the AI; surface statistics, data shortcut and
     feature line lists accept volume surfaces, referenced corridors and unstyled feature lines.
+  - **Found while checking them in Civil 3D:** extracted contours sit at round elevations (100, 102, ...) as the
+    surface style draws them; they started at the surface's lowest point (99.21, 101.21, ...). Child label styles are
+    found by name and listed with their parent; one under "Station and Offset" was "not in this drawing".
   - **Stability:** loops a caller's number could make endless are capped (sample lines, stage-storage steps, flow
     traces, as-built grids); ribbon buttons and a failed autostart can't throw into Civil 3D.
   - **Knowledge files:** network paths in more forms are refused, `preferences.json` keeps entries it doesn't know,

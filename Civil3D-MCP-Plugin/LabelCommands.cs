@@ -41,15 +41,17 @@ public static class LabelCommands
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      // Child label styles too, each naming its parent (they were left out; LookupUtils.WithChildStyles).
       var styles = GetLabelStyleCollection(civilDoc, objectType);
-      var styleItems = styles
-        .Select(objectId => transaction.GetObject(objectId, OpenMode.ForRead))
-        .Where(style => style != null)
-        .Select(style => new Dictionary<string, object?>
+      var styleItems = LookupUtils.WithChildStyles(styles, transaction)
+        .Select(entry => (Style: transaction.GetObject(entry.Id, OpenMode.ForRead), entry.Parent))
+        .Where(entry => entry.Style != null)
+        .Select(entry => new Dictionary<string, object?>
         {
-          ["name"] = CivilObjectUtils.GetName(style),
-          ["handle"] = style is DBObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
-          ["description"] = CivilObjectUtils.GetStringProperty(style, "Description"),
+          ["name"] = CivilObjectUtils.GetName(entry.Style),
+          ["handle"] = entry.Style is DBObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
+          ["description"] = CivilObjectUtils.GetStringProperty(entry.Style, "Description"),
+          ["parent"] = entry.Parent,
         })
         .ToList();
 
@@ -506,13 +508,8 @@ public static class LabelCommands
     var named = !string.IsNullOrWhiteSpace(labelStyle);
     var names = new List<string>();
 
-    foreach (var objectId in GetLabelStyleCollection(civilDoc, objectType))
+    foreach (var (objectId, _) in LookupUtils.WithChildStyles(GetLabelStyleCollection(civilDoc, objectType), transaction))
     {
-      if (objectId == ObjectId.Null)
-      {
-        continue;
-      }
-
       if (!named)
       {
         return objectId;
@@ -752,7 +749,9 @@ public static class LabelCommands
   /// <summary>The style named <paramref name="name"/> in one kind of label style; with no name, the first.</summary>
   private static ObjectId FindNamedStyle(IEnumerable<ObjectId> styles, Transaction transaction, string? name)
   {
-    var ids = styles.Where(id => id != ObjectId.Null).ToList();
+    // Child label styles too (LookupUtils.WithChildStyles): "MCP CHILD TEST" under "Station and Offset" was refused
+    // as not in the drawing (seen live 2026-12-10).
+    var ids = LookupUtils.WithChildStyles(styles, transaction).Select(entry => entry.Id).ToList();
     if (string.IsNullOrWhiteSpace(name))
     {
       return ids.FirstOrDefault();
