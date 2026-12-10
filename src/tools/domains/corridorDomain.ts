@@ -10,7 +10,7 @@
  * `corridorName` (except `civil3d_corridor_summary`, which takes `name`) and rename it to `name`; the plugin's editing
  * methods take `corridorName` again.
  *
- * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, compute_volumes, summary and
+ * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, section_at, compute_volumes, summary and
  * target_mapping_get are reads. create, rebuild, target_mapping_set, region_add and region_delete change the drawing
  * and need an approvalToken. `create` commits the corridor, then starts the same rebuild job as `rebuild`.
  */
@@ -178,6 +178,17 @@ const CorridorGetFeatureLinesArgsSchema = z.object({
   name: z.string(),
 });
 
+/**
+ * The corridor's design section at a station: its points, links and shapes from the built corridor. Civil 3D keeps
+ * sections only at the stations it processed, so another station gives the nearest one (exact false, with a note).
+ */
+const CorridorSectionAtArgsSchema = z.object({
+  action: z.literal("section_at"),
+  name: z.string(),
+  station: z.number().finite(),
+  baselineName: z.string().optional(),
+});
+
 const CorridorComputeVolumesArgsSchema = z.object({
   action: z.literal("compute_volumes"),
   name: z.string(),
@@ -284,6 +295,7 @@ const canonicalCorridorInputShape = {
     "rebuild",
     "get_surfaces",
     "get_feature_lines",
+    "section_at",
     "compute_volumes",
     "summary",
     "target_mapping_get",
@@ -314,6 +326,8 @@ const canonicalCorridorInputShape = {
   linkCodes: z.array(z.string()).optional().describe("surface_add: link codes the surface is made from (Top for finished grade, Datum for subgrade)"),
   asBreaklines: z.boolean().optional().describe("surface_add: add the links as breaklines (default true)"),
   overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional().describe("surface_add: overhang correction (default none)"),
+  station: z.number().optional().describe("section_at: the station (the nearest processed station is used)"),
+  baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station)"),
 };
 
 // ─── Domain definition ────────────────────────────────────────────────────────
@@ -418,6 +432,22 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("getCorridorFeatureLines", {
           name: args.name,
+        }),
+      ),
+    },
+    section_at: {
+      action: "section_at",
+      inputSchema: CorridorSectionAtArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getCorridorSection"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorSection", {
+          corridorName: args.name,
+          station: args.station,
+          baselineName: args.baselineName,
         }),
       ),
     },
@@ -603,7 +633,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
@@ -612,6 +642,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "rebuild",
         "get_surfaces",
         "get_feature_lines",
+        "section_at",
         "compute_volumes",
         "summary",
         "target_mapping_get",

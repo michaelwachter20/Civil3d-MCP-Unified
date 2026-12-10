@@ -144,6 +144,14 @@ internal static class ScriptToolChecks
     Assert(result.Worst[0].Label == "b", "The worst sample must come first.");
     Assert(Math.Abs(DeviationMath.Summarize(new[] { new DeviationSample("big", 0, 0, 0, 1e200, null) }, 1).Rmse!.Value - 1e200) < 1e190,
       "A huge deviation overflowed.");
+
+    // 95 % figures: 20 samples 0.01..0.20 -> the 19th smallest |deviation| (0.19); 1.96 x RMSE; none with no pairs.
+    var twenty = Enumerable.Range(1, 20).Select(i => new DeviationSample(i.ToString(), i, 0, 100, 100 - i / 100.0, null)).ToList();
+    var spread = DeviationMath.Summarize(twenty, 1);
+    Assert(Math.Abs(spread.Percentile95Absolute!.Value - 0.19) < 1e-9, "The 95th percentile is wrong.");
+    Assert(Math.Abs(spread.Accuracy95!.Value - 1.96 * spread.Rmse!.Value) < 1e-12, "Accuracy95 must be 1.96 x RMSE.");
+    var none = DeviationMath.Summarize(new[] { new DeviationSample("x", 0, 0, null, 1, "outside") }, 1);
+    Assert(none.Percentile95Absolute == null && none.Accuracy95 == null, "With no pairs the 95 % figures must be null.");
   }
 
   private static void AcadCommandsAreGuarded()

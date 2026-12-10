@@ -5,9 +5,11 @@
 // civil3d_quantity_takeoff (src/tools/domains/quantityTakeoffDomain.ts), as do qtyCorridorVolumes and
 // qtyMaterialListGet (its corridor_volumes and material_lists): they read the QTO material lists of the sample-line
 // groups on a corridor's alignments (CostEstimationCommands reuses CorridorMaterialLists for corridor pay items).
-// Nothing here changes the drawing. Reads go through CivilExecution.ReadAsync (main thread, no undo step). The volume
-// methods (and qtyExportToCsv with surface volumes) use MeasureAsync: a temporary TinVolumeSurface needs a document
-// lock, the transaction is never committed, and the lock leaves one blank undo step. qtyExportToCsv writes its .csv
+// Only qtyComputeMaterials changes the drawing (one WriteAsync: a QTO material list). Reads go through
+// CivilExecution.ReadAsync (main thread, no undo step). The volume methods (qtyCorridorVolumes, and qtyExportToCsv with
+// surface or corridor volumes) use MeasureAsync: a temporary TinVolumeSurface needs a document lock, and Civil 3D
+// computes QTO material totals only in a write context (a read-only run gets no rows, seen live 2026-12-10); the
+// transaction is never committed, and the lock leaves one blank undo step. qtyExportToCsv writes its .csv
 // only through FileBoundary, quoted by DesignMath.
 // A value the API can't give throws (GetRequiredEngineeringDouble) rather than being reported as 0.
 using System.Collections;
@@ -38,13 +40,14 @@ public static class QuantityCommands
   /// <c>name</c> (required) it returns, per material list, the total cut, fill and usable volume at the last sample
   /// line (SampleLineGroup.GetTotalVolumeResultDataForMaterialList), in the drawing's cubic units. A list Civil 3D
   /// can't compute is reported with its <c>error</c>, never as zero; with no material list at all, <c>materialLists</c>
-  /// is empty and <c>note</c> says to run Compute Materials. Read-only. CIVIL3D.INVALID_INPUT without <c>name</c>,
+  /// is empty and <c>note</c> says to run Compute Materials. Doesn't change the drawing: MeasureAsync, because Civil 3D
+  /// computes the totals only in a write context (ReadAsync got none). CIVIL3D.INVALID_INPUT without <c>name</c>,
   /// CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor. No TS domain calls it yet.
   /// </summary>
   public static Task<object?> QtyCorridorVolumesAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
-    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var lists = CorridorMaterialLists(civilDoc, transaction, name, withVolumes: true);
       return new Dictionary<string, object?>
@@ -123,6 +126,11 @@ public static class QuantityCommands
               {
                 var last = along[^1].VolumeResult;
                 (cut, fill, usable) = (last.CumulativeCutVolume, last.CumulativeFillVolume, last.CumulativeUsableVolume);
+              }
+              else
+              {
+                // No rows used to come back as null volumes with no error (seen live 2026-12-10).
+                error = "Civil 3D gave no results along the sample lines for this list: check that its surfaces or corridor are sampled in the group and have data there.";
               }
             }
             catch (Exception exception) when (exception is not JsonRpcDispatchException)
@@ -619,6 +627,8 @@ public static class QuantityCommands
       .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     var measureVolumes = includeSurfaceVolumes && !string.IsNullOrWhiteSpace(baseSurfaceName) && !string.IsNullOrWhiteSpace(comparisonSurfaceName);
+    // QTO material totals also need a write context (MeasureAsync): a read-only run gets no rows.
+    var measureContext = measureVolumes || (includeCorridorVolumes && !string.IsNullOrWhiteSpace(corridorName));
     // Without the two surfaces there is no volume to give: the per-surface summary is written instead, as before.
     includeSurfaces |= includeSurfaceVolumes && !measureVolumes;
 
@@ -808,13 +818,131 @@ public static class QuantityCommands
       };
     };
 
-    return measureVolumes ? CivilExecution.MeasureAsync(export) : CivilExecution.ReadAsync(export);
+    return measureContext ? CivilExecution.MeasureAsync(export) : CivilExecution.ReadAsync(export);
+  }
+
+  // -------------------------------------------------------------------------
+  // qtyComputeMaterials
+  // -------------------------------------------------------------------------
+
+  /// <summary>
+  /// Compute Materials for earthwork (idea from the 2026-12-10 reviews): adds a QTO material list <c>listName</c>
+  /// (default "Earthwork") to a sample-line group of <c>alignmentName</c> (<c>sampleLineGroupName</c> when it has more
+  /// than one), with one earthwork material <c>materialName</c> (default "Earthworks"): <c>existingSurface</c> as the
+  /// base and <c>designSurface</c> as the comparison, as the Compute Materials dialog does. Both surfaces must already be
+  /// sampled in the group. One write (one undo step); a refusal leaves nothing behind. Returns the totals Civil 3D
+  /// computed (average end area, its default) and the cut and fill areas at each sample line, read in the same write:
+  /// the totals only exist in a write context (a read-only run gets no rows, seen live 2026-12-10). Shape (structure)
+  /// materials from a corridor aren't offered: Civil 3D 2027 refused QTOMaterial.Add(corridorId, shapeCode) with "no
+  /// sampled section source" even with the corridor sampled. CIVIL3D.CONFLICT for a list name the group already has;
+  /// CIVIL3D.INVALID_INPUT for a group to choose, or a surface the group doesn't sample.
+  /// </summary>
+  public static Task<object?> QtyComputeMaterialsAsync(JsonObject? parameters)
+  {
+    var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
+    var existingSurfaceName = PluginRuntime.GetRequiredString(parameters, "existingSurface");
+    var designSurfaceName = PluginRuntime.GetRequiredString(parameters, "designSurface");
+    var groupName = PluginRuntime.GetOptionalString(parameters, "sampleLineGroupName");
+    var listName = PluginRuntime.GetOptionalString(parameters, "listName") is { Length: > 0 } givenList ? givenList.Trim() : "Earthwork";
+    var materialName = PluginRuntime.GetOptionalString(parameters, "materialName") is { Length: > 0 } givenMaterial ? givenMaterial.Trim() : "Earthworks";
+    if (string.Equals(existingSurfaceName, designSurfaceName, StringComparison.OrdinalIgnoreCase))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "existingSurface and designSurface must be two different surfaces.");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var groups = alignment.GetSampleLineGroupIds().Cast<ObjectId>()
+        .Select(id => CivilObjectUtils.GetRequiredObject<SampleLineGroup>(transaction, id, OpenMode.ForRead)).ToList();
+      SampleLineGroup group;
+      if (!string.IsNullOrWhiteSpace(groupName))
+      {
+        group = groups.FirstOrDefault(item => string.Equals(item.Name, groupName, StringComparison.OrdinalIgnoreCase))
+          ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Alignment '{alignment.Name}' has no sample-line group '{groupName}'. Its groups: {(groups.Count == 0 ? "none" : string.Join(", ", groups.Select(item => item.Name)))}.");
+      }
+      else if (groups.Count == 1)
+      {
+        group = groups[0];
+      }
+      else
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", groups.Count == 0
+          ? $"Alignment '{alignment.Name}' has no sample-line group: create sample lines first (civil3d_section action=create_sample_lines)."
+          : $"Alignment '{alignment.Name}' has {groups.Count} sample-line groups ({string.Join(", ", groups.Select(item => item.Name))}): name one with sampleLineGroupName.");
+      }
+
+      group.UpgradeOpen();
+      if (group.MaterialLists.Cast<QTOMaterialList>().Any(list => string.Equals(list.Name, listName, StringComparison.OrdinalIgnoreCase)))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Sample-line group '{group.Name}' already has a material list '{listName}': give another listName, or read it with civil3d_quantity_takeoff action=corridor_volumes.");
+      }
+
+      var existingId = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, existingSurfaceName, OpenMode.ForRead).ObjectId;
+      var designId = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, designSurfaceName, OpenMode.ForRead).ObjectId;
+      var materialList = group.MaterialLists.Add(listName);
+      var material = materialList.Add(materialName);
+      material.QuantityType = MaterialQuantityType.Earthwork;
+      void AddSurface(ObjectId surfaceId, string surfaceName, MaterialConditionType condition)
+      {
+        try
+        {
+          material.Add(surfaceId).Condition = condition;
+        }
+        catch (ArgumentException exception)
+        {
+          // Thrown out of the write, so the list made above is rolled back with it.
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Sample-line group '{group.Name}' doesn't sample surface '{surfaceName}' ({exception.Message}). Sample it first (the group's Sample More Sources, or SetSectionSources in civil3d_execute), then try again. Nothing was created.");
+        }
+      }
+
+      AddSurface(existingId, existingSurfaceName, MaterialConditionType.Base);
+      AddSurface(designId, designSurfaceName, MaterialConditionType.Compare);
+
+      var along = group.GetTotalVolumeResultDataForMaterialList(materialList.Guid).GetResultsAlongSampleLines();
+      var stations = along.Select(result => new Dictionary<string, object?>
+      {
+        ["sampleLine"] = result.SampleLineName,
+        ["station"] = Math.Round(result.Station, 4),
+        ["cutArea"] = Math.Round(result.AreaResult.CutArea, 4),
+        ["fillArea"] = Math.Round(result.AreaResult.FillArea, 4),
+        ["cumulativeCut"] = Math.Round(result.VolumeResult.CumulativeCutVolume, 4),
+        ["cumulativeFill"] = Math.Round(result.VolumeResult.CumulativeFillVolume, 4),
+      }).ToList();
+      double? cut = along.Length > 0 ? along[^1].VolumeResult.CumulativeCutVolume : null;
+      double? fill = along.Length > 0 ? along[^1].VolumeResult.CumulativeFillVolume : null;
+
+      return new Dictionary<string, object?>
+      {
+        ["alignment"] = alignment.Name,
+        ["sampleLineGroup"] = group.Name,
+        ["materialList"] = listName,
+        ["material"] = materialName,
+        ["existingSurface"] = existingSurfaceName,
+        ["designSurface"] = designSurfaceName,
+        ["cutVolume"] = cut,
+        ["fillVolume"] = fill,
+        ["netVolume"] = cut is { } c && fill is { } f ? c - f : null,
+        ["sampleLineCount"] = along.Length,
+        ["stations"] = stations,
+        ["units"] = new Dictionary<string, object?>
+        {
+          ["volume"] = CivilObjectUtils.VolumeUnits(database),
+          ["length"] = CivilObjectUtils.LinearUnits(database),
+        },
+        ["note"] = along.Length == 0
+          ? "The list was made, but Civil 3D gave no results along the sample lines: check that both surfaces have data at the sample lines."
+          : "netVolume is cut minus fill (positive = material left over). Totals are Civil 3D's (average end area); corridor_volumes reads them again later.",
+      };
+    });
   }
 
   // -------------------------------------------------------------------------
   // qtyMaterialListGet
   // -------------------------------------------------------------------------
-
   /// <summary>
   /// The QTO material lists for corridor <c>corridorName</c> (required): QTO material lists belong to the sample-line
   /// groups on the corridor's baseline alignments, so this lists each group's lists and their material names

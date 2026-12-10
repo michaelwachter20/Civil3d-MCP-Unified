@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Ideas from the 2026-12-10 reviews, built:**
+  - **Slope at a point:** `civil3d_surface action=get_elevation` also gives the slope there (ratio and percent, Civil
+    3D's own) and which way the ground falls (`downhillAzimuth`, degrees clockwise from north).
+  - **95 % accuracy:** the as-built checks (`deviation_check`, `civil3d_profile action=compare`) add `accuracy95`
+    (1.96 x RMSE, the NSSDA / ASPRS vertical figure) and `percentile95Absolute` (95 % of the samples are within it).
+  - **Empty corridors:** `check_corridor` finds a corridor that is built but holds nothing: no baseline, a baseline
+    with no region, a region with no stations or whose assembly drew no links, a corridor surface with no points.
+  - **Design section at a station:** `civil3d_corridor action=section_at` gives the corridor's points (codes, offset,
+    elevation), links and shapes (with areas) at a station, at the nearest one Civil 3D processed.
+  - **Compute Materials:** `civil3d_quantity_takeoff action=compute_materials` adds an earthwork material list
+    (existing ground against a design surface, both sampled in the alignment's sample-line group) and gives Civil
+    3D's cut and fill, with the areas at each sample line. Corridor shape materials aren't offered: Civil 3D 2027
+    refused them through the API.
+  - **Corridor volumes were always empty for lists made through the API:** Civil 3D gives QTO totals only in a write
+    context, so `corridor_volumes`, the CSV export and the cost estimate read them in a rolled-back one now; a list
+    with no results says so instead of showing empty volumes.
 - **From two code audits (TypeScript server and C# plugin) and five more reviews, 2026-12-10:**
   - **Hydraulic grade line walked downhill again:** it ran uphill (upstream and downstream swapped), so the top
     structure was the outfall and pipes showed surcharged.

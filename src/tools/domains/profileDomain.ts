@@ -732,7 +732,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile",
       displayName: "Civil 3D Profile",
-      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool. compare checks an as-built profile against the design profile station by station (as-built minus design, tolerance, RMSE, worst stations).",
+      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool. compare checks an as-built profile against the design profile station by station (as-built minus design, tolerance, RMSE, the 95 % accuracy figures, worst stations).",
       inputShape: canonicalProfileInputShape,
       supportedActions: [
         "list",

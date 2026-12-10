@@ -239,8 +239,11 @@ public static class SurfaceCommands
     ["numberOfTriangles"] = 0,
   };
 
-  /// <summary>Elevation of surface <c>name</c> at (<c>x</c>, <c>y</c>). A point outside the surface is
-  /// CIVIL3D.API_ERROR, not a null elevation.</summary>
+  /// <summary>Elevation of surface <c>name</c> at (<c>x</c>, <c>y</c>), with the slope there: <c>slope</c> (Civil 3D's
+  /// FindSlopeAtXY, a ratio: 0.05 is 5 %), <c>slopePercent</c>, and which way the ground falls (<c>downhillAzimuth</c>,
+  /// degrees clockwise from north, from the elevations 0.01 either side). Slope fields are null where Civil 3D can't
+  /// give them (a flat spot has no downhill direction). A point outside the surface is CIVIL3D.API_ERROR, not a null
+  /// elevation. Idea from the 2026-12-10 reviews.</summary>
   public static Task<object?> GetSurfaceElevationAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
@@ -251,9 +254,30 @@ public static class SurfaceCommands
     {
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, name, OpenMode.ForRead);
       var elevation = InvokeSurfaceElevation(surface, x, y);
+      double? slope = null, downhillAzimuth = null;
+      try { slope = surface.FindSlopeAtXY(x, y); }
+      catch (Exception) { slope = null; }
+      try
+      {
+        const double step = 0.01;
+        var east = (InvokeSurfaceElevation(surface, x + step, y) - InvokeSurfaceElevation(surface, x - step, y)) / (2 * step);
+        var north = (InvokeSurfaceElevation(surface, x, y + step) - InvokeSurfaceElevation(surface, x, y - step)) / (2 * step);
+        if (Math.Abs(east) + Math.Abs(north) > 1e-12)
+        {
+          // Downhill is against the gradient; azimuth counts clockwise from north.
+          var azimuth = Math.Atan2(-east, -north) * 180 / Math.PI;
+          downhillAzimuth = Math.Round(azimuth < 0 ? azimuth + 360 : azimuth, 4);
+        }
+      }
+      catch (Exception) { downhillAzimuth = null; } // at the surface's edge a neighbour is off it
+      if (slope is { } s && !double.IsFinite(s)) slope = null;
+
       return new Dictionary<string, object?>
       {
         ["elevation"] = elevation,
+        ["slope"] = slope,
+        ["slopePercent"] = slope is { } ratio ? Math.Round(ratio * 100, 4) : null,
+        ["downhillAzimuth"] = downhillAzimuth,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["surfaceName"] = surface.Name,
       };

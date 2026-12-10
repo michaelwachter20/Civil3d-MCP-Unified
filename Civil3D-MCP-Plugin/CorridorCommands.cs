@@ -1,6 +1,6 @@
 // Corridor reads, the background rebuild, and corridor-vs-surface volumes.
 // JSON-RPC methods (CommandDispatcher): listCorridors, getCorridor, rebuildCorridor, getCorridorSurfaces,
-// getCorridorFeatureLines, computeCorridorVolumes. Called by src/tools/domains/corridorDomain.ts (civil3d_corridor);
+// getCorridorFeatureLines, computeCorridorVolumes, getCorridorSection (the design section at a station). Called by src/tools/domains/corridorDomain.ts (civil3d_corridor);
 // rebuild progress is polled through JobCommands (civil3d_job).
 // Reads use CivilExecution.ReadAsync. rebuildCorridor runs one CivilExecution.WriteAsync (one undo step) in a
 // background job (JobRegistry) bound to the drawing it was started for. computeCorridorVolumes uses
@@ -376,5 +376,115 @@ public static class CorridorCommands
       },
       ["source"] = "TinVolumeSurface.GetVolumeProperties",
     };
+  }
+
+  /// <summary>
+  /// The corridor's design cross-section at a station (idea from the 2026-12-10 reviews): every point, link and shape
+  /// the assembly made there, read from the built corridor (Baseline.GetAppliedAssemblyAtStation). <c>corridorName</c>
+  /// and <c>station</c> are required; <c>baselineName</c> picks the baseline, otherwise the first whose range holds the
+  /// station. Civil 3D keeps sections only at the stations it processed (its frequencies), so another station gives the
+  /// nearest processed one, with <c>exact</c> false and a note saying so. Points are sorted by offset (negative = left
+  /// of the baseline) with their codes, offset, elevation (absolute) and x, y; links list their codes and points;
+  /// shapes their codes and area. Read only. CIVIL3D.INVALID_INPUT for a station outside every baseline or an unknown
+  /// baseline, CIVIL3D.CONFLICT for an out-of-date or never-built corridor (rebuild it first).
+  /// </summary>
+  public static Task<object?> GetCorridorSectionAsync(JsonObject? parameters)
+  {
+    var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
+    var station = PluginRuntime.GetRequiredDouble(parameters, "station");
+    var baselineName = PluginRuntime.GetOptionalString(parameters, "baselineName");
+    if (!double.IsFinite(station))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "station must be a finite number.");
+    }
+
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForRead);
+      var baselines = corridor.Baselines.Cast<Baseline>().ToList();
+      Baseline? baseline;
+      if (!string.IsNullOrWhiteSpace(baselineName))
+      {
+        baseline = baselines.FirstOrDefault(item => string.Equals(item.Name, baselineName, StringComparison.OrdinalIgnoreCase))
+          ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Corridor '{corridor.Name}' has no baseline '{baselineName}'. Its baselines: {string.Join(", ", baselines.Select(item => item.Name))}.");
+      }
+      else
+      {
+        baseline = baselines.FirstOrDefault(item => station >= item.StartStation - 1e-6 && station <= item.EndStation + 1e-6)
+          ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Station {station:0.###} is outside every baseline of corridor '{corridor.Name}' ({string.Join("; ", baselines.Select(item => $"{item.Name}: {item.StartStation:0.###} to {item.EndStation:0.###}"))}).");
+      }
+
+      if (corridor.IsOutOfDate)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Corridor '{corridor.Name}' is out of date, so its sections may not match its design: rebuild it first (civil3d_corridor action=rebuild).");
+      }
+
+      var processed = baseline.SortedStations();
+      if (processed.Length == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Baseline '{baseline.Name}' of corridor '{corridor.Name}' has no processed stations: rebuild the corridor, and check its regions.");
+      }
+
+      var used = processed.OrderBy(item => Math.Abs(item - station)).First();
+      var exact = Math.Abs(used - station) <= 1e-6;
+      AppliedAssembly applied;
+      try
+      {
+        applied = baseline.GetAppliedAssemblyAtStation(used);
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Civil 3D has no section of corridor '{corridor.Name}' at station {used:0.###} ({exception.Message}): rebuild it, then try again.");
+      }
+
+      static List<string> Codes(CorridorCodeCollection codes) => codes.Cast<object>().Select(code => code?.ToString() ?? "").Where(code => code.Length > 0).ToList();
+      static Dictionary<string, object?> Point(CalculatedPoint point)
+      {
+        var soe = point.StationOffsetElevationToBaseline;
+        var xyz = point.XYZ;
+        return new Dictionary<string, object?>
+        {
+          ["codes"] = Codes(point.CorridorCodes),
+          ["offset"] = Math.Round(soe.Y, 4),
+          ["elevation"] = Math.Round(xyz.Z, 4),
+          ["x"] = Math.Round(xyz.X, 4),
+          ["y"] = Math.Round(xyz.Y, 4),
+        };
+      }
+
+      var points = applied.Points.Cast<CalculatedPoint>().Select(Point).OrderBy(item => (double)item["offset"]!).ToList();
+      var links = applied.Links.Cast<CalculatedLink>().Select(link => new Dictionary<string, object?>
+      {
+        ["codes"] = Codes(link.CorridorCodes),
+        ["points"] = link.CalculatedPoints.Cast<CalculatedPoint>().Select(Point).ToList(),
+      }).ToList();
+      var shapes = applied.Shapes.Cast<CalculatedShape>().Select(shape => new Dictionary<string, object?>
+      {
+        ["codes"] = Codes(shape.CorridorCodes),
+        ["area"] = Math.Round(shape.Area, 4),
+      }).ToList();
+
+      var nearby = processed.Where(item => Math.Abs(item - station) <= Math.Abs(used - station) * 3 + 1e-6).Take(5).ToList();
+      return new Dictionary<string, object?>
+      {
+        ["corridorName"] = corridor.Name,
+        ["baseline"] = baseline.Name,
+        ["stationAsked"] = station,
+        ["station"] = used,
+        ["exact"] = exact,
+        ["points"] = points,
+        ["links"] = links,
+        ["shapes"] = shapes,
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["note"] = exact
+          ? "Offsets are from the baseline (negative = left); elevations are absolute; shape areas are in square drawing units."
+          : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For a section exactly at {station:0.###}, add it to the region's stations and rebuild.",
+      };
+    });
   }
 }

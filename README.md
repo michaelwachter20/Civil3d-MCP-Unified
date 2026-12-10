@@ -425,7 +425,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check (at points or on a grid) |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -448,7 +448,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions, corridor surfaces from chosen link codes (`surface_add`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions, corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -634,7 +634,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_qc` | Drawing audit and checks of alignments, profiles, corridors, pipe networks and surfaces; a QC report file |
 | `civil3d_qc_check_alignment` | Zero-length pieces, curve radii against AASHTO 2018's minimum (with `maxSuperelevation`), broken-back curves, short reverse tangents |
 | `civil3d_qc_check_profile` | Grades in percent: maximum and minimum grade, K-values, minimum curve length, grade breaks without a curve |
-| `civil3d_qc_check_corridor` | Invalid regions, missing targets, assembly gaps, rebuild errors |
+| `civil3d_qc_check_corridor` | Out of date, invalid regions, missing assemblies, and corridors built but empty (no stations, no links, empty corridor surfaces) |
 | `civil3d_qc_check_pipe_network` | Cover, slope, velocity, connections |
 | `civil3d_qc_check_surface` | Spikes, flat triangles, crossing breaklines |
 | `civil3d_qc_report_generate` | Runs the QC checks and writes one report file (approval) |
@@ -646,7 +646,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_quantity_takeoff` | Earthwork, corridor volumes and materials, pipe and alignment lengths, parcel areas, point counts, CSV export |
+| `civil3d_quantity_takeoff` | Earthwork, corridor volumes and materials (also Compute Materials for earthwork, `compute_materials`), pipe and alignment lengths, parcel areas, point counts, CSV export |
 | `civil3d_qty_surface_volume` | Cut/fill between surfaces (with corridor or region scope) |
 | `civil3d_qty_earthwork_summary` | Whole-surface cut/fill (TIN volume) |
 | `civil3d_qty_earthwork_by_sections` | Average-end-area cut/fill between two surfaces along an alignment, with mass ordinates, no sample lines needed |

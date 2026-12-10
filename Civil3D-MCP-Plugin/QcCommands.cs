@@ -401,8 +401,98 @@ public static class QcCommands
   // qcCheckCorridor
   // -------------------------------------------------------------------------
 
+  /// <summary>
+  /// What makes a corridor look fine yet hold nothing (idea from the 2026-12-10 reviews): no baseline; a baseline with no
+  /// region; and, only once it is built (an out-of-date corridor already has its own finding), a region with no stations,
+  /// a region whose assembly gives no links at its first station (subassemblies that drew nothing, often a missing
+  /// target), and a corridor surface with no points (no link code or feature line added). Typed API; one quirk on one
+  /// part doesn't stop the rest.
+  /// </summary>
+  private static List<Dictionary<string, object?>> EmptyCorridorFindings(Corridor corridor, Transaction transaction)
+  {
+    var findings = new List<Dictionary<string, object?>>();
+    Dictionary<string, object?> Finding(string severity, string type, string message, string? baseline = null, string? region = null) => new()
+    {
+      ["severity"] = severity,
+      ["type"] = type,
+      ["corridorName"] = corridor.Name,
+      ["baseline"] = baseline,
+      ["region"] = region,
+      ["message"] = message,
+    };
+
+    if (corridor.Baselines.Count == 0)
+    {
+      findings.Add(Finding("error", "corridor_empty", $"Corridor '{corridor.Name}' has no baseline, so it holds nothing: add a baseline and a region."));
+      return findings;
+    }
+
+    var built = !corridor.IsOutOfDate;
+    foreach (Baseline baseline in corridor.Baselines)
+    {
+      var baselineName = baseline.Name;
+      if (baseline.BaselineRegions.Count == 0)
+      {
+        findings.Add(Finding("warning", "corridor_baseline_no_regions", $"Baseline '{baselineName}' has no region, so nothing is built along it.", baselineName));
+        continue;
+      }
+
+      if (!built) continue;
+      foreach (BaselineRegion region in baseline.BaselineRegions)
+      {
+        try
+        {
+          if (region.AssemblyId.IsNull) continue; // already reported as corridor_region_no_assembly
+          var stations = region.SortedStations();
+          if (stations.Length == 0)
+          {
+            findings.Add(Finding("error", "corridor_region_empty",
+              $"Baseline '{baselineName}', region '{region.Name}' has no stations: the corridor draws nothing there. Check its frequencies and station range, then rebuild.",
+              baselineName, region.Name));
+            continue;
+          }
+
+          if (baseline.GetAppliedAssemblyAtStation(stations[0]).Links.Count == 0)
+          {
+            findings.Add(Finding("warning", "corridor_region_no_geometry",
+              $"Baseline '{baselineName}', region '{region.Name}': the assembly makes no links at station {stations[0]:F2}. Its subassemblies drew nothing; check the region's targets.",
+              baselineName, region.Name));
+          }
+        }
+        catch (Exception)
+        {
+          // A region Civil 3D can't report on isn't evidence it is empty.
+        }
+      }
+    }
+
+    if (built)
+    {
+      foreach (CorridorSurface corridorSurface in corridor.CorridorSurfaces)
+      {
+        try
+        {
+          if (transaction.GetObject(corridorSurface.SurfaceId, OpenMode.ForRead) is TinSurface surface
+            && surface.GetGeneralProperties().NumberOfPoints == 0)
+          {
+            findings.Add(Finding("warning", "corridor_surface_empty",
+              $"Corridor surface '{corridorSurface.Name}' has no points: add link codes or feature lines to it, then rebuild the corridor."));
+          }
+        }
+        catch (Exception)
+        {
+          // As above: no answer is not an empty surface.
+        }
+      }
+    }
+
+    return findings;
+  }
+
   /// <summary>Checks corridor <c>name</c>: whether it reports itself invalid (needs a rebuild), and each baseline
-  /// region for zero or inverted station ranges and a missing assembly. <c>name</c> is required. Read-only. Returns
+  /// region for zero or inverted station ranges and a missing assembly. It also finds a corridor that is built but
+  /// empty: no baseline, a baseline with no region, and once built (not out of date) a region with no stations, a
+  /// region whose assembly made no links, and a corridor surface with no points. <c>name</c> is required. Read-only. Returns
   /// <c>corridorName</c>, <c>findings</c> and <c>totalViolations</c>. Throws CIVIL3D.INVALID_INPUT without
   /// <c>name</c>, CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor, CIVIL3D.QC_ERROR for anything else.</summary>
   public static Task<object?> QcCheckCorridorAsync(JsonObject? parameters)
@@ -489,6 +579,8 @@ public static class QcCommands
             baselineIndex++;
           }
         }
+
+        findings.AddRange(EmptyCorridorFindings(corridor, transaction));
 
         return new Dictionary<string, object?>
         {

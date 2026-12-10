@@ -181,6 +181,9 @@ public static class SurfaceDeviationCommands
         ["meanAbsoluteError"] = summary.MeanAbsolute,
         ["rmse"] = summary.Rmse,
         ["standardDeviation"] = summary.StandardDeviation,
+        // 95 % of paired samples are within percentile95Absolute; accuracy95 is 1.96 x RMSE (NSSDA / ASPRS vertical).
+        ["accuracy95"] = summary.Accuracy95,
+        ["percentile95Absolute"] = summary.Percentile95Absolute,
         ["worst"] = summary.Worst.Select(sample => new Dictionary<string, object?>
         {
           ["label"] = sample.Label,

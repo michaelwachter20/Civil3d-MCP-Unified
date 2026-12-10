@@ -19,7 +19,7 @@ internal sealed record DeviationSample(
 internal sealed record DeviationSummary(
   int Requested, int Paired, int Missing, int Passed, int Failed,
   double? Minimum, double? Maximum, double? Mean, double? MeanAbsolute, double? Rmse, double? StandardDeviation,
-  bool? AllWithinTolerance, IReadOnlyList<DeviationSample> Worst);
+  bool? AllWithinTolerance, IReadOnlyList<DeviationSample> Worst, double? Accuracy95, double? Percentile95Absolute);
 
 internal static class DeviationMath
 {
@@ -64,7 +64,23 @@ internal static class DeviationMath
       deviations.Count > 0 ? deviations.Min() : null, deviations.Count > 0 ? deviations.Max() : null,
       mean, meanAbsolute, rmse, standardDeviation,
       samples.Count == paired.Count ? passed == paired.Count : null,
-      paired.OrderByDescending(sample => Math.Abs(sample.Deviation!.Value)).Take(Math.Max(0, worstCount)).ToList());
+      paired.OrderByDescending(sample => Math.Abs(sample.Deviation!.Value)).Take(Math.Max(0, worstCount)).ToList(),
+      rmse is { } r ? 1.96 * r : null, Percentile95(deviations));
+  }
+
+  /// <summary>
+  /// The 95th percentile of |deviation|, nearest rank (the ceil(0.95 n)-th smallest): 95 % of the paired samples are
+  /// within it, without assuming the errors are normal. Null with no samples. Its partner in the summary,
+  /// <c>Accuracy95</c> = 1.96 x RMSE, is the NSSDA / ASPRS vertical accuracy at the 95 % confidence level, which does
+  /// assume them normal; the two far apart means a few large errors (blunders) or a lean one way. Idea from the
+  /// 2026-12-10 reviews.
+  /// </summary>
+  public static double? Percentile95(IReadOnlyList<double> deviations)
+  {
+    if (deviations.Count == 0) return null;
+    var sorted = deviations.Select(Math.Abs).OrderBy(value => value).ToList();
+    var rank = (int)Math.Ceiling(0.95 * sorted.Count);
+    return sorted[Math.Clamp(rank, 1, sorted.Count) - 1];
   }
 
   /// <summary>

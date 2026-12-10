@@ -29,7 +29,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_assembly_edit` | assembly | — | editAssembly | no |
 | `civil3d_subassembly_create` | assembly | — | createSubassembly | no |
 | `civil3d_coordinate_system` | coordinate_system | info, transform, georeference_report | getCoordinateSystemInfo, transformCoordinates, georeferenceReport | yes |
-| `civil3d_corridor` | corridor | list, get, create, rebuild, get_surfaces, get_feature_lines, compute_volumes, summary, target_mapping_get, target_mapping_set, region_add, region_delete, surface_add | listCorridors, getCorridor, createCorridor, rebuildCorridor, getCorridorSurfaces, getCorridorFeatureLines, computeCorridorVolumes, getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion, corridorAddSurface | no |
+| `civil3d_corridor` | corridor | list, get, create, rebuild, get_surfaces, get_feature_lines, section_at, compute_volumes, summary, target_mapping_get, target_mapping_set, region_add, region_delete, surface_add | listCorridors, getCorridor, createCorridor, rebuildCorridor, getCorridorSurfaces, getCorridorFeatureLines, getCorridorSection, computeCorridorVolumes, getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion, corridorAddSurface | no |
 | `civil3d_corridor_region_add` | corridor | — | addCorridorRegion | no |
 | `civil3d_corridor_region_delete` | corridor | — | deleteCorridorRegion | no |
 | `civil3d_corridor_summary` | corridor | — | getCorridor, getCorridorSurfaces, computeCorridorVolumes | yes |
@@ -156,7 +156,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_qty_point_count_by_group` | quantity_takeoff | — | qtyPointCountByGroup | yes |
 | `civil3d_qty_pressure_network_lengths` | quantity_takeoff | — | qtyPressureNetworkLengths | yes |
 | `civil3d_qty_surface_volume` | quantity_takeoff | — | qtySurfaceVolume | yes |
-| `civil3d_quantity_takeoff` | quantity_takeoff | surface_volume, pipe_network_lengths, pressure_network_lengths, parcel_areas, alignment_lengths, point_count_by_group, export_to_csv, earthwork_summary, earthwork_by_sections, corridor_volumes, material_lists | qtySurfaceVolume, qtyPipeNetworkLengths, qtyPressureNetworkLengths, qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv, qtyEarthworkSummary, qtyEarthworkBySections, qtyCorridorVolumes, qtyMaterialListGet | no |
+| `civil3d_quantity_takeoff` | quantity_takeoff | surface_volume, pipe_network_lengths, pressure_network_lengths, parcel_areas, alignment_lengths, point_count_by_group, export_to_csv, earthwork_summary, earthwork_by_sections, corridor_volumes, material_lists, compute_materials | qtySurfaceVolume, qtyPipeNetworkLengths, qtyPressureNetworkLengths, qtyParcelAreas, qtyAlignmentLengths, qtyPointCountByGroup, qtyExportToCsv, qtyEarthworkSummary, qtyEarthworkBySections, qtyCorridorVolumes, qtyMaterialListGet, qtyComputeMaterials | no |
 | `civil3d_report` | report | list, page | — | yes |
 | `acad_command` | scripting | — | runAcadCommand | no |
 | `civil3d_execute` | scripting | — | executeCode | no |

@@ -1,7 +1,8 @@
 // Quantity takeoff domain: canonical tool `civil3d_quantity_takeoff`, aliases `civil3d_qty_*` (one per action). Listed
 // in MIGRATED_DOMAIN_DEFINITIONS (toolManifest.ts) and run by domainRuntime.ts. Every action is one call to
 // QuantityCommands.cs (`qty*` methods). All are read-only queries except `export_to_csv`, which writes a CSV file
-// through the plugin's FileBoundary (export capability, so approvalPolicy requires an approvalToken). Node only
+// through the plugin's FileBoundary (export capability, so approvalPolicy requires an approvalToken), and
+// `compute_materials`, which adds a QTO material list to the drawing (create, approval, one undo step). Node only
 // validates input (a region polygon needs at least 3 points, an export needs at least one section) and fills defaults.
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
@@ -49,6 +50,12 @@ const QtyExportToCsvArgs = z.object({ action: z.literal("export_to_csv"), output
 const QtyCorridorVolumesArgs = z.object({ action: z.literal("corridor_volumes"), name: z.string() });
 const QtyMaterialListsArgs = z.object({ action: z.literal("material_lists"), corridorName: z.string() });
 /**
+ * `compute_materials`: Compute Materials for earthwork. Adds a QTO material list to a sample-line group of the alignment
+ * (existing ground as the base, the design surface as the comparison; both must be sampled in the group) and returns
+ * Civil 3D's cut and fill totals and the areas at each sample line (QuantityCommands.QtyComputeMaterialsAsync).
+ */
+const QtyComputeMaterialsArgs = z.object({ action: z.literal("compute_materials"), alignmentName: z.string(), existingSurface: z.string(), designSurface: z.string(), sampleLineGroupName: z.string().optional(), listName: z.string().min(1).optional(), materialName: z.string().min(1).optional() });
+/**
  * `earthwork_summary`: whole-surface cut and fill from a TIN volume surface. It takes no alignment or stations: the
  * plugin refuses them (the TIN volume API can't clip by station), so they aren't offered; volumes along an alignment
  * are earthwork_by_sections.
@@ -63,7 +70,7 @@ const QtyEarthworkSummaryArgs = z.object({ action: z.literal("earthwork_summary"
 const QtyEarthworkBySectionsArgs = z.object({ action: z.literal("earthwork_by_sections"), alignmentName: z.string(), baseSurface: z.string(), designSurface: z.string(), interval: z.number().positive(), leftWidth: z.number().nonnegative(), rightWidth: z.number().nonnegative(), startStation: z.number().optional(), endStation: z.number().optional(), cutFactor: z.number().positive().optional(), fillFactor: z.number().positive().optional(), includeStations: z.boolean().optional() });
 
 const canonicalQuantityTakeoffInputShape = {
-  action: z.enum(["surface_volume", "pipe_network_lengths", "pressure_network_lengths", "parcel_areas", "alignment_lengths", "point_count_by_group", "export_to_csv", "earthwork_summary", "earthwork_by_sections", "corridor_volumes", "material_lists"]),
+  action: z.enum(["surface_volume", "pipe_network_lengths", "pressure_network_lengths", "parcel_areas", "alignment_lengths", "point_count_by_group", "export_to_csv", "earthwork_summary", "earthwork_by_sections", "corridor_volumes", "material_lists", "compute_materials"]),
   name: z.string().optional(),
   startStation: z.number().optional().describe("alignment_lengths, earthwork_by_sections (earthwork_summary is whole-surface and takes no stations)"),
   endStation: z.number().optional().describe("alignment_lengths, earthwork_by_sections (earthwork_summary is whole-surface and takes no stations)"),
@@ -93,6 +100,10 @@ const canonicalQuantityTakeoffInputShape = {
   cutFactor: z.number().positive().optional().describe("earthwork_by_sections: factor on cut in the mass ordinate (shrink or swell, default 1)"),
   fillFactor: z.number().positive().optional().describe("earthwork_by_sections: factor on fill in the mass ordinate (default 1)"),
   includeStations: z.boolean().optional().describe("earthwork_by_sections: return the per-station table (default true)"),
+  existingSurface: z.string().optional().describe("compute_materials: existing ground (the base surface)"),
+  sampleLineGroupName: z.string().optional().describe("compute_materials: the sample-line group (needed when the alignment has more than one)"),
+  listName: z.string().optional().describe("compute_materials: the new material list's name (default Earthwork)"),
+  materialName: z.string().optional().describe("compute_materials: the earthwork material's name (default Earthworks)"),
 };
 
 export const QUANTITY_TAKEOFF_DOMAIN_DEFINITION: DomainToolDefinition = {
@@ -116,10 +127,11 @@ export const QUANTITY_TAKEOFF_DOMAIN_DEFINITION: DomainToolDefinition = {
     earthwork_by_sections: { action: "earthwork_by_sections", inputSchema: QtyEarthworkBySectionsArgs, responseSchema: GenericResponseSchema, capabilities: ["query", "analyze"], requiresActiveDrawing: true, safeForRetry: true, pluginMethods: ["qtyEarthworkBySections"], execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("qtyEarthworkBySections", { alignmentName: args.alignmentName, baseSurface: args.baseSurface, designSurface: args.designSurface, interval: args.interval, leftWidth: args.leftWidth, rightWidth: args.rightWidth, startStation: args.startStation ?? null, endStation: args.endStation ?? null, cutFactor: args.cutFactor ?? null, fillFactor: args.fillFactor ?? null, includeStations: args.includeStations ?? true })) },
     earthwork_summary: { action: "earthwork_summary", inputSchema: QtyEarthworkSummaryArgs, responseSchema: GenericResponseSchema, capabilities: ["query", "analyze", "generate"], requiresActiveDrawing: true, safeForRetry: true, pluginMethods: ["qtyEarthworkSummary"], execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("qtyEarthworkSummary", { baseSurface: args.baseSurface, designSurface: args.designSurface, alignmentName: null, startStation: null, endStation: null, stationInterval: null })) },
     corridor_volumes: { action: "corridor_volumes", inputSchema: QtyCorridorVolumesArgs, responseSchema: GenericResponseSchema, capabilities: ["query", "analyze"], requiresActiveDrawing: true, safeForRetry: true, pluginMethods: ["qtyCorridorVolumes"], execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("qtyCorridorVolumes", { name: args.name })) },
+    compute_materials: { action: "compute_materials", inputSchema: QtyComputeMaterialsArgs, responseSchema: GenericResponseSchema, capabilities: ["create", "analyze"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["qtyComputeMaterials"], execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("qtyComputeMaterials", { alignmentName: args.alignmentName, existingSurface: args.existingSurface, designSurface: args.designSurface, sampleLineGroupName: args.sampleLineGroupName ?? null, listName: args.listName ?? null, materialName: args.materialName ?? null })) },
     material_lists: { action: "material_lists", inputSchema: QtyMaterialListsArgs, responseSchema: GenericResponseSchema, capabilities: ["query", "inspect"], requiresActiveDrawing: true, safeForRetry: true, pluginMethods: ["qtyMaterialListGet"], execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("qtyMaterialListGet", { corridorName: args.corridorName })) },
   },
   exposures: [
-    { toolName: "civil3d_quantity_takeoff", displayName: "Civil 3D Quantity Takeoff", description: "Calculates surface, corridor, network, parcel, alignment, point-group and earthwork quantities, reads a corridor's QTO material lists, and exports a quantity report to CSV. earthwork_summary is the whole-surface TIN volume; earthwork_by_sections is average end area along an alignment with mass ordinates (no sample lines needed).", inputShape: canonicalQuantityTakeoffInputShape, supportedActions: ["surface_volume", "pipe_network_lengths", "pressure_network_lengths", "parcel_areas", "alignment_lengths", "point_count_by_group", "export_to_csv", "earthwork_summary", "earthwork_by_sections", "corridor_volumes", "material_lists"], resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }) },
+    { toolName: "civil3d_quantity_takeoff", displayName: "Civil 3D Quantity Takeoff", description: "Calculates surface, corridor, network, parcel, alignment, point-group and earthwork quantities, reads a corridor's QTO material lists, and exports a quantity report to CSV. earthwork_summary is the whole-surface TIN volume; earthwork_by_sections is average end area along an alignment with mass ordinates (no sample lines needed). compute_materials is Compute Materials: it adds an earthwork material list (existing ground against a design surface, both sampled in the alignment's sample-line group) and gives Civil 3D's cut and fill; corridor_volumes reads such lists again.", inputShape: canonicalQuantityTakeoffInputShape, supportedActions: ["surface_volume", "pipe_network_lengths", "pressure_network_lengths", "parcel_areas", "alignment_lengths", "point_count_by_group", "export_to_csv", "earthwork_summary", "earthwork_by_sections", "corridor_volumes", "material_lists", "compute_materials"], resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }) },
     { toolName: "civil3d_qty_surface_volume", displayName: "Civil 3D Quantity Surface Volume", description: "Calculates cut/fill volume between two surfaces.", inputShape: { baseSurface: z.string(), comparisonSurface: z.string(), region: RegionSchema.optional() }, supportedActions: ["surface_volume"], resolveAction: (rawArgs) => ({ action: "surface_volume", args: { action: "surface_volume", ...rawArgs } }) },
     { toolName: "civil3d_qty_pipe_network_lengths", displayName: "Civil 3D Quantity Pipe Network Lengths", description: "Summarizes gravity pipe-network lengths.", inputShape: { name: z.string(), groupBySize: z.boolean().optional(), groupByMaterial: z.boolean().optional() }, supportedActions: ["pipe_network_lengths"], resolveAction: (rawArgs) => ({ action: "pipe_network_lengths", args: { action: "pipe_network_lengths", ...rawArgs } }) },
     { toolName: "civil3d_qty_pressure_network_lengths", displayName: "Civil 3D Quantity Pressure Network Lengths", description: "Summarizes pressure-network lengths.", inputShape: { name: z.string(), groupBySize: z.boolean().optional(), groupByMaterial: z.boolean().optional() }, supportedActions: ["pressure_network_lengths"], resolveAction: (rawArgs) => ({ action: "pressure_network_lengths", args: { action: "pressure_network_lengths", ...rawArgs } }) },
