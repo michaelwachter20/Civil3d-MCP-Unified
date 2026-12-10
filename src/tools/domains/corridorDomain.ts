@@ -10,7 +10,7 @@
  * `corridorName` (except `civil3d_corridor_summary`, which takes `name`) and rename it to `name`; the plugin's editing
  * methods take `corridorName` again.
  *
- * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, section_at, compute_volumes, summary and
+ * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, section_at, shape_quantities, compute_volumes, summary and
  * target_mapping_get are reads. create, rebuild, target_mapping_set, region_add and region_delete change the drawing
  * and need an approvalToken. `create` commits the corridor, then starts the same rebuild job as `rebuild`.
  */
@@ -189,6 +189,18 @@ const CorridorSectionAtArgsSchema = z.object({
   baselineName: z.string().optional(),
 });
 
+/**
+ * Shape quantities (pavement, base, curb...): each shape code's volume by average end area of its areas at the
+ * processed stations, region by region. Civil 3D's QTO can't take corridor shapes through the API, so this reads the
+ * corridor itself.
+ */
+const CorridorShapeQuantitiesArgsSchema = z.object({
+  action: z.literal("shape_quantities"),
+  name: z.string(),
+  baselineName: z.string().optional(),
+  shapeCodes: z.array(z.string().min(1)).optional(),
+});
+
 const CorridorComputeVolumesArgsSchema = z.object({
   action: z.literal("compute_volumes"),
   name: z.string(),
@@ -296,6 +308,7 @@ const canonicalCorridorInputShape = {
     "get_surfaces",
     "get_feature_lines",
     "section_at",
+    "shape_quantities",
     "compute_volumes",
     "summary",
     "target_mapping_get",
@@ -327,7 +340,8 @@ const canonicalCorridorInputShape = {
   asBreaklines: z.boolean().optional().describe("surface_add: add the links as breaklines (default true)"),
   overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional().describe("surface_add: overhang correction (default none)"),
   station: z.number().optional().describe("section_at: the station (the nearest processed station is used)"),
-  baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station)"),
+  baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station); shape_quantities: only this baseline"),
+  shapeCodes: z.array(z.string()).optional().describe("shape_quantities: only these shape codes (default all)"),
 };
 
 // ─── Domain definition ────────────────────────────────────────────────────────
@@ -448,6 +462,22 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           corridorName: args.name,
           station: args.station,
           baselineName: args.baselineName,
+        }),
+      ),
+    },
+    shape_quantities: {
+      action: "shape_quantities",
+      inputSchema: CorridorShapeQuantitiesArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getCorridorShapeQuantities"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorShapeQuantities", {
+          corridorName: args.name,
+          baselineName: args.baselineName,
+          shapeCodes: args.shapeCodes,
         }),
       ),
     },
@@ -633,7 +663,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed. shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
@@ -643,6 +673,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "get_surfaces",
         "get_feature_lines",
         "section_at",
+        "shape_quantities",
         "compute_volumes",
         "summary",
         "target_mapping_get",

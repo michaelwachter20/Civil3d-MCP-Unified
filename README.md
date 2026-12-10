@@ -434,7 +434,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_surface_analyze_slope` | Area and percentage per slope range |
 | `civil3d_surface_analyze_directions` | Aspect (facing direction) by sector |
 | `civil3d_surface_volume_calculate` | Cut/fill between two surfaces |
-| `civil3d_surface_volume_by_region` | Cut/fill inside a polygon |
+| `civil3d_surface_volume_by_region` | Cut/fill inside a polygon (exact, Civil 3D's bounded volume) |
 | `civil3d_surface_volume_report` | Readable cut/fill report |
 | `civil3d_surface_comparison_workflow` | Two-surface comparison with cut/fill |
 | `civil3d_surface_create_from_dem` | Creates a TIN surface from a DEM file (.dem, .tif, .asc, .flt) |
@@ -448,7 +448,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions, corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions, corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`); shape quantities such as pavement and base (`shape_quantities`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -582,7 +582,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, title blocks, views and scales, plan/profile sheets, PDF publishing |
+| `civil3d_plan_production` | Sheet sets, sheets, title blocks, views and scales, plan/profile sheets, PDF publishing, view frames and their coverage (`view_frames_list`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |

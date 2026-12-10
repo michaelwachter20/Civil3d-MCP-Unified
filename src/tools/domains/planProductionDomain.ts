@@ -11,7 +11,7 @@
  * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported`: Civil 3D has no API
  * for them, so the runtime refuses (CIVIL3D.API_ERROR, saying what to do) without asking approval or calling the plugin.
  *
- * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info and sheet_get_properties are reads. Every other
+ * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties and view_frames_list are reads. Every other
  * supported action (create, add, view, publish, export) needs an approvalToken.
  */
 import { z } from "zod";
@@ -71,6 +71,7 @@ const canonicalPlanProductionInputShape = {
     "sheet_view_set_scale",
     "sheet_publish_pdf",
     "sheet_set_export",
+    "view_frames_list",
   ]),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -126,6 +127,12 @@ const SheetAddArgsSchema = z.object({
   sheetName: z.string(),
   sheetNumber: z.string().optional(),
   layoutName: z.string().optional(),
+});
+
+/** The drawing's view frames, their match lines and whether they cover the alignment without gaps (read only). */
+const ViewFramesListArgsSchema = z.object({
+  action: z.literal("view_frames_list"),
+  alignmentName: z.string().optional(),
 });
 
 const SheetGetPropertiesArgsSchema = z.object({
@@ -280,6 +287,18 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
           sheetNumber: args.sheetNumber,
           layoutName: args.layoutName,
         }),
+      ),
+    },
+    view_frames_list: {
+      action: "view_frames_list",
+      inputSchema: ViewFramesListArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["listViewFrames"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("listViewFrames", { alignmentName: args.alignmentName }),
       ),
     },
     sheet_get_properties: {
@@ -448,7 +467,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, updates, and publishes Civil 3D sheet sets, sheets, plan/profile sheets, and sheet views through a single domain tool. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used.",
+      description: "Lists, creates, updates, and publishes Civil 3D sheet sets, sheets, plan/profile sheets, and sheet views through a single domain tool. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames only with its Create View Frames wizard.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -462,6 +481,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_view_set_scale",
         "sheet_publish_pdf",
         "sheet_set_export",
+        "view_frames_list",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

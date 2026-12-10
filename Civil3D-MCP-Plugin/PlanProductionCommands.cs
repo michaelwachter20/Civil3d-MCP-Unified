@@ -5,7 +5,8 @@
 // drawing change); createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step; a scale of 0 or less, or an unclear viewport, is refused); publishSheetPdf, exportSheetSet (WriteAsync around PdfPublisher; also reached through
 // the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock, createPlanProfileSheet,
-// updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for them; nothing changes).
+// updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for them; nothing changes);
+// listViewFrames (CivilExecution.ReadAsync: view frame groups, frames, match lines and their coverage).
 // Paths: .dst and .pdf outputs, and an existing .dst that addSheet changes, through FileBoundary.ResolveExportPath;
 // existing .dst files that are only read through ResolveImportPath.
 using System.Collections;
@@ -294,9 +295,89 @@ public static class PlanProductionCommands
   }
 
   // -------------------------------------------------------------------------
-  // createSheetView
+  // listViewFrames
   // -------------------------------------------------------------------------
 
+  /// <summary>
+  /// The drawing's view frames (idea from the 2026-12-10 reviews): each view frame group with its alignment, its frames
+  /// in station order (name, start and end station, sheet and sheet set it was made for) and its match lines (number,
+  /// station), plus a coverage check: gaps between frames, and the alignment's ends left outside every frame. Civil 3D
+  /// has no API to create view frames (only the Create View Frames wizard), so this only reads. <c>alignmentName</c>
+  /// keeps the groups of that alignment. Read only.
+  /// </summary>
+  public static Task<object?> ListViewFramesAsync(JsonObject? parameters)
+  {
+    var alignmentName = PluginRuntime.GetOptionalString(parameters, "alignmentName");
+    const double tolerance = 0.01;
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var groups = new List<Dictionary<string, object?>>();
+      foreach (ObjectId groupId in civilDoc.GetViewFrameGroupIds())
+      {
+        var group = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.ViewFrameGroup>(transaction, groupId, OpenMode.ForRead);
+        var frames = group.GetViewFrameIds().Cast<ObjectId>()
+          .Select(id => CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.ViewFrame>(transaction, id, OpenMode.ForRead))
+          .OrderBy(frame => frame.StartStation).ToList();
+        var alignment = frames.Select(frame => frame.AlignmentId).FirstOrDefault(id => !id.IsNull) is { IsNull: false } alignmentId
+          ? CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, alignmentId, OpenMode.ForRead)
+          : null;
+        if (!string.IsNullOrWhiteSpace(alignmentName) && !string.Equals(alignment?.Name, alignmentName, StringComparison.OrdinalIgnoreCase)) continue;
+
+        var problems = new List<string>();
+        for (var index = 1; index < frames.Count; index++)
+        {
+          if (frames[index].StartStation > frames[index - 1].EndStation + tolerance)
+          {
+            problems.Add($"gap from {frames[index - 1].EndStation:0.##} to {frames[index].StartStation:0.##} between '{frames[index - 1].Name}' and '{frames[index].Name}'");
+          }
+        }
+
+        if (alignment != null && frames.Count > 0)
+        {
+          if (frames[0].StartStation > alignment.StartingStation + tolerance)
+            problems.Add($"the alignment's start ({alignment.StartingStation:0.##} to {frames[0].StartStation:0.##}) is in no frame");
+          if (frames[^1].EndStation < alignment.EndingStation - tolerance)
+            problems.Add($"the alignment's end ({frames[^1].EndStation:0.##} to {alignment.EndingStation:0.##}) is in no frame");
+        }
+
+        var matchLines = group.GetMatchLineIds().Cast<ObjectId>()
+          .Select(id => CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.MatchLine>(transaction, id, OpenMode.ForRead))
+          .OrderBy(line => line.Station)
+          .Select(line => new Dictionary<string, object?> { ["number"] = line.Number, ["station"] = Math.Round(line.Station, 4), ["name"] = line.Name })
+          .ToList();
+
+        groups.Add(new Dictionary<string, object?>
+        {
+          ["name"] = group.Name,
+          ["alignment"] = alignment?.Name,
+          ["frames"] = frames.Select(frame => new Dictionary<string, object?>
+          {
+            ["name"] = frame.Name,
+            ["startStation"] = Math.Round(frame.StartStation, 4),
+            ["endStation"] = Math.Round(frame.EndStation, 4),
+            ["sheet"] = string.IsNullOrEmpty(frame.Sheet) ? null : frame.Sheet,
+            ["sheetSet"] = string.IsNullOrEmpty(frame.SheetSet) ? null : frame.SheetSet,
+          }).ToList(),
+          ["matchLines"] = matchLines,
+          ["coverage"] = problems.Count == 0 ? "continuous" : "has gaps",
+          ["problems"] = problems.Count > 0 ? problems : null,
+        });
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["viewFrameGroups"] = groups,
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["note"] = groups.Count == 0
+          ? "No view frames" + (string.IsNullOrWhiteSpace(alignmentName) ? "" : $" for alignment '{alignmentName}'") + ". Civil 3D makes them only with its Create View Frames wizard (no API)."
+          : "Civil 3D makes and changes view frames only with its Create View Frames wizard (no API); this only reads them.",
+      };
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // createSheetView
+  // -------------------------------------------------------------------------
   /// <summary>
   /// createSheetView (changes the drawing, one undo step): adds a viewport to layout <c>layoutName</c> (required) at
   /// <c>centerX</c>/<c>centerY</c> (paper units, default the middle of the sheet: 0,0 is the corner of the printable area,
@@ -544,6 +625,9 @@ public static class PlanProductionCommands
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      // Plotting changes no drawing (the layouts are switched back, the page setups only copied): its undo step is a
+      // blank one, so the AI's undo must skip it rather than spend "undo the last change" on it (2026-12-10).
+      CivilExecution.MarkRunKeptNothing();
       var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
       return new Dictionary<string, object?>
       {
@@ -599,6 +683,7 @@ public static class PlanProductionCommands
       }
 
       var layoutNames = plotted.Select(sheet => sheet.Layout!).ToList();
+      CivilExecution.MarkRunKeptNothing(); // as in publishSheetPdf: plotting keeps no change
       var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
       return new Dictionary<string, object?>
       {

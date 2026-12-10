@@ -16,6 +16,7 @@
     "build": "tsc && node ./scripts/copy-static-assets.mjs",
     "start": "node ./build/index.js",
     "test": "vitest run",
+    "check:late-bound": "dotnet run --project tests/LateBoundNames -- .",
     "test:p2-boundaries": "dotnet run --project ./tests/FileBoundaryHarness/FileBoundaryHarness.csproj",
     "test:watch": "vitest",
     "test:live-plugin": "npm run build && node ./scripts/verify-live-plugin.mjs",

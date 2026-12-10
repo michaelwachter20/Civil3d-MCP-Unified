@@ -156,6 +156,7 @@ public static class CommandDispatcher
       "getCorridorSurfaces" => CorridorCommands.GetCorridorSurfacesAsync(parameters),
       "getCorridorFeatureLines" => CorridorCommands.GetCorridorFeatureLinesAsync(parameters),
       "getCorridorSection" => CorridorCommands.GetCorridorSectionAsync(parameters),
+      "getCorridorShapeQuantities" => CorridorCommands.GetCorridorShapeQuantitiesAsync(parameters),
       "computeCorridorVolumes" => CorridorCommands.ComputeCorridorVolumesAsync(parameters),
       "getCorridorTargetMappings" => CorridorEditingCommands.GetCorridorTargetMappingsAsync(parameters),
       "setCorridorTargetMappings" => CorridorEditingCommands.SetCorridorTargetMappingsAsync(parameters),
@@ -264,6 +265,7 @@ public static class CommandDispatcher
       // Plan production
       "listSheetSets" => PlanProductionCommands.ListSheetSetsAsync(),
       "getSheetSetInfo" => PlanProductionCommands.GetSheetSetInfoAsync(parameters),
+      "listViewFrames" => PlanProductionCommands.ListViewFramesAsync(parameters),
       "createSheetSet" => PlanProductionCommands.CreateSheetSetAsync(parameters),
       "addSheet" => PlanProductionCommands.AddSheetAsync(parameters),
       "getSheetProperties" => PlanProductionCommands.GetSheetPropertiesAsync(parameters),

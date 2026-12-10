@@ -716,10 +716,12 @@ public static class SurfaceCommands
   }
 
   /// <summary>
-  /// Cut and fill between two surfaces inside a <c>boundary</c> polygon (at least three points), estimated by sampling
-  /// both surfaces on a grid of about 50 x 50 cells over the boundary's extents. The API has no volume-by-polygon
-  /// call, so this is an approximation; cells where either surface has no elevation are skipped. Unlike the TIN
-  /// volume methods it also returns cut and fill areas.
+  /// Cut and fill between two surfaces inside a <c>boundary</c> polygon (at least three points). The volumes are exact:
+  /// Civil 3D's own GetBoundedVolumes over a temporary TIN volume surface that is never kept (MeasureAsync); they
+  /// matched the region-boundary method of qtySurfaceVolume to the last digit live (2026-12-10), where the grid estimate
+  /// this used to give was 0.03 % off. The cut and fill areas, which that call doesn't give, still come from sampling
+  /// both surfaces on a grid of about 50 x 50 cells (cells where either surface has no elevation are skipped), and are
+  /// marked approximate. <c>method</c> says which. CIVIL3D.INVALID_INPUT for the same surface twice.
   /// </summary>
   public static Task<object?> CalculateSurfaceVolumeByRegionAsync(JsonObject? parameters)
   {
@@ -731,11 +733,31 @@ public static class SurfaceCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "calculateSurfaceVolumeByRegion requires at least 3 boundary points.");
     }
 
-    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var baseSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, baseSurfaceName, OpenMode.ForRead);
       var comparisonSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, comparisonSurfaceName, OpenMode.ForRead);
+      CivilObjectUtils.RequireDifferentSurfaces(baseSurface, comparisonSurface);
       var units = CivilObjectUtils.LinearUnits(database);
+
+      // Exact volumes: a temporary volume surface (gone with the uncommitted transaction) and a closed polygon, as the
+      // bounded-volume call expects. null with a reason if Civil 3D can't compute them (the grid figures then stand).
+      double? exactCut = null, exactFill = null;
+      string? exactError = null;
+      try
+      {
+        var volumeId = TinVolumeSurface.Create($"MCP_TMP_REGION_{Guid.NewGuid():N}", baseSurface.ObjectId, comparisonSurface.ObjectId);
+        var volumeSurface = CivilObjectUtils.GetRequiredObject<TinVolumeSurface>(transaction, volumeId, OpenMode.ForRead);
+        var polygon = new Point3dCollection();
+        foreach (Point2d point in boundary) polygon.Add(new Point3d(point.X, point.Y, 0));
+        if (polygon[0].DistanceTo(polygon[polygon.Count - 1]) > 1e-9) polygon.Add(polygon[0]);
+        var bounded = volumeSurface.GetBoundedVolumes(polygon);
+        (exactCut, exactFill) = (bounded.Cut, bounded.Fill);
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        exactError = exception.Message;
+      }
 
       // Sample elevations on a grid within the boundary and compute volume manually
       var minX = boundary.OfType<Point2d>().Min(p => p.X);
@@ -791,20 +813,27 @@ public static class SurfaceCommands
         }
       }
 
+      var exact = exactCut.HasValue && exactFill.HasValue;
+      var cut = exact ? exactCut!.Value : cutVolume;
+      var fill = exact ? exactFill!.Value : fillVolume;
       return new Dictionary<string, object?>
       {
         ["baseSurface"] = baseSurfaceName,
         ["comparisonSurface"] = comparisonSurfaceName,
-        ["cutVolume"] = cutVolume,
-        ["fillVolume"] = fillVolume,
-        ["netVolume"] = fillVolume - cutVolume,
+        ["cutVolume"] = cut,
+        ["fillVolume"] = fill,
+        ["netVolume"] = fill - cut,
+        ["method"] = exact ? "exact (Civil 3D bounded volume)" : "grid estimate",
         ["cutArea"] = cutArea,
         ["fillArea"] = fillArea,
+        ["areasApproximate"] = true,
         ["regionBoundaryPointCount"] = boundary.Count,
         ["cellsOffSurface"] = cellsOffSurface,
-        ["note"] = cellsOffSurface > 0
-          ? $"{cellsOffSurface} grid cells of {spacingX:0.##} x {spacingY:0.##} fell outside a surface and aren't counted."
-          : null,
+        ["note"] = string.Join(" ", new[]
+        {
+          exact ? null : $"Civil 3D couldn't compute the exact volumes ({exactError}); these are the grid estimate.",
+          $"The areas are from a grid of {spacingX:0.##} x {spacingY:0.##} cells" + (cellsOffSurface > 0 ? $"; {cellsOffSurface} cells fell outside a surface and aren't counted." : "."),
+        }.Where(part => part != null)),
         ["units"] = new Dictionary<string, object?>
         {
           ["volume"] = $"{units}^3",

@@ -1,11 +1,12 @@
 // Corridor reads, the background rebuild, and corridor-vs-surface volumes.
 // JSON-RPC methods (CommandDispatcher): listCorridors, getCorridor, rebuildCorridor, getCorridorSurfaces,
-// getCorridorFeatureLines, computeCorridorVolumes, getCorridorSection (the design section at a station). Called by src/tools/domains/corridorDomain.ts (civil3d_corridor);
+// getCorridorFeatureLines, computeCorridorVolumes, getCorridorSection (the design section at a station),
+// getCorridorShapeQuantities (shape volumes by average end area). Called by src/tools/domains/corridorDomain.ts (civil3d_corridor);
 // rebuild progress is polled through JobCommands (civil3d_job).
 // Reads use CivilExecution.ReadAsync. rebuildCorridor runs one CivilExecution.WriteAsync (one undo step) in a
 // background job (JobRegistry) bound to the drawing it was started for. computeCorridorVolumes uses
 // CivilExecution.MeasureAsync: a temporary TIN volume surface in a transaction that is never committed.
-// No file access; the one late-bound read (RebuildDate) goes through CivilObjectUtils.
+// No file access and no late-bound reads.
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.Civil.ApplicationServices;
@@ -278,7 +279,9 @@ public static class CorridorCommands
     });
   }
 
-  /// <summary>The short form of a corridor used by listCorridors; lastBuildTime is read late-bound and may be null.</summary>
+  /// <summary>The short form of a corridor used by listCorridors. lastBuildTime is always null: Civil 3D 2027 has no build
+  /// date on a corridor (the late-bound "RebuildDate" it was read from exists nowhere in its DLLs, found by
+  /// tests/LateBoundNames 2026-12-10); kept so the answer's shape doesn't change.</summary>
   private static Dictionary<string, object?> ToCorridorSummary(Corridor corridor)
   {
     return new Dictionary<string, object?>
@@ -289,7 +292,7 @@ public static class CorridorCommands
       ["regionCount"] = corridor.Baselines.Cast<Baseline>().Sum(baseline => baseline.BaselineRegions.Count),
       ["surfaceCount"] = ReadCorridorSurfaces(corridor, null).Count,
       ["state"] = GetCorridorState(corridor),
-      ["lastBuildTime"] = CivilObjectUtils.GetPropertyValue<DateTime?>(corridor, "RebuildDate")?.ToString("O"),
+      ["lastBuildTime"] = null,
     };
   }
 
@@ -484,6 +487,138 @@ public static class CorridorCommands
         ["note"] = exact
           ? "Offsets are from the baseline (negative = left); elevations are absolute; shape areas are in square drawing units."
           : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For a section exactly at {station:0.###}, add it to the region's stations and rebuild.",
+      };
+    });
+  }
+
+  /// <summary>
+  /// Quantities of a corridor's shapes (pavement, base, curb...): for each shape code, the volume by average end area
+  /// of its shape areas at the stations Civil 3D processed, region by region (no volume is carried across a gap
+  /// between regions), over every baseline or <c>baselineName</c>; <c>shapeCodes</c> narrows the codes. A shape with
+  /// several codes counts toward each. Civil 3D's own QTO can't take corridor shapes through the API on 2027
+  /// (QTOMaterial.Add(corridorId, shapeCode) refused them, seen live 2026-12-10), so this reads the corridor itself, as
+  /// section_at does. No curve correction: on curves the volume is that of the straight run between stations. Read
+  /// only. CIVIL3D.CONFLICT for an out-of-date corridor; CIVIL3D.INVALID_INPUT for an unknown baseline.
+  /// </summary>
+  public static Task<object?> GetCorridorShapeQuantitiesAsync(JsonObject? parameters)
+  {
+    var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
+    var baselineName = PluginRuntime.GetOptionalString(parameters, "baselineName");
+    var wanted = (PluginRuntime.GetParameter(parameters, "shapeCodes") as JsonArray)?
+      .Select(node => node?.GetValue<string>()).Where(code => !string.IsNullOrWhiteSpace(code)).Select(code => code!)
+      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForRead);
+      if (corridor.IsOutOfDate)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Corridor '{corridor.Name}' is out of date, so its shapes may not match its design: rebuild it first (civil3d_corridor action=rebuild).");
+      }
+
+      var baselines = corridor.Baselines.Cast<Baseline>().ToList();
+      if (!string.IsNullOrWhiteSpace(baselineName))
+      {
+        baselines = baselines.Where(item => string.Equals(item.Name, baselineName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (baselines.Count == 0)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"Corridor '{corridor.Name}' has no baseline '{baselineName}'. Its baselines: {string.Join(", ", corridor.Baselines.Cast<Baseline>().Select(item => item.Name))}.");
+        }
+      }
+
+      // code -> (volume, length, stations)
+      var totals = new Dictionary<string, (double Volume, double Length, int Stations)>(StringComparer.OrdinalIgnoreCase);
+      var regions = new List<Dictionary<string, object?>>();
+      var skipped = new List<string>();
+      foreach (var baseline in baselines)
+      {
+        foreach (BaselineRegion region in baseline.BaselineRegions)
+        {
+          double[] stations;
+          try { stations = region.SortedStations(); }
+          catch (Exception exception) { skipped.Add($"{baseline.Name} / {region.Name}: {exception.Message}"); continue; }
+          if (stations.Length == 0) { skipped.Add($"{baseline.Name} / {region.Name}: no stations"); continue; }
+
+          var regionTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+          Dictionary<string, double>? previous = null;
+          var previousStation = 0.0;
+          foreach (var station in stations)
+          {
+            var areas = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+              foreach (CalculatedShape shape in baseline.GetAppliedAssemblyAtStation(station).Shapes)
+              {
+                foreach (var code in shape.CorridorCodes.Cast<object>().Select(code => code?.ToString() ?? "").Where(code => code.Length > 0))
+                {
+                  if (wanted != null && !wanted.Contains(code)) continue;
+                  areas[code] = areas.GetValueOrDefault(code) + shape.Area;
+                }
+              }
+            }
+            catch (Exception exception) when (exception is not JsonRpcDispatchException)
+            {
+              skipped.Add($"{baseline.Name} / {region.Name} at {station:0.###}: {exception.Message}");
+              previous = null; // don't bridge a station Civil 3D couldn't give
+              continue;
+            }
+
+            if (previous != null)
+            {
+              var length = station - previousStation;
+              foreach (var code in areas.Keys.Union(previous.Keys, StringComparer.OrdinalIgnoreCase))
+              {
+                var volume = (areas.GetValueOrDefault(code) + previous.GetValueOrDefault(code)) / 2 * length;
+                regionTotals[code] = regionTotals.GetValueOrDefault(code) + volume;
+                var total = totals.GetValueOrDefault(code);
+                totals[code] = (total.Volume + volume, total.Length + length, total.Stations);
+              }
+            }
+
+            foreach (var code in areas.Keys)
+            {
+              var total = totals.GetValueOrDefault(code);
+              totals[code] = (total.Volume, total.Length, total.Stations + 1);
+            }
+
+            previous = areas;
+            previousStation = station;
+          }
+
+          regions.Add(new Dictionary<string, object?>
+          {
+            ["baseline"] = baseline.Name,
+            ["region"] = region.Name,
+            ["startStation"] = stations[0],
+            ["endStation"] = stations[^1],
+            ["stations"] = stations.Length,
+            ["volumes"] = regionTotals.OrderBy(pair => pair.Key).ToDictionary(pair => pair.Key, pair => (object?)Math.Round(pair.Value, 4)),
+          });
+        }
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["corridorName"] = corridor.Name,
+        ["shapes"] = totals.OrderBy(pair => pair.Key).Select(pair => new Dictionary<string, object?>
+        {
+          ["code"] = pair.Key,
+          ["volume"] = Math.Round(pair.Value.Volume, 4),
+          ["length"] = Math.Round(pair.Value.Length, 4),
+          ["stationsWithShape"] = pair.Value.Stations,
+        }).ToList(),
+        ["regions"] = regions,
+        ["skipped"] = skipped.Count > 0 ? skipped : null,
+        ["units"] = new Dictionary<string, object?>
+        {
+          ["volume"] = CivilObjectUtils.VolumeUnits(database),
+          ["length"] = CivilObjectUtils.LinearUnits(database),
+        },
+        ["note"] = totals.Count == 0
+          ? (wanted != null ? "None of those shape codes is in the corridor's assemblies." : "The corridor's assemblies make no shapes.")
+          : "Average end area of each code's shape areas at the processed stations, region by region; no curve correction. More stations (smaller frequencies) give a closer figure.",
       };
     });
   }

@@ -322,7 +322,6 @@ public static class PipeHydraulicsCommands
         ["sumpElevation"] = Math.Round(sumpElevation, 3),
         ["sumpDepth"] = Math.Round(sumpDepth, 3),
         ["totalDepth"] = Math.Round(depth, 3),
-        ["barrelCount"] = GetAnyDouble(structure, "BarrelCount", "NumberOfBarrels") ?? 1.0,
         ["connectedPipes"] = connectedPipes,
       };
     });

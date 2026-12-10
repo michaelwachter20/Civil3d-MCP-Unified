@@ -65,8 +65,9 @@ public static class CivilExecution
   /// </summary>
   private static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<bool>?> RunKeptNothing = new();
 
-  /// <summary>Marks the current command-context run as one that changes nothing (see <see cref="RunKeptNothing"/>).</summary>
-  private static void MarkRunKeptNothing()
+  /// <summary>Marks the current command-context run as one that changes nothing (see <see cref="RunKeptNothing"/>).
+  /// Internal for a write that only needs command context and keeps nothing (publishing a PDF).</summary>
+  internal static void MarkRunKeptNothing()
   {
     if (RunKeptNothing.Value is { } box) box.Value = true;
   }

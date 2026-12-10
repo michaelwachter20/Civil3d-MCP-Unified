@@ -29,7 +29,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_assembly_edit` | assembly | — | editAssembly | no |
 | `civil3d_subassembly_create` | assembly | — | createSubassembly | no |
 | `civil3d_coordinate_system` | coordinate_system | info, transform, georeference_report | getCoordinateSystemInfo, transformCoordinates, georeferenceReport | yes |
-| `civil3d_corridor` | corridor | list, get, create, rebuild, get_surfaces, get_feature_lines, section_at, compute_volumes, summary, target_mapping_get, target_mapping_set, region_add, region_delete, surface_add | listCorridors, getCorridor, createCorridor, rebuildCorridor, getCorridorSurfaces, getCorridorFeatureLines, getCorridorSection, computeCorridorVolumes, getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion, corridorAddSurface | no |
+| `civil3d_corridor` | corridor | list, get, create, rebuild, get_surfaces, get_feature_lines, section_at, shape_quantities, compute_volumes, summary, target_mapping_get, target_mapping_set, region_add, region_delete, surface_add | listCorridors, getCorridor, createCorridor, rebuildCorridor, getCorridorSurfaces, getCorridorFeatureLines, getCorridorSection, getCorridorShapeQuantities, computeCorridorVolumes, getCorridorTargetMappings, setCorridorTargetMappings, addCorridorRegion, deleteCorridorRegion, corridorAddSurface | no |
 | `civil3d_corridor_region_add` | corridor | — | addCorridorRegion | no |
 | `civil3d_corridor_region_delete` | corridor | — | deleteCorridorRegion | no |
 | `civil3d_corridor_summary` | corridor | — | getCorridor, getCorridorSurfaces, computeCorridorVolumes | yes |
@@ -101,7 +101,7 @@ Generated from the runtime manifest for civil3d-mcp 3.1.1. Do not edit by hand.
 | `civil3d_pressure_pipe_add` | pipe | — | addPressurePipe | no |
 | `civil3d_pressure_pipe_get_properties` | pipe | — | getPressurePipeProperties | yes |
 | `civil3d_pressure_pipe_resize` | pipe | — | resizePressurePipe | no |
-| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_set_title_block, plan_profile_sheet_update_alignment, sheet_view_create, sheet_view_set_scale, sheet_publish_pdf, sheet_set_export | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, setSheetTitleBlock, updatePlanProfileSheetAlignment, createSheetView, setSheetViewScale, publishSheetPdf, exportSheetSet | no |
+| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_set_title_block, plan_profile_sheet_update_alignment, sheet_view_create, sheet_view_set_scale, sheet_publish_pdf, sheet_set_export, view_frames_list | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, setSheetTitleBlock, updatePlanProfileSheetAlignment, createSheetView, setSheetViewScale, publishSheetPdf, exportSheetSet, listViewFrames | no |
 | `civil3d_plan_profile_sheet_update_alignment` | plan_production | — | updatePlanProfileSheetAlignment | no |
 | `civil3d_sheet_add` | plan_production | — | addSheet | no |
 | `civil3d_sheet_get_properties` | plan_production | — | getSheetProperties | yes |

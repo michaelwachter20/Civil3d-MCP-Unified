@@ -15,6 +15,19 @@
     (existing ground against a design surface, both sampled in the alignment's sample-line group) and gives Civil
     3D's cut and fill, with the areas at each sample line. Corridor shape materials aren't offered: Civil 3D 2027
     refused them through the API.
+  - **Corridor shape quantities:** `civil3d_corridor action=shape_quantities` gives each shape code's volume
+    (pavement, base, curb...) by average end area of the corridor's own shape areas, region by region. Civil 3D's
+    QTO refuses corridor shapes through the API on 2027, so this reads the corridor itself.
+  - **View frames:** `civil3d_plan_production action=view_frames_list` lists view frame groups, their frames (station
+    ranges, sheets) and match lines, and says where frames leave gaps or the alignment's ends uncovered. Civil 3D makes
+    view frames only with its wizard.
+  - **Volume by region is exact:** Civil 3D's own bounded volume replaces the grid estimate (0.03 % off on the test
+    surface); the cut and fill areas still come from the grid and are marked approximate.
+  - **Undo after publishing a PDF:** "undo the last change" took back the publish (which changes nothing) instead of
+    the change before it.
+  - **Late-bound name check:** `npm run check:late-bound` looks up every member the plugin reads by name in Civil 3D
+    2027's DLLs. It found two that exist nowhere: a corridor's build date (now plainly null) and a structure's
+    barrel count (always reported as 1; removed).
   - **The AI's undo stopped one change short after a preview or a view image:** both left a blank undo step in
     Civil 3D that the undo guard didn't know of. They now run in command context, where that step is counted and
     skipped (seen live: undo 2 after a preview took back only one change).

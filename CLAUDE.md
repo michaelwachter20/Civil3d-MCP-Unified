@@ -88,7 +88,9 @@ dotnet build .\Civil3D-MCP-Plugin\Civil3DMcpPlugin.csproj -c Release
 It only compiles against the Civil 3D 2027 reference DLLs (found in the default install, or with
 `/p:Civil3DInstallPath=...` / `/p:Civil3DReferencesPath=...`); it doesn't start Civil 3D. If Civil 3D has the plugin
 loaded, the DLL is locked: build into a new folder with `-o`. `npm run test:p2-boundaries` builds and runs the .NET
-file-boundary harness.
+file-boundary harness. After adding a member read by name (the reflection helpers), run `npm run check:late-bound`: it
+looks every such name up in the installed Civil 3D 2027 DLLs (a known fallback goes in
+`tests/LateBoundNames/known-fallbacks.txt` with its reason).
 
 The live suites (`npm run test:live-plugin`, `test:live-host`, `test:live-mcp-client`, `test:live-fixture`) need Civil
 3D open with the AI connection on, and `test:live-host` and `test:live-fixture` change disposable drawings only when

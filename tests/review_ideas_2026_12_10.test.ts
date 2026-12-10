@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CORRIDOR_DOMAIN_DEFINITION } from "../src/tools/domains/corridorDomain.js";
+import { PLAN_PRODUCTION_DOMAIN_DEFINITION } from "../src/tools/domains/planProductionDomain.js";
 import { QUANTITY_TAKEOFF_DOMAIN_DEFINITION } from "../src/tools/domains/quantityTakeoffDomain.js";
 import { SURFACE_DOMAIN_DEFINITION } from "../src/tools/domains/surfaceDomain.js";
 
@@ -104,5 +105,42 @@ describe("undo after a preview or a view image (found live)", () => {
     expect(plugin("CivilExecution.cs")).toMatch(/ExecuteKeepingNothingAsync<T>\(Func<Task<T>> action\)[\s\S]{0,120}MarkRunKeptNothing\(\);/);
     expect(plugin("ScriptEngine.cs")).toContain("preview ? CivilExecution.ExecuteKeepingNothingAsync : CivilExecution.ExecuteReadOnlyAsync;");
     expect(plugin("ViewImageCommands.cs")).toContain("return CivilExecution.MeasureAsync<object?>((document, civilDocument, database, transaction) =>");
+  });
+});
+
+describe("second batch: shape quantities, view frames, exact region volumes, publish undo, late-bound names", () => {
+  it("corridor shape_quantities is a read that sums each shape code by average end area", () => {
+    const action = CORRIDOR_DOMAIN_DEFINITION.actions.shape_quantities;
+    expect(action.capabilities).not.toContain("create");
+    expect(action.pluginMethods).toEqual(["getCorridorShapeQuantities"]);
+    expect(action.inputSchema.safeParse({ action: "shape_quantities", name: "COR-1", shapeCodes: ["Pave1"] }).success).toBe(true);
+    expect(CORRIDOR_DOMAIN_DEFINITION.exposures[0].supportedActions).toContain("shape_quantities");
+    expect(plugin("CorridorCommands.cs")).toContain("var volume = (areas.GetValueOrDefault(code) + previous.GetValueOrDefault(code)) / 2 * length;");
+  });
+
+  it("plan production view_frames_list reads view frames and their coverage", () => {
+    const action = PLAN_PRODUCTION_DOMAIN_DEFINITION.actions.view_frames_list;
+    expect(action.capabilities).toEqual(["query", "inspect"]);
+    expect(action.pluginMethods).toEqual(["listViewFrames"]);
+    expect(PLAN_PRODUCTION_DOMAIN_DEFINITION.exposures[0].supportedActions).toContain("view_frames_list");
+    expect(plugin("PlanProductionCommands.cs")).toContain('["coverage"] = problems.Count == 0 ? "continuous" : "has gaps",');
+  });
+
+  it("volume_by_region uses Civil 3D's bounded volume, with the grid kept only for areas", () => {
+    const surface = plugin("SurfaceCommands.cs");
+    expect(surface).toContain("var bounded = volumeSurface.GetBoundedVolumes(polygon);");
+    expect(surface).toContain('["method"] = exact ? "exact (Civil 3D bounded volume)" : "grid estimate",');
+  });
+
+  it("publishing a PDF is a run that keeps nothing, so the AI's undo skips it", () => {
+    const sheets = plugin("PlanProductionCommands.cs");
+    expect(sheets.match(/CivilExecution\.MarkRunKeptNothing\(\);/g)?.length).toBe(2);
+  });
+
+  it("drops the two late-bound reads Civil 3D 2027 has no member for", () => {
+    expect(plugin("CorridorCommands.cs")).not.toContain('(corridor, "RebuildDate")');
+    expect(plugin("PipeHydraulicsCommands.cs")).not.toContain('"BarrelCount"');
+    const known = readFileSync(join(import.meta.dirname, "LateBoundNames", "known-fallbacks.txt"), "utf8");
+    expect(known).toContain("PipeNetworkStyles #");
   });
 });
