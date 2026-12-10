@@ -544,8 +544,42 @@ Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn'
 never copy code.
 
 Found 2026-12-10 by a second search ("civil3d", "civil 3d", "c3d", "autocad" with mcp, claude, ai agent, llm,
-copilot; names, descriptions, topics and READMEs). Every repository found has been reviewed (the last, queue items
-18 and 19, on 2026-12-10); the queue is empty until the next search.
+copilot; names, descriptions, topics and READMEs). Every repository found then has been reviewed (the last, queue
+items 18 and 19, on 2026-12-10).
+
+Found 2026-12-10 by a third search, not yet reviewed (licenses as GitHub reports them, to be checked).
+Searches: "civil3d mcp", "civil 3d mcp", "c3d mcp", "autocad mcp", "dwg mcp", "civil3d claude", "autocad claude",
+"civil3d in:readme mcp" (sort=updated, first 50 each; "autocad mcp" had 373 hits, "autocad claude" 149, "dwg mcp" 95,
+so older ones past the first 50 were not seen). Descriptions from description/README only; not reviewed.
+
+Civil 3D, most promising first:
+
+1. fcocarrascob/AutoDesk_MCP - Python stdio server driving Civil 3D 2025 from outside via COM; typed tools, sandboxed scripts, a registry of verified functions, API-doc search. License NOASSERTION. Pushed 2026-11-25. Maybe: COM-from-outside (judged not better before), but the verified-function registry and API-doc search may hold ideas.
+2. CrisHoa/MCP-SUBBASEMBLY-For-Civil-3D - Python MCP for creating/editing/validating SAC subassemblies (.pkt). Proprietary ("All rights reserved"). Pushed 2026-11-27. Maybe: ideas only; touches our "AI-written SAC subassemblies" later item.
+3. rnd-firstoption/C3dDevMCP - .NET MCP server + HTTP host add-in in Civil 3D with hot reload and an enforced add-in dev cycle for Claude Code. No license. Pushed 2026-09-16. Maybe: developer tool (like lianzheduohuanxi/peakoshi), ideas only.
+4. Brianless/engineering-platform - C# MCP gateway + in-process plugin (.NET 4.8/8, Roslyn) for AutoCAD/Civil 3D/HintCAD/CASS/ZWCAD/GstarCAD, JTG D20 route solver. NOASSERTION. Pushed 2026-11-26. Maybe: large, Chinese road tooling; Roslyn + Civil 3D could overlap ours.
+5. SantiBargas/civil3D-mcp-itza - copy of Sacred-G/Civil3D-mcp (our starting point), TS + plugin. MIT. Pushed 2026-12-03. Maybe: only if it adds much over Sacred-G (check the diff first).
+6. orcosto-lab/civil3d2021-mcp - Python COM (pywin32), Civil 3D 2021. No license. Pushed 2026-10-08. No: COM from outside, small.
+7. rsantiagojarah/MCP_Autocad2021 - local MCP + C# plugins for AutoCAD/Civil 3D 2021, 89 mostly drafting tools (linetypes, fonts, hatches). No license. Pushed 2026-11-11. No: plain drafting.
+8. RAEN-DT/PyNetBridge - Python execution layer for many BIM apps incl. Civil 3D. MIT. Pushed 2026-12-03. No: generic multi-app.
+9. Venkatchavan/OpenAEC-MCP - plan/approve/transaction MCP platform; only a synthetic adapter so far. Apache-2.0. Pushed 2026-09-02. No: no Civil 3D adapter yet.
+10. 3mr10aa/Continuum - one MCP over Autodesk Design Automation (cloud, headless). NOASSERTION. Pushed 2026-12-10. No: not a live drawing.
+11. WillSevedge/Nexus - named-pipe agents in Revit/AutoCAD/Civil 3D/Plant 3D + hub; MCP a later phase. No license. Pushed 2026-12-08. No: no MCP yet.
+12. soravisAmn/Subassembly-WebViewer - localhost web app compiling subassembly .cs against a simulated Civil 3D 2027 API. No license. Pushed 2026-11-30. No: not MCP.
+13. Hieusecond/kade-standalone - DLL-only Civil 3D/AutoCAD suite + skills + SAC MCP. No license. Pushed 2026-12-07. No: no source.
+14. No (not servers / installers / other): gowtham-sivarajan/civkit (Apache-2.0, calc core), MAGtelligent/MAGAIConnector (installer), Muhammad-208/BIM-Hub (agent team), jhersgarciaguillen-bit/ia-mcp (Ollama web, early), Phucnguyentpbd/CivilHandbook (notes), dashy2004/CDCRD-Digital (building code), steve-trantn/Steve-AI-Connect (ADSCivil/ZWCAD), felipemotelewicz-prog/instalador-civil3d-ia (course installer), shtirlitsDva/UiMCP (research only), shtirlitsDva/DevReload (hot reload, MIT), RaulZapata360/MCP-CIVIL3D and civil3d-mcp-lab (no README, no license).
+15. Skipped empty or release-only: chuchosanches207-hash/Civil3D-MCP, ng-tcce/mcp-civil-3d, sajadsarlak1361/Civil3D-MCP, projectsweboost/Civil-3D-MCP, kekero1004/Civil3D-and-Claude, engnatansilva-debug/civil3d-mcp-releases, Lashapor/gcon-civil3d-mcp-release, maozwe/mcp-msproject-release, maozwe/Aotocad-AI-releases, Altorrg/cadagent-mcp-showcase.
+
+AutoCAD only, most promising first:
+
+16. OrygnsCode/autocad-mcp - in-process server using each toolset's own API (Plant 3D 2027 first). NOASSERTION. Pushed 2026-12-09. Maybe: toolset approach.
+17. PKU-l/cad-mcp - AutoCAD 2025 plugin bridge: structured reads incl. blocks/xrefs, PNG rendering, transactional batch, undo. MIT. Pushed 2026-11-19. Maybe.
+18. SagingalievOmar/AcadMCP - .NET API plugin: draw/edit/tables/dims, commands, LISP, screenshots. MIT. Pushed 2026-11-26. Maybe.
+19. MuhammadAbbasi/cadbridge-mcp - live DWG edits in AutoCAD 2021-2026 / CAD&PILLAR, no COM. MIT. Pushed 2026-11-26. Maybe.
+20. erik-blasko/autocad-mcp - local stdio server + AutoCAD plugin: layers, blocks, layouts, PDF. No license. Pushed 2026-12-06. Maybe (ideas only).
+21. dimitrovakulenko/cad-control-claude-plugin - Claude Code plugin driving live AutoCAD (query, edit, layouts, PDF). NOASSERTION. Pushed 2026-11-28. Maybe.
+22. dvdobrovolskiy/AutoGAD - local MCP, changes the user approves, built-in chat; AutoCAD 2025/2026. AGPL-3.0. Pushed 2026-12-04. Maybe: ideas only (AGPL).
+23. No: alephhq-tech/aleph-connector (Apache-2.0, download-first), moisesbritez92/autocad-mcp (Node + HTTP plugin + accoreconsole, no license), paulkotov/autocad-mcp-server (Node + WebSocket plugin, AutoCAD 2024, no license), dcc-mcp/dcc-mcp-autocad (COM/accoreconsole, MIT), goswinr/Caddis (F# in AutoCAD, MIT), Ximaz/autocad-mcp (offline Ollama, MIT), General-Soju/BimOnMcp, nmad25051997-cyber/autocad-mcp, truongbang/vn-autocad-claude and HuuPhucGL/HP-MCP-Autocad (appear derived from puran-water, LT file IPC), okanbskn/autocad-mac-mcp (Mac AutoLISP), kirpajeet12/autocad-mcp (ezdxf), 2ez4gcx/autocad-mcp, QianZe0628/tianzheng-ai-cad-workflow, luomufanye-cloud/draftseal, VMG-Emjan/cad-cizim-istasyonu, and DWG/DXF-file tools that don't drive AutoCAD.
 
 
 Not on the list on purpose: Sacred-G/Civil3D-mcp and barbosaihan/civil3d-mcp (already merged into this repository),
