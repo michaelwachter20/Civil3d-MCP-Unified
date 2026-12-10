@@ -87,3 +87,29 @@ describe("group 19: commands that write files ask the user first", () => {
     expect(plugin("PointCreationGate.cs")).toContain("return ConsentWindow.Ask(");
   });
 });
+
+describe("undo check, proxy dialog, empty PDF pages", () => {
+  it("records each AI run's added and erased objects and checks them when the queued UNDO ends", () => {
+    const guard = plugin("UndoGuard.cs");
+    expect(guard).toContain("database.ObjectAppended += (_, e) => { RecordAiChange(state, e.DBObject, erased: false);");
+    expect(guard).toContain("var stillThere = check.Added.Where(id => id.IsValid && !id.IsErased)");
+    expect(plugin("DrawingCommands.cs")).toContain('["checkId"] = checkId,');
+  });
+
+  it("the undo action waits for the check and returns it as verified", async () => {
+    const domain = readFileSync(join(import.meta.dirname, "..", "src", "tools", "domains", "drawingRuntimeDomain.ts"), "utf8");
+    expect(domain).toContain('pluginMethods: ["undoDrawing", "getUndoCheck"]');
+    expect(domain).toContain("return { ...answer, verified };");
+  });
+
+  it("opens drawings with PROXYNOTICE at 0 and puts it back", () => {
+    const drawing = plugin("DrawingCommands.cs");
+    expect(drawing).toContain("document = WithProxyNoticeOff(() => manager.Open(path, readOnly));");
+    expect(drawing).toContain('App.SetSystemVariable("PROXYNOTICE", previous);');
+  });
+
+  it("flags a PDF page that came out empty", () => {
+    expect(plugin("PaperMath.cs")).toContain("internal const long EmptyPageBytes = 256;");
+    expect(plugin("PdfPublisher.cs")).toContain('pages[index]["empty"] = true;');
+  });
+});

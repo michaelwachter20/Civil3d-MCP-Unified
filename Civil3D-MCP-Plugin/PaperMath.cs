@@ -47,6 +47,66 @@ internal static class PaperMath
     return pages.Select(page => page ?? inherited!.Value).ToList();
   }
 
+  /// <summary>
+  /// Below this many bytes of (compressed) drawing content, a PDF page counts as empty. DWG To PDF wrote 27 bytes for a
+  /// layout with nothing on it and about 224 KB for a plain test sheet (read live 2026-12-10); a sheet with only a
+  /// title block border takes several KB.
+  /// </summary>
+  internal const long EmptyPageBytes = 256;
+
+  private static readonly System.Text.RegularExpressions.Regex ContentsPattern =
+    new(@"/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+  private static readonly System.Text.RegularExpressions.Regex ObjectHeaderPattern =
+    new(@"(?<![\d])(\d+)\s+\d+\s+obj\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+  /// <summary>
+  /// How many bytes of drawing content each page of a PDF holds (the /Length of its /Contents streams, compressed as
+  /// stored, an indirect length followed), in the same order as <see cref="ReadPdfPageSizesFromText"/>; null for a page
+  /// whose content can't be measured. Null when no page can be read. Idea from the review of
+  /// solomonkalema/civil3d-vehicle-tracking-mcp (sheetcheck.py, ideas only; written fresh, 2026-12-10).
+  /// </summary>
+  internal static List<long?>? ReadPdfPageContentBytesFromText(string text)
+  {
+    // Object number -> its dictionary text and, for a plain number object, its value.
+    var objects = new Dictionary<string, string>(StringComparer.Ordinal);
+    var pageChunks = new List<string>();
+    foreach (var chunk in text.Split("endobj"))
+    {
+      var header = ObjectHeaderPattern.Match(chunk);
+      if (header.Success) objects[header.Groups[1].Value] = chunk[header.Index..];
+      if (PageTypePattern.IsMatch(chunk) && !PagesTypePattern.IsMatch(chunk)) pageChunks.Add(chunk);
+    }
+
+    if (pageChunks.Count == 0) return null;
+
+    long? Length(string number)
+    {
+      if (!objects.TryGetValue(number, out var body)) return null;
+      var length = System.Text.RegularExpressions.Regex.Match(body, @"/Length\s+(\d+)(\s+\d+\s+R)?");
+      if (!length.Success) return null;
+      if (!length.Groups[2].Success) return long.Parse(length.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+      // An indirect length: "n 0 obj 1234".
+      if (!objects.TryGetValue(length.Groups[1].Value, out var lengthObject)) return null;
+      var value = System.Text.RegularExpressions.Regex.Match(lengthObject, @"obj\s+(\d+)");
+      return value.Success ? long.Parse(value.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
+    return pageChunks.Select(chunk =>
+    {
+      var contents = ContentsPattern.Match(chunk);
+      if (!contents.Success) return (long?)0; // a page with no content at all
+      long total = 0;
+      foreach (System.Text.RegularExpressions.Match reference in System.Text.RegularExpressions.Regex.Matches(contents.Groups[1].Value, @"(\d+)\s+\d+\s+R"))
+      {
+        if (Length(reference.Groups[1].Value) is not { } bytes) return null;
+        total += bytes;
+      }
+
+      return total;
+    }).ToList();
+  }
+
   /// <summary>Whether a canonical media name ("ANSI_D_(34.00_x_22.00_Inches)") is landscape (wider than tall); null
   /// when its size can't be read from the name.</summary>
   internal static bool? IsLandscape(string mediaName)

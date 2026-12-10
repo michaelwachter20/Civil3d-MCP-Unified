@@ -516,7 +516,7 @@ public static class DrawingCommands
     return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
       var template = string.IsNullOrWhiteSpace(templatePath) ? DefaultTemplate() : templatePath;
-      var createdDocument = App.DocumentManager.Add(template ?? string.Empty);
+      var createdDocument = WithProxyNoticeOff(() => App.DocumentManager.Add(template ?? string.Empty));
 
       App.DocumentManager.MdiActiveDocument = createdDocument;
       return Task.FromResult<object?>(new Dictionary<string, object?>
@@ -575,7 +575,7 @@ public static class DrawingCommands
       Document document;
       try
       {
-        document = manager.Open(path, readOnly);
+        document = WithProxyNoticeOff(() => manager.Open(path, readOnly));
       }
       catch (Exception exception) when (exception is not JsonRpcDispatchException)
       {
@@ -592,6 +592,32 @@ public static class DrawingCommands
         ["lockedBy"] = lockedBy,
       });
     });
+  }
+
+  /// <summary>
+  /// Runs <paramref name="open"/> (opening a drawing in the editor) with PROXYNOTICE at 0 and puts the user's value
+  /// back after, whatever happens. With it at 1, a drawing holding objects of an application that isn't loaded opens a
+  /// "Proxy Information" dialog that waits for the user and stalls the AI's request queue behind it. Idea from
+  /// meococ/765T-Forge (MIT, ScopedSysvar.cs; written fresh, 2026-12-10). PROXYNOTICE is a user setting kept in the
+  /// registry, so it is always restored; only the AI's own opens are quiet.
+  /// </summary>
+  private static T WithProxyNoticeOff<T>(Func<T> open)
+  {
+    object? previous = null;
+    try { previous = App.GetSystemVariable("PROXYNOTICE"); App.SetSystemVariable("PROXYNOTICE", 0); }
+    catch (Exception) { previous = null; } // can't read or set it: open as it is
+    try
+    {
+      return open();
+    }
+    finally
+    {
+      if (previous != null)
+      {
+        try { App.SetSystemVariable("PROXYNOTICE", previous); }
+        catch (Exception exception) { PluginLog.Warn("DrawingCommands", $"Couldn't put PROXYNOTICE back to {previous}: {exception.Message}"); }
+      }
+    }
   }
 
   /// <summary>True when another program (another person's AutoCAD) has the drawing open for writing; lockedBy is the
@@ -729,7 +755,7 @@ public static class DrawingCommands
       }
 
       var plan = UndoGuard.Plan(doc, steps);
-      UndoGuard.StartUndo(doc, plan.Groups);
+      var checkId = UndoGuard.StartUndo(doc, plan.Groups);
       // Survey writes change the survey database on disk, not the drawing: undo only uses up their (empty) steps. They
       // were listed as undone, though their data stayed (seen live 2026-12-10).
       var keptOnDisk = plan.Runs.Where(run => SurveyDiskMethods.Contains(run)).ToList();
@@ -740,12 +766,28 @@ public static class DrawingCommands
         ["undoSteps"] = plan.Groups,
         ["undone"] = plan.Runs,
         ["aiChangesLeft"] = plan.Left,
+        // The UNDO runs just after this answer; getUndoCheck(checkId) then says whether it took everything back.
+        ["checkId"] = checkId,
         ["keptOnDisk"] = keptOnDisk.Count > 0 ? keptOnDisk : null,
         ["note"] = keptOnDisk.Count > 0
           ? $"{string.Join(", ", keptOnDisk)} changed the survey database on disk, which undo doesn't touch: those steps were used up, but their survey data is still there. Tell the user."
           : null,
       };
     });
+  }
+
+  /// <summary>
+  /// getUndoCheck: the check of the AI's last undo (<c>checkId</c> from undoDrawing): once the queued UNDO has ended,
+  /// whether every object the undone changes added is gone and every object they erased is back
+  /// (UndoGuard.CheckResult); <c>done</c> false while it hasn't run yet. Read only. CIVIL3D.INVALID_INPUT for a check
+  /// that isn't the drawing's last.
+  /// </summary>
+  public static Task<object?> GetUndoCheckAsync(JsonObject? parameters)
+  {
+    var checkId = PluginRuntime.GetOptionalInt(parameters, "checkId") ?? -1;
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+      (object?)UndoGuard.CheckResult(doc, checkId)
+      ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No undo check {checkId} in this drawing (only the last undo's check is kept)."));
   }
 
   /// <summary>Plugin methods that write only the survey database on disk: undo uses up their step but keeps their data.</summary>

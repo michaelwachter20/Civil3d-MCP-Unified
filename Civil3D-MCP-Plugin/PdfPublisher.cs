@@ -187,6 +187,20 @@ internal static class PdfPublisher
       }
     }
 
+    // An empty page (a viewport that shows nothing, every layer frozen or off, the wrong view) looks published but
+    // isn't a sheet: say which (idea from solomonkalema/civil3d-vehicle-tracking-mcp, ideas only; 2026-12-10).
+    if (ReadPdfPageContentBytes(outputPath) is { } contentBytes && contentBytes.Count == layoutNames.Count)
+    {
+      for (var index = 0; index < contentBytes.Count; index++)
+      {
+        if (contentBytes[index] is { } bytes && bytes < EmptyPageBytes)
+        {
+          pages[index]["empty"] = true;
+          warnings.Add($"Page {index + 1} ({layoutNames[index]}) came out empty ({bytes} bytes of drawing): check its viewport (view, scale, frozen or off layers) and that the layout has something on it.");
+        }
+      }
+    }
+
     return new Result(written.Length, pages, warnings);
   }
 
@@ -257,23 +271,29 @@ internal static class PdfPublisher
   /// plot order); a page without its own MediaBox takes its page tree's. Null when no page object can be read, e.g. a
   /// PDF with compressed object streams. Reads only; a plain text scan, not a PDF library.
   /// </summary>
-  internal static List<(double Width, double Height)>? ReadPdfPageSizes(string path)
+  internal static List<(double Width, double Height)>? ReadPdfPageSizes(string path) =>
+    ReadPdfText(path) is { } text ? PaperMath.ReadPdfPageSizesFromText(text) : null;
+
+  /// <summary>How many bytes of drawing content each page holds (PaperMath.ReadPdfPageContentBytesFromText); null when
+  /// the file can't be read or scanned.</summary>
+  internal static List<long?>? ReadPdfPageContentBytes(string path) =>
+    ReadPdfText(path) is { } text ? PaperMath.ReadPdfPageContentBytesFromText(text) : null;
+
+  /// <summary>A PDF's bytes as Latin-1 text, for the scans above; null when it can't be read.</summary>
+  private static string? ReadPdfText(string path)
   {
-    string text;
     try
     {
       // Shared read: Civil 3D can still hold the file it just wrote (a plain read failed, seen live 2026-12-10).
       using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
       using var buffer = new MemoryStream();
       stream.CopyTo(buffer);
-      text = System.Text.Encoding.Latin1.GetString(buffer.ToArray());
+      return System.Text.Encoding.Latin1.GetString(buffer.ToArray());
     }
     catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
     {
       return null;
     }
-
-    return PaperMath.ReadPdfPageSizesFromText(text);
   }
 
   /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND (listing the layouts) for a

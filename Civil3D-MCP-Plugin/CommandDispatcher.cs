@@ -63,6 +63,7 @@ public static class CommandDispatcher
       "activateDrawing" => DrawingCommands.ActivateDrawingAsync(parameters),
       "openDrawing" => DrawingCommands.OpenDrawingAsync(parameters),
       "saveDrawing" => DrawingCommands.SaveDrawingAsync(parameters),
+      "getUndoCheck" => DrawingCommands.GetUndoCheckAsync(parameters),
       "undoDrawing" => DrawingCommands.UndoDrawingAsync(parameters),
       "redoDrawing" => DrawingCommands.RedoDrawingAsync(parameters),
       "createPolyline" => AcadCommands.CreatePolylineAsync(parameters),

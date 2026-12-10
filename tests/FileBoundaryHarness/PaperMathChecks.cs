@@ -21,6 +21,27 @@ public static class PaperMathChecks
 
   private static (double, double) Inches(double width, double height) => (width * 25.4, height * 25.4);
 
+  /// <summary>Drawing content per page, as DWG To PDF stores it (read live 2026-12-10: an empty layout's page has one
+  /// 27-byte stream, a sheet several streams of KB): direct and indirect /Length, several streams, no /Contents.</summary>
+  private static void CheckEmptyPages()
+  {
+    const string pdf = "%PDF-1.5\n"
+      + "17 0 obj << /Length 4221 /Filter /FlateDecode >> stream\n...\nendstream\nendobj\n"
+      + "66 0 obj << /Length 80 0 R /Filter /FlateDecode >> stream\n...\nendstream\nendobj\n"
+      + "80 0 obj 220421\nendobj\n"
+      + "68 0 obj << /Length 27 /Filter /FlateDecode >> stream\nx\nendstream\nendobj\n"
+      + "70 0 obj << /Type /Pages /Kids [71 0 R 72 0 R 73 0 R] /Count 3 /MediaBox [0 0 612 792] >>\nendobj\n"
+      + "71 0 obj << /Type /Page /Parent 70 0 R /Contents [17 0 R\n66 0 R\n] >>\nendobj\n"
+      + "72 0 obj << /Type /Page /Parent 70 0 R /Contents [68 0 R] >>\nendobj\n"
+      + "73 0 obj << /Type /Page /Parent 70 0 R >>\nendobj\n";
+    var bytes = PaperMath.ReadPdfPageContentBytesFromText(pdf);
+    Assert(bytes != null && bytes.Count == 3, "Three pages must be read.");
+    Assert(bytes![0] == 4221 + 220421, "The sheet's content is its two streams, one with an indirect length.");
+    Assert(bytes[1] == 27 && bytes[1] < PaperMath.EmptyPageBytes, "The empty layout's 27 bytes count as empty.");
+    Assert(bytes[2] == 0, "A page with no /Contents is empty.");
+    Assert(bytes[0] >= PaperMath.EmptyPageBytes, "A real sheet isn't empty.");
+  }
+
   /// <summary>Runs every check; throws InvalidOperationException on the first that fails.</summary>
   public static void Run()
   {
@@ -28,6 +49,7 @@ public static class PaperMathChecks
     CheckChoice();
     CheckFitAndScale();
     CheckPdfPages();
+    CheckEmptyPages();
     CheckOffSheet();
   }
 

@@ -5,7 +5,9 @@
 // longer reach the AI's steps without undoing that too: a command the user runs (Ctrl+Z included), and an edit made
 // without a command (Properties palette, grips, the layer palette: entity or table-record changes while neither a
 // command nor an AI request runs). A run that itself ran AutoCAD commands has an unknown undo effect and is never
-// undone by the AI. Reads add nothing (they run outside command context).
+// undone by the AI. Reads add nothing (they run outside command context). Each AI run also records the objects it
+// added and erased; when the AI's queued UNDO ends, they are checked (added ones gone, erased ones back) and the result
+// kept for getUndoCheck (idea from meococ/765T-Forge, MIT, written fresh, 2026-12-10).
 // The approach follows ctrlxbruce/Autocad-Civil3D-MCP (MIT, Util/UndoTracker.cs); written for this plugin's host gate.
 // Main thread only (document and database events, and the calls from CivilExecution).
 using Autodesk.AutoCAD.ApplicationServices;
@@ -25,7 +27,27 @@ internal static class UndoGuard
     public bool RanCommands { get; set; }
     /// <summary>Why a step kept nothing: a measurement (MeasureAsync, never committed) or a failure.</summary>
     public string? KeptNothingBecause { get; set; }
+    /// <summary>Objects the run added and erased (up to <see cref="TrackedPerStep"/> each), so an undo of it can be
+    /// checked afterwards: the added ones must be gone and the erased ones back.</summary>
+    public List<ObjectId> Added { get; } = new();
+    public List<ObjectId> Erased { get; } = new();
   }
+
+  /// <summary>How many added and erased objects each step remembers for the check after an undo (a sample is enough
+  /// to tell an undo that didn't take).</summary>
+  private const int TrackedPerStep = 500;
+
+  /// <summary>The check of one queued AI undo: what it should take back, and once the UNDO command ended, the result.</summary>
+  private sealed class UndoCheck
+  {
+    public required int Id { get; init; }
+    public required List<ObjectId> Added { get; init; }
+    public required List<ObjectId> Erased { get; init; }
+    public bool Done { get; set; }
+    public Dictionary<string, object?>? Result { get; set; }
+  }
+
+  private static int _nextCheckId;
 
   private sealed class State
   {
@@ -36,6 +58,8 @@ internal static class UndoGuard
     public DateTime LastAiEndUtc;             // when the last AI run or queued UNDO ended
     public long UserEdits;                    // the user's own changes to drawing content (UserEditCount)
     public Database? Watched;                 // the database whose events are hooked, held so it isn't collected
+    public UndoCheck? Check;                  // the last queued AI undo's check
+    public bool CheckArmed;                   // our queued UNDO has started; check it when it ends
   }
 
   // Commands that are part of the AI's own runs (command context itself, undo grouping) or not drawing work.
@@ -82,9 +106,9 @@ internal static class UndoGuard
       // were collected they could stop firing, so user edits would no longer be counted and approval tokens would
       // again survive them (2026-12-04, from the review of bimwright/dwg-mcp).
       state.Watched = database;
-      database.ObjectAppended += (_, e) => OnDatabaseChange(state, e.DBObject);
+      database.ObjectAppended += (_, e) => { RecordAiChange(state, e.DBObject, erased: false); OnDatabaseChange(state, e.DBObject); };
       database.ObjectModified += (_, e) => OnDatabaseChange(state, e.DBObject);
-      database.ObjectErased += (_, e) => OnDatabaseChange(state, e.DBObject);
+      database.ObjectErased += (_, e) => { if (e.Erased) RecordAiChange(state, e.DBObject, erased: true); OnDatabaseChange(state, e.DBObject); };
     }
     catch (Exception exception)
     {
@@ -108,6 +132,7 @@ internal static class UndoGuard
     if (name == "UNDO" && state.OurQueuedUndos > 0)
     {
       state.OurQueuedUndos--;
+      state.CheckArmed = state.Check is { Done: false };
       return;
     }
 
@@ -117,7 +142,76 @@ internal static class UndoGuard
 
   private static void OnCommandEnd(State state, string command)
   {
-    if (state.Running == null && Bare(command) == "UNDO") state.LastAiEndUtc = DateTime.UtcNow;
+    if (state.Running == null && Bare(command) == "UNDO")
+    {
+      state.LastAiEndUtc = DateTime.UtcNow;
+      if (state.CheckArmed && state.Check is { Done: false } check)
+      {
+        state.CheckArmed = false;
+        RunCheck(check);
+      }
+    }
+  }
+
+  /// <summary>Remembers an object an AI run added or erased (Entities and table entries; up to TrackedPerStep each).
+  /// An object the same run added and then erased is neither.</summary>
+  private static void RecordAiChange(State state, DBObject? changed, bool erased)
+  {
+    try
+    {
+      if (state.Running is not { } step || changed == null) return;
+      var id = changed.ObjectId;
+      if (id.IsNull) return;
+      if (erased)
+      {
+        if (step.Added.Remove(id)) return;
+        if (step.Erased.Count < TrackedPerStep) step.Erased.Add(id);
+      }
+      else if (step.Added.Count < TrackedPerStep)
+      {
+        step.Added.Add(id);
+      }
+    }
+    catch (Exception)
+    {
+      // Never throw inside Civil 3D's notifications.
+    }
+  }
+
+  /// <summary>
+  /// After the AI's queued UNDO ended: every object its undone steps added should be gone (erased) and every object
+  /// they erased back. Idea from meococ/765T-Forge (MIT, UndoVerifier.cs; written fresh, 2026-12-10). The undo answered
+  /// before UNDO ran, so the result is kept for <see cref="CheckResult"/>.
+  /// </summary>
+  private static void RunCheck(UndoCheck check)
+  {
+    var stillThere = check.Added.Where(id => id.IsValid && !id.IsErased).Select(id => id.Handle.ToString()).ToList();
+    var notBack = check.Erased.Where(id => id.IsValid && id.IsErased).Select(id => id.Handle.ToString()).ToList();
+    var ok = stillThere.Count == 0 && notBack.Count == 0;
+    check.Result = new Dictionary<string, object?>
+    {
+      ["done"] = true,
+      ["ok"] = ok,
+      ["checked"] = check.Added.Count + check.Erased.Count,
+      ["addedStillThere"] = stillThere.Count > 0 ? stillThere.Take(20).ToList() : null,
+      ["erasedNotBack"] = notBack.Count > 0 ? notBack.Take(20).ToList() : null,
+      ["note"] = ok
+        ? (check.Added.Count + check.Erased.Count == 0
+          ? "The undone changes added or erased no objects to check (a change to existing objects only)."
+          : "Checked: what the AI's changes added is gone, and what they erased is back.")
+        : "The undo didn't take everything back: some objects the AI added are still there, or some it erased aren't back. Tell the user; check the drawing (Ctrl+Z history, civil3d_query) before going on.",
+    };
+    check.Done = true;
+    PluginLog.Info("UndoGuard", $"Undo check {check.Id}: {(ok ? "ok" : $"{stillThere.Count} added still there, {notBack.Count} erased not back")}.");
+  }
+
+  /// <summary>The result of undo check <paramref name="checkId"/> in <paramref name="document"/>: done with ok and what
+  /// didn't come back, or not done yet (the queued UNDO hasn't ended), or null for an unknown check.</summary>
+  public static Dictionary<string, object?>? CheckResult(Document document, int checkId)
+  {
+    var check = For(document).Check;
+    if (check == null || check.Id != checkId) return null;
+    return check.Done ? check.Result : new Dictionary<string, object?> { ["done"] = false };
   }
 
   private static void OnDatabaseChange(State state, DBObject? changed)
@@ -256,13 +350,23 @@ internal static class UndoGuard
     return (groups, runs, edits - changes);
   }
 
-  /// <summary>Queues UNDO for <paramref name="groups"/> steps and drops them from the AI's list (main thread).</summary>
-  public static void StartUndo(Document document, int groups)
+  /// <summary>Queues UNDO for <paramref name="groups"/> steps and drops them from the AI's list (main thread). Returns the
+  /// id of the check run when that UNDO ends (<see cref="CheckResult"/>).</summary>
+  public static int StartUndo(Document document, int groups)
   {
     var state = For(document);
+    var undone = state.Steps.Skip(state.Steps.Count - groups).Where(step => step.Edit).ToList();
+    state.Check = new UndoCheck
+    {
+      Id = Interlocked.Increment(ref _nextCheckId),
+      Added = undone.SelectMany(step => step.Added).Distinct().ToList(),
+      Erased = undone.SelectMany(step => step.Erased).Distinct().ToList(),
+    };
+    state.CheckArmed = false;
     state.Steps.RemoveRange(state.Steps.Count - groups, groups);
     state.OurQueuedUndos++;
     document.SendStringToExecute($"_.UNDO {groups} ", true, false, false);
+    return state.Check.Id;
   }
 
   /// <summary>A forced UNDO the user agreed to: the AI's list no longer matches the history, so it ends.</summary>

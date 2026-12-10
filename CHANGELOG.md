@@ -2,6 +2,13 @@
 
 ## v3.2.0 — 2026-12-10
 
+- **Undo checks itself:** after the AI's undo, `civil3d_drawing undo` waits for Civil 3D to finish it and says
+  (`verified`) whether everything the AI's changes added is gone and everything they erased is back (idea from
+  meococ/765T-Forge, MIT, written fresh).
+- **No proxy dialog stalls the AI:** opening or creating a drawing holds PROXYNOTICE at 0 and puts your setting back
+  after, so a drawing with objects of an application that isn't loaded doesn't wait on a dialog.
+- **Empty PDF pages are flagged:** publishing reads each page's drawing content back from the file and warns about a
+  page that came out empty (a viewport showing nothing, frozen layers, an empty layout).
 - **Commands that write files now ask you first:** `acad_command` runs SAVEAS, SAVE, WBLOCK, EXPORT, DXFOUT, PLOT,
   ETRANSMIT and the other file-writing commands only after you click Allow in a window in Civil 3D that shows the
   command and the path, like the window before points are made. They wrote anywhere, outside the allowed folders and
