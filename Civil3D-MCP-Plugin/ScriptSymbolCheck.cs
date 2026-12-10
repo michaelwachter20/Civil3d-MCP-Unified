@@ -199,9 +199,11 @@ internal static class ScriptSymbolCheck
 
   /// <summary>
   /// Refuses, in a write or a preview, a direct write to an object the script opened only for read (idea from the review
-  /// of Andy-rba30/civil3d-mcp, ideas only, written fresh, 2026-12-10): at run time Civil 3D throws eNotOpenForWrite
-  /// halfway through, or, for a profile's grade points, applies the change outside the transaction. Narrow on purpose,
-  /// so it never refuses good code: only a local whose one assignment opens a DBObject for read
+  /// of Andy-rba30/civil3d-mcp, ideas only, written fresh, 2026-12-10). Civil 3D applies such a change straight to the
+  /// drawing, outside the transaction, so a preview or a failed run can't take it back (seen live 2026-12-10: a preview
+  /// set an alignment's Description on one opened for read, and it stayed), or throws eNotOpenForWrite halfway through.
+  /// Narrow on purpose, so it never refuses good code: only a variable (a script-level one is a field of the script
+  /// class) whose one assignment opens a DBObject for read
   /// (<c>Transaction.GetObject(id, OpenMode.ForRead)</c> or <c>Get&lt;T&gt;(id)</c>, which opens for read by default,
   /// through casts or <c>as</c>), then a property assigned on it or a changing call (Set..., Add..., Erase...) made on
   /// it directly; a script that calls <c>UpgradeOpen()</c> on it, assigns it again, or opens anything for write with the
@@ -213,7 +215,12 @@ internal static class ScriptSymbolCheck
     foreach (var declarator in root.DescendantNodes().OfType<VariableDeclaratorSyntax>())
     {
       if (declarator.Initializer?.Value is not { } value || !OpensForRead(value, model)) continue;
-      if (model.GetDeclaredSymbol(declarator) is not ILocalSymbol local || !IsDatabaseObjectType(local.Type)) continue;
+      // A top-level `var x = ...` in a script is a field of the script class, not a local (the first version looked at
+      // locals only and missed every script-level variable, seen live 2026-12-10); a variable inside a method or lambda
+      // is a local.
+      var local = model.GetDeclaredSymbol(declarator);
+      var localType = local switch { ILocalSymbol variable => variable.Type, IFieldSymbol field => field.Type, _ => null };
+      if (local == null || localType == null || !IsDatabaseObjectType(localType)) continue;
 
       // Every use of this local in the script.
       var uses = root.DescendantNodes().OfType<IdentifierNameSyntax>()
@@ -241,7 +248,7 @@ internal static class ScriptSymbolCheck
         var line = access.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
         var opened = declarator.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
         throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
-          $"Script line {line}: '{local.Name}.{access.Name.Identifier.Text}' changes an object opened for read on line {opened}; Civil 3D would throw eNotOpenForWrite there (or keep a profile edit outside the transaction). Open it with OpenMode.ForWrite (Get<T>(id, OpenMode.ForWrite)) or call {local.Name}.UpgradeOpen() first.");
+          $"Script line {line}: '{local.Name}.{access.Name.Identifier.Text}' changes an object opened for read on line {opened}. Civil 3D applies such a change straight to the drawing, outside the transaction, so a preview or a failed run can't take it back (seen live: a preview kept an alignment's new description), or throws eNotOpenForWrite. Open it with OpenMode.ForWrite (Get<T>(id, OpenMode.ForWrite)) or call {local.Name}.UpgradeOpen() first.");
       }
     }
   }

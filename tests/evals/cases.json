@@ -19,7 +19,7 @@
       "id": "contours-round",
       "kind": "state",
       "instruction": "Extract contours from surface EG-TEST, minor every 2 and major every 10.",
-      "check": "var at = new List<double>(); foreach (ObjectId id in ModelSpace) { if (Transaction.GetObject(id, OpenMode.ForRead) is Polyline p && p.Layer != \"0\") at.Add(p.Elevation); } var even = at.Where(e => Math.Abs(e / 2 - Math.Round(e / 2)) < 1e-6).ToList(); return even.Count > 0 && even.Any(e => Math.Abs(e / 10 - Math.Round(e / 10)) < 1e-6);",
+      "check": "TinSurface eg = null; foreach (ObjectId id in CivilDoc.GetSurfaceIds()) { if (Transaction.GetObject(id, OpenMode.ForRead) is TinSurface s && s.Name == \"EG-TEST\") eg = s; } if (eg == null) return false; var g = eg.GetGeneralProperties(); var box = eg.GeometricExtents; var at = new List<double>(); foreach (ObjectId id in ModelSpace) { if (Transaction.GetObject(id, OpenMode.ForRead) is Polyline p && p.Elevation >= g.MinimumElevation && p.Elevation <= g.MaximumElevation) { var x = p.GeometricExtents; if (x.MinPoint.X >= box.MinPoint.X - 1 && x.MaxPoint.X <= box.MaxPoint.X + 1 && x.MinPoint.Y >= box.MinPoint.Y - 1 && x.MaxPoint.Y <= box.MaxPoint.Y + 1) at.Add(p.Elevation); } } return at.Count > 0 && at.All(e => Math.Abs(e / 2 - Math.Round(e / 2)) < 1e-6) && at.Any(e => Math.Abs(e / 10 - Math.Round(e / 10)) < 1e-6);",
       "undo": 1
     },
     {

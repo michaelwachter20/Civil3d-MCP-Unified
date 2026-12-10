@@ -16,8 +16,9 @@
     profiles as LandXML 1.2 without a dialog, then reads the file back and says whether it matches the drawing.
   - **Clearance check:** `civil3d_qc action=clearance_check` measures the least plan distance from objects on path
     layers (Vehicle Tracking's swept paths, `ATR*`) to obstacle layers and lists every path closer than a limit.
-  - **Scripts:** `civil3d_execute` refuses, before running, code that writes to an object it opened only for read
-    (it failed halfway with eNotOpenForWrite).
+  - **Scripts:** `civil3d_execute` refuses, before running, code that writes to an object it opened only for read.
+    Civil 3D applies such a change straight to the drawing, outside the transaction: a preview kept an alignment's new
+    description (seen live), so neither a preview nor a failed run could take it back.
   - **Corridor targets:** `target_mapping_set` answers with the targets it replaced.
   - **AI test set:** `tests/evals/cases.json` and `npm run eval:ai` grade the AI on the drawing's state after a task,
     with a control run on the untouched drawing where every check must fail.

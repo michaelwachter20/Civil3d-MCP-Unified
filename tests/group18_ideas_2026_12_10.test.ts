@@ -44,6 +44,8 @@ describe("group 18 ideas", () => {
     const check = plugin("ScriptSymbolCheck.cs");
     expect(check).toContain("if (mode != ScriptMode.Read) RefuseWritesToReadOpened(tree, model);");
     expect(check).toContain('"Get" when method.ContainingType?.Name == "ScriptContext" => arguments.Count == 1');
+    // A script-level `var x = ...` is a field of the script class: the first version missed it (found live).
+    expect(check).toContain("var localType = local switch { ILocalSymbol variable => variable.Type, IFieldSymbol field => field.Type, _ => null };");
   });
 
   it("clearance_check is a read on path and obstacle layers", () => {
