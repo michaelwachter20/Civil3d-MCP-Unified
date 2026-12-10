@@ -412,6 +412,72 @@ approves, test, commit, then delete the clone.
 - **Not taken yet:** `volume_by_region` from Civil 3D's own bounded volumes (a temporary volume surface) instead of
   sampled cells; child label styles found by name (to be checked live). Civil 3D 2027 also installs Autodesk's own
   "AutoCAD MCP Server" bundle, which our docs don't mention.
+### Andy-rba30/civil3d-mcp - done 2026-12-10 (no license: ideas only)
+
+- <https://github.com/Andy-rba30/civil3d-mcp>, no license (no LICENSE file), so ideas only, written fresh. Reviewed at
+  commit d8a9b97 (2026-12-08, Civil 3D 2027, 501 commits). A .NET 10 plugin with an HTTP listener (a token file made
+  at each start) and a Python bridge; 79 tools in Spanish for road design: PI tables, superelevation, roadway edges,
+  intersections, corridors, assemblies and .pkt files, volumes, LandXML, Peruvian DG-2018 code checks. Every write is
+  read back and compared.
+- **To check live:** their 2027 test notes (Restauraciones.cs) say UNDO and Ctrl+Z don't take back
+  `BaselineRegion.SetTargets`: the undo step goes away, but the targets keep their new values. Our
+  `setCorridorTargetMappings` calls it as "one undo step" and doesn't return the old targets.
+- **Not taken yet:** curb returns as connected alignments (`Alignment.CreateConnectedAlignment` with
+  `ConnectedAlignmentParams`, since the API can't create Intersection objects; Herramientas.Intersecciones.cs);
+  LandXML export of alignments (spirals too) and design profiles, written by the plugin and read back, with no
+  dialog (LandXml.cs); a compile-time refusal in `civil3d_execute` of code that writes to an object opened for read
+  without `UpgradeOpen` (CodigoAperturas.cs); a PI table (station, x/y, deflection, R, T, PC/PT) in alignment `get`.
+- **Already ours:** reading style ids from write-only redeclarations (`Civil3DCompatibility.ReadableProperty`), the
+  unsigned `AddWidening` distance, sample line names prefixed with the group's name, empty superelevation curves not
+  counted as designed (`hasSuperelevation`).
+- **Not better:** HTTP with a token file, a code tool that is off by default, a recipe store in the bridge, and
+  geometry optimisation and orthophoto comparison bound to one national code.
+
+### solomonkalema/civil3d-vehicle-tracking-mcp - done 2026-12-10 (no license: ideas only)
+
+- <https://github.com/solomonkalema/civil3d-vehicle-tracking-mcp>, no license, so ideas only. Reviewed at commit
+  084b557 (2026-11-14, Civil 3D 2027 Metric + Vehicle Tracking 2027). A Python server driving Civil 3D from outside
+  through COM, LISP and window automation: swept paths, kerb returns, sight splays, road drafting and PDF sheet checks.
+- **Not taken yet:** a read-only Vehicle Tracking check: list the swept paths (objects whose ObjectName has
+  Vehicle/Path on `ATR*` layers) and measure the clearance from their outline to obstacle layers (vt.py,
+  `check_vt_path`); checks of a published PDF (a page with almost no text, a sheet count that doesn't match;
+  sheetcheck.py).
+- **Not better:** the AI clicking dialogs and typing picks into DRIVEFOLLOW, launching and quitting Civil 3D, COPY +
+  EXPLODE to read paths, its own swept-path kinematics.
+
+### hjlrosales/Civil3D_MCP - done 2026-12-10
+
+- <https://github.com/hjlrosales/Civil3D_MCP>, MIT, reviewed at commit bf2ff6e (2026-08-09, Civil 3D 2025). Nothing was
+  copied. A TypeScript server and a .NET 8 bridge over a named pipe limited to the current user. Read tools, pipe
+  edits and eight report workflows (drawing health, design validation, quantities, cut/fill, LandXML).
+- **Not better:** its health and validation rules (duplicate names, missing descriptions, unused alignment or corridor
+  styles; our QC and readiness audits go further), the named pipe (our loopback port has session keys and an optional
+  password), its report scaffolding.
+
+### SantosSjba/mcp-to-c3d - done 2026-12-10
+
+- <https://github.com/SantosSjba/mcp-to-c3d>, MIT, reviewed at commit 6a77cfb (2026-06-24, Civil 3D 2025). Nothing was
+  copied. Same family as nezolder/civil3d-mcp-roslyn (same file names): 10 meta-tools over Roslyn code, 25 skill
+  templates.
+- **Not better:** sessions that keep a transaction and the document lock open between requests with no expiry, a
+  regex detector of destructive code with `confirmed: true`, three sandbox modes, and the skill templates.
+
+### Seven smaller ones - done 2026-12-10
+
+- 7pka111223-jpg/C3D (Apache-2.0; an older copy of hellojessieluo-svg/civil3dfactory, same author, 228 of its 267
+  files identical), kmezacivil-byte/civil3d-mcp (no license; 3 tools, one commit), lpochettino-gis/CIVIL3D-MCP (no
+  license; 10 COM tools, raw Python execution), Aaradhya-Dev-Tamrakar/autocad-mcp (no license; 5 COM tools, a port
+  registry), zymorel/autocad-mcp-community (the README says MIT but there's no LICENSE file, so ideas only; 80 COM
+  tools; its "parcels" are plain polylines, with an approximate setback offset and area split),
+  peakoshi/civil3d-ai-starter (MIT; not a server: a kit for writing your own commands with Claude, with a loader that
+  registers them through `Utils.AddCommand` and reloads on MYRELOAD), phamduybill2005-creator/CH-M-I-M-AGENT (MIT;
+  NLSkillBench, an agent benchmark that grades the application's state after the run, with hard gates for claimed
+  success the state contradicts and for deletes without confirmation, and a "live-inert" negative control; Civil 3D is
+  one simulated case). None is better than ours for driving a live drawing; nothing was copied.
+- **Not taken yet:** a small agent eval set in the NLSkillBench style (instruction, expected drawing state, fail on
+  claimed success the state contradicts), run against a plugin that does nothing as a negative control.
+- **Not better:** COM from outside the process, raw commands and LISP, hot reload.
+
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
@@ -421,10 +487,6 @@ Found 2026-12-10 by a second search ("civil3d", "civil 3d", "c3d", "autocad" wit
 copilot; names, descriptions, topics and READMEs). Civil 3D first, most promising first; licenses as GitHub reports
 them, to be checked:
 
-18. Smaller or older Civil 3D ones, if time allows: Andy-rba30/civil3d-mcp, lpochettino-gis/CIVIL3D-MCP,
-    7pka111223-jpg/C3D, kmezacivil-byte/civil3d-mcp, hjlrosales/Civil3D_MCP, SantosSjba/mcp-to-c3d,
-    zymorel/autocad-mcp-community, Aaradhya-Dev-Tamrakar/autocad-mcp, peakoshi/civil3d-ai-starter (dev loop),
-    phamduybill2005-creator/CH-M-I-M-AGENT (agent benchmark), solomonkalema/civil3d-vehicle-tracking-mcp
 19. AutoCAD-only, for their safety design: mohdyus1990-source/autocad-mcp ("only with your approval, on your screen"),
     woodystory/cad-mcp-for-autocad, capskov/cad-agent-foundation, meococ/765T-Forge (C# server + AutoCAD 2026 plugin)
 
