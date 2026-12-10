@@ -33,6 +33,7 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\GeoMath.cs" Link="GeoMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\GeometricDesignChecks.cs" Link="GeometricDesignChecks.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\EarthworkMath.cs" Link="EarthworkMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\PaperMath.cs" Link="PaperMath.cs" />
   </ItemGroup>
 
   <ItemGroup>

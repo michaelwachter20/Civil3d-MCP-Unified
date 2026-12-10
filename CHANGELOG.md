@@ -10,6 +10,10 @@
     differently (a plotter's Letter) now goes on the PDF paper of the same size (ANSI_A) instead of 11x17; a size
     DWG To PDF doesn't have (32 x 24) goes on the smallest paper it fits on (36 x 24, no margins), with a warning; only
     a sheet bigger than every PDF paper still goes on 11x17, with a warning that it is cut off.
+  - **Every published PDF is checked for sheet size and scale.** Each page reports its layout's plot scale (`1:1`,
+    `fit to paper`) and its size read back from the finished PDF (`pdfPageInches`). A sheet set to Fit to paper that
+    went on another paper, a sheet not plotted at 1:1, a page that isn't its paper's size, or a PDF with a different
+    page count gives a warning, so a report's scale bars can be trusted.
   - **A call that ends after the server stopped waiting is remembered**: `civil3d_health` shows the last five as
     `finishedAfterCallerLeft` (completed, error or cancelled), so after "outcome unknown" the AI can tell whether a
     long change went in instead of guessing.

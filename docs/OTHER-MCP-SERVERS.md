@@ -260,7 +260,8 @@ approves, test, commit, then delete the clone.
   stay), not `not_started`: project_startup made the template drawing, then its save was refused and the AI was told
   nothing ran (callOutcome.ts markStepsMayHaveRun); a PDF answer gives the paper each page went on; a layout whose paper DWG To PDF names
   differently goes on the PDF paper of the same size (it went on 11x17), a size it lacks on the smallest paper
-  it fits on, with a warning; a call that ends after the server
+  it fits on, with a warning; each page reports its plot scale and its size read back from the PDF, with warnings
+  when a sheet isn't full size; a call that ends after the server
   stopped waiting is kept with how it ended (completed, error, cancelled) and shown by civil3d_health as
   `finishedAfterCallerLeft`, which the "outcome unknown" advice points to.
 - **Not taken yet:** a check that a published PDF draws something (their PLOT_RENDER_RULE is a good base, worth

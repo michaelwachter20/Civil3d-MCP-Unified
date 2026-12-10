@@ -331,6 +331,8 @@ try
 
   // HGL over a network's topology, units, detention sizing and CSV quoting (NetworkMathChecks.cs).
   NetworkMathChecks.Run();
+  // Paper choice, fit, plot-scale text and PDF page sizes for PDF publishing (PaperMathChecks.cs).
+  PaperMathChecks.Run();
 DesignCheckChecks.Run();
 
   // A section keeps its ends and thins evenly (StationMath.EvenIndices).

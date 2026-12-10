@@ -1,0 +1,123 @@
+// PaperMath.cs - the paper and PDF arithmetic of PdfPublisher, kept free of AutoCAD so the .NET harness
+// (tests/FileBoundaryHarness) can test it: paper sizes read from DWG To PDF's media names, choosing a paper of the
+// sheet's size or the smallest one it fits on, how a sheet fits the paper it went on, plot-scale text, and the page
+// sizes read back from a finished PDF. PdfPublisher calls these through `using static`. Added 2026-12-10 (review of
+// puran-water/autocad-mcp, and the user's ask that every published PDF be the right sheet size and scale).
+namespace Civil3DMcpPlugin;
+
+/// <summary>Paper sizes, paper choice, fit and plot-scale text, and PDF page sizes: no AutoCAD types.</summary>
+internal static class PaperMath
+{
+  private static readonly System.Text.RegularExpressions.Regex MediaBoxPattern =
+    new(@"/MediaBox\s*\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+  private static readonly System.Text.RegularExpressions.Regex PageTypePattern =
+    new(@"/Type\s*/Page(?![A-Za-z])", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+  private static readonly System.Text.RegularExpressions.Regex PagesTypePattern =
+    new(@"/Type\s*/Pages(?![A-Za-z])", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+  /// <summary>The page sizes of a PDF (PdfPublisher.ReadPdfPageSizes) from its bytes as Latin-1 text.</summary>
+  internal static List<(double Width, double Height)>? ReadPdfPageSizesFromText(string text)
+  {
+    (double Width, double Height)? Box(string chunk)
+    {
+      var box = MediaBoxPattern.Match(chunk);
+      if (!box.Success) return null;
+      var invariant = System.Globalization.CultureInfo.InvariantCulture;
+      double At(int group) => double.Parse(box.Groups[group].Value, invariant);
+      return (Math.Abs(At(3) - At(1)), Math.Abs(At(4) - At(2)));
+    }
+
+    (double Width, double Height)? inherited = null;
+    var pages = new List<(double Width, double Height)?>();
+    foreach (var chunk in text.Split("endobj"))
+    {
+      if (PagesTypePattern.IsMatch(chunk))
+      {
+        inherited ??= Box(chunk);
+      }
+      else if (PageTypePattern.IsMatch(chunk))
+      {
+        pages.Add(Box(chunk));
+      }
+    }
+
+    if (pages.Count == 0 || pages.Any(page => page == null && inherited == null)) return null;
+    return pages.Select(page => page ?? inherited!.Value).ToList();
+  }
+
+  /// <summary>Whether a canonical media name ("ANSI_D_(34.00_x_22.00_Inches)") is landscape (wider than tall); null
+  /// when its size can't be read from the name.</summary>
+  internal static bool? IsLandscape(string mediaName)
+  {
+    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)");
+    if (!size.Success) return null;
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    return double.Parse(size.Groups[1].Value, invariant) >= double.Parse(size.Groups[2].Value, invariant);
+  }
+
+  /// <summary>The device paper whose size is the layout's (within 1 mm), the same way round first, then turned;
+  /// null when none is or the layout's size isn't known.</summary>
+  internal static string? SameSizeMedia(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  {
+    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
+    bool Near(double a, double b) => Math.Abs(a - b) <= 1.0;
+    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null).ToList();
+    return sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Width) && Near(item.size.Value.Height, sizeMm.Height)).name
+      ?? sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Height) && Near(item.size.Value.Height, sizeMm.Width)).name;
+  }
+
+  /// <summary>"1:1", "1:2" or "2:1" for paper units per drawing unit; "unknown" for none.</summary>
+  internal static string ScaleText(double? ratio) => ratio switch
+  {
+    null or <= 0 => "unknown",
+    var r when Math.Abs(r.Value - 1) <= 1e-6 => "1:1",
+    var r when r.Value < 1 => $"1:{(1 / r.Value).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}",
+    var r => $"{r.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}:1",
+  };
+
+  /// <summary>Whether two sizes (mm) are the same within 1 mm, either way round.</summary>
+  internal static bool SameSize((double Width, double Height) a, (double Width, double Height) b) =>
+    (Math.Abs(a.Width - b.Width) <= 1 && Math.Abs(a.Height - b.Height) <= 1)
+    || (Math.Abs(a.Width - b.Height) <= 1 && Math.Abs(a.Height - b.Width) <= 1);
+
+  /// <summary>The smallest device paper the whole sheet fits on, the same way round first, then turned; of equal size,
+  /// a full-bleed one (no margins, so a sheet as tall as the paper isn't trimmed). Null when none is big enough or
+  /// the layout's size isn't known.</summary>
+  internal static string? SmallestHolding(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
+  {
+    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
+    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null)
+      .Select(item => (item.name, width: item.size!.Value.Width, height: item.size.Value.Height)).ToList();
+    string? Smallest(Func<(string name, double width, double height), bool> fits) => sized.Where(fits)
+      .OrderBy(item => item.width * item.height)
+      .ThenBy(item => item.name.Contains("full_bleed", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+      .Select(item => item.name).FirstOrDefault();
+    return Smallest(item => item.width >= sizeMm.Width - 1 && item.height >= sizeMm.Height - 1)
+      ?? Smallest(item => item.width >= sizeMm.Height - 1 && item.height >= sizeMm.Width - 1);
+  }
+
+  /// <summary>A canonical media name's size in mm ("ANSI_B_(17.00_x_11.00_Inches)", "ISO_A3_(420.00_x_297.00_MM)");
+  /// null when the name doesn't carry one.</summary>
+  internal static (double Width, double Height)? MediaSizeMm(string mediaName)
+  {
+    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)_(Inches|MM)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    if (!size.Success) return null;
+    var invariant = System.Globalization.CultureInfo.InvariantCulture;
+    var factor = size.Groups[3].Value.Equals("Inches", StringComparison.OrdinalIgnoreCase) ? 25.4 : 1.0;
+    return (double.Parse(size.Groups[1].Value, invariant) * factor, double.Parse(size.Groups[2].Value, invariant) * factor);
+  }
+
+  /// <summary>How a layout's paper fits the paper it went on: cut off when it is larger either way round, whole with
+  /// blank paper around it when it fits; a plain "it may not fit" when a size isn't known.</summary>
+  internal static string DescribeFit((double Width, double Height) layoutMm, (double Width, double Height)? paperMm)
+  {
+    if (layoutMm.Width <= 0 || layoutMm.Height <= 0 || paperMm is not { } paper) return "it may not fit the page";
+    var (longSheet, shortSheet) = (Math.Max(layoutMm.Width, layoutMm.Height), Math.Min(layoutMm.Width, layoutMm.Height));
+    var (longPaper, shortPaper) = (Math.Max(paper.Width, paper.Height), Math.Min(paper.Width, paper.Height));
+    return longSheet > longPaper + 1 || shortSheet > shortPaper + 1
+      ? "the sheet is bigger than that paper, so part of it may be cut off"
+      : "the whole sheet is on it, with blank paper around it";
+  }
+}

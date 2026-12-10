@@ -9,6 +9,7 @@
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.PlottingServices;
+using static Civil3DMcpPlugin.PaperMath;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
@@ -58,6 +59,7 @@ internal static class PdfPublisher
     var started = DateTime.UtcNow.AddSeconds(-2);
     var pages = new List<Dictionary<string, object?>>();
     var warnings = new List<string>();
+    var papers = new List<string>();
     var manager = LayoutManager.Current;
     var previousLayout = manager.CurrentLayout;
     var previousBackground = App.GetSystemVariable("BACKGROUNDPLOT");
@@ -70,8 +72,20 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var (info, paper, layoutPaper, fit) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
-        pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });
+        var (info, paper, layoutPaper, fit, scale) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });
+        papers.Add(paper);
+        // The layout's own plot scale is used. A sheet set to Fit to paper is scaled whenever its paper isn't the
+        // layout's own size, and one not at 1:1 isn't full size: either way the scale bars are off (2026-12-10).
+        if (scale.FitToPaper && fit != null)
+        {
+          warnings.Add($"Layout '{layoutNames[index]}' is set to Fit to paper, so on '{paper}' it is scaled, not full size: scale bars and drawing scales on it don't measure true. Set its plot scale to 1:1 in Page Setup, or publish with paperSize of its own size.");
+        }
+        else if (!scale.FitToPaper && scale.Ratio is { } ratio && Math.Abs(ratio - 1) > 1e-6)
+        {
+          warnings.Add($"Layout '{layoutNames[index]}' plots at {scale.Text} (its Page Setup), not full size: scale bars and drawing scales on it don't measure true unless that is meant (a half-size set).");
+        }
+
         // Neither the layout's own paper nor one of its size is on the PDF device (a page setup for an office plotter
         // with a size the device lacks): it went on 11x17 or the device's first paper. Said, not refused (2026-12-10,
         // from puran-water/autocad-mcp's review).
@@ -114,6 +128,30 @@ internal static class PdfPublisher
         $"Civil 3D finished plotting, but the file at {outputPath} is the old one (last written {written.LastWriteTime:yyyy-MM-dd HH:mm:ss}): this plot didn't write it. Check that the PDF isn't open in a viewer, then try again.");
     }
 
+    // Read back: each page's real size in the file, against the paper it was meant to go on (2026-12-10). A PDF whose
+    // pages can't be read (compressed object streams) isn't checked, and the answer says so.
+    var pdfPages = ReadPdfPageSizes(outputPath);
+    if (pdfPages == null)
+    {
+      warnings.Add("The page sizes couldn't be read back from the PDF, so they weren't checked: open it and check the sheets.");
+    }
+    else if (pdfPages.Count != layoutNames.Count)
+    {
+      warnings.Add($"The PDF has {pdfPages.Count} page(s), not the {layoutNames.Count} sheet(s) plotted: open it and check.");
+    }
+    else
+    {
+      for (var index = 0; index < pdfPages.Count; index++)
+      {
+        var (width, height) = pdfPages[index];
+        pages[index]["pdfPageInches"] = $"{width / 72:0.00} x {height / 72:0.00}";
+        if (MediaSizeMm(papers[index]) is { } expected && !SameSize((width * 25.4 / 72, height * 25.4 / 72), expected))
+        {
+          warnings.Add($"Page {index + 1} ({layoutNames[index]}) is {width / 72:0.00} x {height / 72:0.00} in in the PDF, not the size of '{papers[index]}': open it and check.");
+        }
+      }
+    }
+
     return new Result(written.Length, pages, warnings);
   }
 
@@ -121,8 +159,8 @@ internal static class PdfPublisher
   /// device, the chosen paper, plot type Layout and the optional plot style table. The layout itself is not changed
   /// (the settings are an override). Throws CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// layout. Also returns the paper chosen, the layout's own paper, and, when neither it nor one of its size was on the
-  /// device, how the page fits the paper it went on (null otherwise).</summary>
-  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  /// device, how the page fits the paper it went on (null otherwise), and the layout's plot scale.</summary>
+  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
@@ -145,7 +183,45 @@ internal static class PdfPublisher
 
     var info = new PlotInfo { Layout = layoutId, OverrideSettings = settings };
     new PlotInfoValidator { MediaMatchingPolicy = MatchingPolicy.MatchEnabled }.Validate(info);
-    return (info, paper, layout.CanonicalMediaName ?? string.Empty, fallback ? DescribeFit(layoutSize, MediaSizeMm(paper)) : null);
+    return (info, paper, layout.CanonicalMediaName ?? string.Empty, fallback ? DescribeFit(layoutSize, MediaSizeMm(paper)) : null, ScaleOf(layout));
+  }
+
+  /// <summary>A layout's plot scale from its Page Setup: Fit to paper, or paper units per drawing unit (1 is 1:1).</summary>
+  internal sealed record PlotScale(bool FitToPaper, double? Ratio, string Text);
+
+  /// <summary>The layout's plot scale: "fit to paper", or "1:1" / "1:2" / "2:1" with the paper units (inches or mm).</summary>
+  private static PlotScale ScaleOf(PlotSettings settings)
+  {
+    if (settings.UseStandardScale && settings.StdScaleType == StdScaleType.ScaleToFit)
+    {
+      return new PlotScale(true, null, "fit to paper");
+    }
+
+    double? ratio = settings.UseStandardScale
+      ? settings.StdScale
+      : settings.CustomPrintScale.Denominator != 0 ? settings.CustomPrintScale.Numerator / settings.CustomPrintScale.Denominator : null;
+    var units = settings.PlotPaperUnits == PlotPaperUnit.Millimeters ? "mm" : settings.PlotPaperUnits == PlotPaperUnit.Inches ? "inches" : "pixels";
+    return new PlotScale(false, ratio, $"{ScaleText(ratio)} ({units})");
+  }
+
+  /// <summary>
+  /// The page sizes (points, width x height) of a PDF, in the order its page objects appear (DWG To PDF writes them in
+  /// plot order); a page without its own MediaBox takes its page tree's. Null when no page object can be read, e.g. a
+  /// PDF with compressed object streams. Reads only; a plain text scan, not a PDF library.
+  /// </summary>
+  internal static List<(double Width, double Height)>? ReadPdfPageSizes(string path)
+  {
+    string text;
+    try
+    {
+      text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(path));
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+      return null;
+    }
+
+    return PaperMath.ReadPdfPageSizesFromText(text);
   }
 
   /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND (listing the layouts) for a
@@ -176,16 +252,6 @@ internal static class PdfPublisher
       ?? throw LookupUtils.NotFound("Plot style table", plotStyleTable, tables);
   }
 
-  /// <summary>Whether a canonical media name ("ANSI_D_(34.00_x_22.00_Inches)") is landscape (wider than tall); null
-  /// when its size can't be read from the name.</summary>
-  internal static bool? IsLandscape(string mediaName)
-  {
-    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)");
-    if (!size.Success) return null;
-    var invariant = System.Globalization.CultureInfo.InvariantCulture;
-    return double.Parse(size.Groups[1].Value, invariant) >= double.Parse(size.Groups[2].Value, invariant);
-  }
-
   /// <summary>The paper asked for (its full name, or part of it: "ANSI_D"), else the layout's own if the PDF device has
   /// it, else one of the same size (a plotter's "psk:NorthAmericaLetter" or "Letter" is the device's ANSI_A; seen
   /// live 2026-12-10, both went on 11x17), else the smallest paper the whole sheet fits on (a 32x24 sheet goes on 36x24
@@ -211,55 +277,5 @@ internal static class PdfPublisher
     if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);
     return (media.FirstOrDefault(name => name.Contains("ANSI_B", StringComparison.Ordinal) && name.Contains("17.00_x_11.00", StringComparison.Ordinal))
       ?? media.First(), true);
-  }
-
-  /// <summary>The device paper whose size is the layout's (within 1 mm), the same way round first, then turned;
-  /// null when none is or the layout's size isn't known.</summary>
-  internal static string? SameSizeMedia(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
-  {
-    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
-    bool Near(double a, double b) => Math.Abs(a - b) <= 1.0;
-    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null).ToList();
-    return sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Width) && Near(item.size.Value.Height, sizeMm.Height)).name
-      ?? sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Height) && Near(item.size.Value.Height, sizeMm.Width)).name;
-  }
-
-  /// <summary>The smallest device paper the whole sheet fits on, the same way round first, then turned; of equal size,
-  /// a full-bleed one (no margins, so a sheet as tall as the paper isn't trimmed). Null when none is big enough or
-  /// the layout's size isn't known.</summary>
-  internal static string? SmallestHolding(IReadOnlyList<string> media, (double Width, double Height) sizeMm)
-  {
-    if (sizeMm.Width <= 0 || sizeMm.Height <= 0) return null;
-    var sized = media.Select(name => (name, size: MediaSizeMm(name))).Where(item => item.size != null)
-      .Select(item => (item.name, width: item.size!.Value.Width, height: item.size.Value.Height)).ToList();
-    string? Smallest(Func<(string name, double width, double height), bool> fits) => sized.Where(fits)
-      .OrderBy(item => item.width * item.height)
-      .ThenBy(item => item.name.Contains("full_bleed", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-      .Select(item => item.name).FirstOrDefault();
-    return Smallest(item => item.width >= sizeMm.Width - 1 && item.height >= sizeMm.Height - 1)
-      ?? Smallest(item => item.width >= sizeMm.Height - 1 && item.height >= sizeMm.Width - 1);
-  }
-
-  /// <summary>A canonical media name's size in mm ("ANSI_B_(17.00_x_11.00_Inches)", "ISO_A3_(420.00_x_297.00_MM)");
-  /// null when the name doesn't carry one.</summary>
-  internal static (double Width, double Height)? MediaSizeMm(string mediaName)
-  {
-    var size = System.Text.RegularExpressions.Regex.Match(mediaName, @"(\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)_(Inches|MM)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    if (!size.Success) return null;
-    var invariant = System.Globalization.CultureInfo.InvariantCulture;
-    var factor = size.Groups[3].Value.Equals("Inches", StringComparison.OrdinalIgnoreCase) ? 25.4 : 1.0;
-    return (double.Parse(size.Groups[1].Value, invariant) * factor, double.Parse(size.Groups[2].Value, invariant) * factor);
-  }
-
-  /// <summary>How a layout's paper fits the paper it went on: cut off when it is larger either way round, whole with
-  /// blank paper around it when it fits; a plain "it may not fit" when a size isn't known.</summary>
-  internal static string DescribeFit((double Width, double Height) layoutMm, (double Width, double Height)? paperMm)
-  {
-    if (layoutMm.Width <= 0 || layoutMm.Height <= 0 || paperMm is not { } paper) return "it may not fit the page";
-    var (longSheet, shortSheet) = (Math.Max(layoutMm.Width, layoutMm.Height), Math.Min(layoutMm.Width, layoutMm.Height));
-    var (longPaper, shortPaper) = (Math.Max(paper.Width, paper.Height), Math.Min(paper.Width, paper.Height));
-    return longSheet > longPaper + 1 || shortSheet > shortPaper + 1
-      ? "the sheet is bigger than that paper, so part of it may be cut off"
-      : "the whole sheet is on it, with blank paper around it";
   }
 }

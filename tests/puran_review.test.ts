@@ -5,6 +5,8 @@
 // Also from that review (plugin changes checked in its source; no Civil 3D here):
 // - a PDF page says which paper it went on; a layout whose paper DWG To PDF doesn't name goes on the device's paper of
 //   the same size (Letter is ANSI_A; seen live 2026-12-10, it went on 11x17), with a warning only when none fits;
+// - each page reports its plot scale, and the page sizes are read back from the finished PDF (warnings when a sheet is
+//   scaled, not full size, or a page isn't its paper's size; the paper math is tested in the .NET harness);
 // - a call that ends after the server stopped waiting is kept (how it ended) and shown by health.
 
 import { readFileSync } from "node:fs";
@@ -48,11 +50,12 @@ const read = (...parts: string[]) => readFileSync(join(import.meta.dirname, ".."
 describe("PDF publishing says which paper each page went on", () => {
   it("returns the paper per layout, matches by size, and warns only when it fell back", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper });');
+    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });');
     expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
     expect(publisher).toContain("if (fit != null)");
-    expect(publisher).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
-    expect(publisher).toContain('"the whole sheet is on it, with blank paper around it"');
+    const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
+    expect(paperMath).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
+    expect(paperMath).toContain('"the whole sheet is on it, with blank paper around it"');
     // No paper of the sheet's size: the smallest one it fits on (a 32x24 sheet on 36x24), before 11x17.
     expect(publisher).toContain("if (SmallestHolding(media, layoutSizeMm) is { } holding) return (holding, true);");
     expect(publisher.indexOf("SmallestHolding(media, layoutSizeMm)")).toBeLessThan(publisher.indexOf('name.Contains("ANSI_B"'));
@@ -76,5 +79,21 @@ describe("a call that ends after the server stopped waiting", () => {
     expect(read("src", "utils", "callOutcome.ts")).toContain("finishedAfterCallerLeft");
     // The id as text, not with its JSON quotes.
     expect(runtime).toContain('["requestId"] = requestId?.Trim(\'"\'),');
+  });
+});
+
+describe("every published PDF is checked for sheet size and scale", () => {
+  it("reports each page's plot scale and its size in the PDF, and warns when either is off", () => {
+    const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
+    expect(publisher).toContain('["plotScale"] = scale.Text');
+    expect(publisher).toContain("if (scale.FitToPaper && fit != null)");
+    expect(publisher).toMatch(/else if \(!scale\.FitToPaper && scale\.Ratio is \{ \} ratio && Math\.Abs\(ratio - 1\) > 1e-6\)/);
+    expect(publisher).toContain("var pdfPages = ReadPdfPageSizes(outputPath);");
+    expect(publisher).toContain('pages[index]["pdfPageInches"]');
+    expect(publisher).toContain("!SameSize((width * 25.4 / 72, height * 25.4 / 72), expected)");
+    // The paper math has no AutoCAD types, so the .NET harness tests it.
+    const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
+    expect(paperMath).not.toMatch(/Autodesk\./);
+    expect(read("tests", "FileBoundaryHarness", "Program.cs")).toContain("PaperMathChecks.Run();");
   });
 });
