@@ -419,9 +419,9 @@ approves, test, commit, then delete the clone.
   at each start) and a Python bridge; 79 tools in Spanish for road design: PI tables, superelevation, roadway edges,
   intersections, corridors, assemblies and .pkt files, volumes, LandXML, Peruvian DG-2018 code checks. Every write is
   read back and compared.
-- **To check live:** their 2027 test notes (Restauraciones.cs) say UNDO and Ctrl+Z don't take back
-  `BaselineRegion.SetTargets`: the undo step goes away, but the targets keep their new values. Our
-  `setCorridorTargetMappings` calls it as "one undo step" and doesn't return the old targets.
+- **Checked live, not a problem for us:** their 2027 test notes (Restauraciones.cs) say UNDO and Ctrl+Z don't take
+  back `BaselineRegion.SetTargets`. Ours does: `target_mapping_set` (one write, rebuilt inside it), then the AI's undo,
+  put the target back and left the corridor up to date (2026-12-10).
 - **Not taken yet:** curb returns as connected alignments (`Alignment.CreateConnectedAlignment` with
   `ConnectedAlignmentParams`, since the API can't create Intersection objects; Herramientas.Intersecciones.cs);
   LandXML export of alignments (spirals too) and design profiles, written by the plugin and read back, with no
