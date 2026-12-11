@@ -408,3 +408,30 @@ In order. Reviewed 2026-11-01, after the first live day. Details and every test 
 2. **Phase C:** the Docker path, and the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved
    file's old id stay with the old id; OneDrive placeholders may be refused by `FileBoundary` (suspected).
+
+## Left as they are, on purpose
+
+Found 2026-12-11 while checking a list of Civil 3D API limits against the 2027 API and in Civil 3D. Each has a working
+way today; what would change it, and why it wasn't done, is noted so it isn't rediscovered.
+
+- **Survey COM `Reload()`.** Every survey COM object has `Reload()`, which may replace the release-and-collect step in
+  `SurveyCom.ReleaseObjects` (a read right after a write otherwise sees cached data). The current step works and was
+  measured. Trying `Reload()` means writing to a survey database, which is on disk and not taken back by undo: test it
+  on a throwaway survey database with the user present.
+- **Point import: "add an offset" for numbers in use.** COM `IAeccPoints.ImportPoints` takes
+  `IAeccPointImportOptions` (`PointDuplicateResolution`: add offset, use next, sequence from, merge, overwrite), which
+  .NET's `CogoPointCollection.ImportPoints` lacks. `import_file` switches the drawing's duplicate setting for the call
+  and puts it back, which covers renumber, merge and overwrite. Moving to COM would only add "add an offset" and
+  "sequence from", and points are the data most worth not disturbing: do it only if someone asks for those.
+- **Section views in rows.** `view_create` and `view_group_create` lay views out by the group plot style. A `rows`
+  setting would need the plot style's per-column count, but `MaximumInColumn` didn't decide how many views went in a
+  column (seen live), so there is nothing reliable to build it on. Rows and gaps are refused with a pointer to the
+  plot style.
+- **Save As through the tool keeping the tab.** `civil3d_drawing save` with `saveAs` uses
+  `Database.SaveAs(path, true, ...)`, which renames the database; COM `AcadDocument.SaveAs` is documented as a real
+  Save As. Whether the window's tab follows either one hasn't been checked, because checking means saving a drawing.
+  The `mass_save_as` skill uses the SAVEAS command, which is checked.
+- **Opening a damaged drawing.** Opening runs in command context. A corrupted copy failed with Civil 3D's own reason
+  ("Error Decrypting Data") and the tool suggests RECOVER. A file Civil 3D would offer to recover may answer "Invalid
+  execution context" instead, since recovery asks the user; opening in application context would show that question
+  but hold every other request until the user answers. Not reproduced, so left.

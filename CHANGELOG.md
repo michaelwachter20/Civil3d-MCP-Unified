@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v3.3.0 — 2026-12-11
 
-Found while checking a list of Civil 3D API limits against the installed 2027 API and in Civil 3D itself (2026-12-11):
+Found while checking a list of Civil 3D API limits against the installed 2027 API and in Civil 3D itself; every item
+was tried live in a test drawing. What was looked at and deliberately left as it is is listed in ROADMAP.md ("Left as
+they are, on purpose").
 
 - **DEM import takes the file's coordinate system:** `civil3d_surface action=create_from_dem` with `coordinateSystem`
   (e.g. LL83) now has Civil 3D transform the grid into the drawing's coordinate system. It was refused on the belief
