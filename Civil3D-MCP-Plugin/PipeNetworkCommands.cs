@@ -711,8 +711,9 @@ public static class PipeNetworkCommands
       ["endStructure"] = ResolveObjectName(transaction, pipe.EndStructureId),
       ["length"] = pipe.Length3D,
       ["diameter"] = pipe.InnerDiameterOrWidth,
-      // 2026-12-04, seen live: "slope" was Civil 3D's Pipe.Slope, positive when the end is higher, next to slopePercent
-      // positive when it falls toward the end, so one answer gave +0.094 and -9.41. Both now say the same fall.
+      // "slope" was Civil 3D's Pipe.Slope, the slope's absolute value as a ratio (as Autodesk documents it; seen live
+      // 2026-12-11: reversing a pipe kept +0.0427), next to slopePercent, signed, so a pipe rising toward its end gave
+      // +0.094 beside -9.41 (2026-12-04). Both are now the signed fall from the pipe's ends.
       ["slope"] = slopePercent is { } percent ? percent / 100.0 : null,
       // In percent from the pipe's ends (PipeMath.SlopePercent), what the sizing uses.
       ["slopePercent"] = slopePercent,

@@ -400,7 +400,7 @@ type PipeNetworkDetail = {
     name: string;
     /** Inner diameter, in drawing units. */
     diameter: number;
-    /** The fall from start to end as a ratio (older plugins: Civil 3D's Pipe.Slope, the other way round); the sizing
+    /** The fall from start to end as a ratio (older plugins: Civil 3D's Pipe.Slope, its absolute value); the sizing
      * uses slopePercent when present. */
     slope: number | null;
     /** Fall over horizontal length, in percent, from the pipe's centerline ends (newer plugins). */

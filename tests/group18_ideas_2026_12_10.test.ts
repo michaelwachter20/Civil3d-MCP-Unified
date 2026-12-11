@@ -34,9 +34,15 @@ describe("group 18 ideas", () => {
     expect(action.capabilities).toContain("create");
     expect(action.safeForRetry).toBe(false);
     expect(supported).toContain("create_curb_return");
-    const good = { action: "create_curb_return", name: "CR-1", incomingAlignment: "A", incomingStation: 100, outgoingAlignment: "B", outgoingStation: 50, radius: 25 };
+    const good = { action: "create_curb_return", name: "CR-1", incomingAlignment: "A", incomingStation: 100, outgoingAlignment: "B", outgoingStation: 50, radius: 25, overlapIn: 5, overlapOut: 5 };
     expect(action.inputSchema.safeParse(good).success).toBe(true);
     expect(action.inputSchema.safeParse({ ...good, radius: 0 }).success).toBe(false);
+    // Civil 3D refuses an overlap of 0 (checked live 2026-12-11), so both overlaps are required and more than 0.
+    expect(action.inputSchema.safeParse({ ...good, overlapIn: 0 }).success).toBe(false);
+    expect(action.inputSchema.safeParse({ ...good, overlapOut: undefined }).success).toBe(false);
+    expect(plugin("AlignmentCommands.cs")).toContain('var overlapIn = PluginRuntime.GetRequiredDouble(parameters, "overlapIn");');
+    // A three-centred return is one entity holding three arcs: the check reads arc sub-entities.
+    expect(plugin("AlignmentCommands.cs")).toContain("if (entity[subIndex] is AlignmentSubEntityArc arc)");
     expect(plugin("AlignmentCommands.cs")).toContain("returnId = Alignment.CreateConnectedAlignment(name, incoming.SiteId, layerId, styleId, labelSetId, settings);");
   });
 

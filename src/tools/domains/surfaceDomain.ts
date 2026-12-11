@@ -581,7 +581,9 @@ const SurfaceCreateFromDemArgsSchema = z.object({
   style: z.string().optional(),
   layer: z.string().optional(),
   description: z.string().optional(),
-  coordinateSystem: z.string().optional(),
+  /** The DEM file's own coordinate system code (e.g. LL83); Civil 3D transforms the grid into the drawing's system. */
+  coordinateSystem: z.string().optional()
+    .describe("The DEM file's own coordinate system code (e.g. LL83 for a latitude/longitude grid). Civil 3D transforms the grid into the drawing's coordinate system, which must be set. Leave out to import the grid as it is."),
 });
 
 const SurfaceComparisonWorkflowArgsSchema = z.object({
@@ -1510,7 +1512,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface_create_from_dem",
       displayName: "Civil 3D Surface Create From DEM",
-      description: "Create a Civil 3D TIN surface by importing a DEM or raster terrain file.",
+      description: "Create a Civil 3D TIN surface by importing a DEM or raster terrain file. coordinateSystem is the file's own coordinate system code (e.g. LL83); Civil 3D transforms the grid into the drawing's coordinate system.",
       inputShape: {
         filePath: z.string(),
         name: z.string(),

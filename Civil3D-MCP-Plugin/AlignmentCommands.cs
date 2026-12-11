@@ -427,13 +427,16 @@ public static class AlignmentCommands
   /// object, but Alignment.CreateConnectedAlignment makes the curb return itself, tied to both roads: it leaves
   /// <c>incomingAlignment</c> at <c>incomingStation</c> (<c>offsetIn</c> from it, right positive) and joins
   /// <c>outgoingAlignment</c> at <c>outgoingStation</c> (<c>offsetOut</c>), with one arc of <c>radius</c> and straight
-  /// overlaps <c>overlapIn</c> / <c>overlapOut</c> (default 0) onto each road. <c>name</c> is required; style, layer
-  /// and label set default to the incoming road's (labels to the drawing's default), the site to the incoming road's.
-  /// Only a simple arc: three-centred and spiral returns are set up in Civil 3D's dialog. A write (one undo step);
-  /// verified after the commit. CIVIL3D.INVALID_INPUT for a station off its road, a radius of 0 or less, the same road
-  /// twice or a name in use; CIVIL3D.API_ERROR when Civil 3D can't fit the return (nothing is made).
-  /// Checked live 2026-12-10: R 25 between a road and a crossing one gave an arc between two 5 ft overlaps, AlignmentType
-  /// CurbReturn.
+  /// overlaps <c>overlapIn</c> / <c>overlapOut</c> onto each road (required and more than 0: Civil 3D refuses 0). <c>curveType</c> three_centered makes
+  /// three arcs instead (CurbReturnCurveGroupType.CCC): <c>radiusIn</c> for <c>arcInLength</c>, <c>radius</c> in the
+  /// middle, <c>radiusOut</c> for <c>arcOutLength</c>. <c>name</c> is required; style, layer and label set default to
+  /// the incoming road's (labels to the drawing's default), the site to the incoming road's. Spiral returns (SCS and
+  /// the others) aren't offered: Civil 3D refused the one tried ("No solution because of invalid parameters"). A write
+  /// (one undo step); verified after the commit. CIVIL3D.INVALID_INPUT for a station off its road, a radius or length
+  /// of 0 or less, an overlap missing or of 0 or less, a three-centred return without its four values, the same road twice or a name in use;
+  /// CIVIL3D.API_ERROR when Civil 3D can't fit the return (nothing is made).
+  /// Checked live: 2026-12-10, R 25 between a road and a crossing one gave an arc between two 5 ft overlaps,
+  /// AlignmentType CurbReturn; 2026-12-11, three-centred R 60 / 25 / 60 with 10 ft end arcs gave those three arcs.
   /// </summary>
   public static Task<object?> CreateCurbReturnAsync(JsonObject? parameters)
   {
@@ -445,12 +448,35 @@ public static class AlignmentCommands
     var radius = PluginRuntime.GetRequiredDouble(parameters, "radius");
     var offsetIn = PluginRuntime.GetOptionalDouble(parameters, "offsetIn") ?? 0;
     var offsetOut = PluginRuntime.GetOptionalDouble(parameters, "offsetOut") ?? 0;
-    var overlapIn = PluginRuntime.GetOptionalDouble(parameters, "overlapIn") ?? 0;
-    var overlapOut = PluginRuntime.GetOptionalDouble(parameters, "overlapOut") ?? 0;
+    var overlapIn = PluginRuntime.GetRequiredDouble(parameters, "overlapIn");
+    var overlapOut = PluginRuntime.GetRequiredDouble(parameters, "overlapOut");
+    var curveType = (PluginRuntime.GetOptionalString(parameters, "curveType") ?? "arc").Trim().ToLowerInvariant();
+    var threeCentred = curveType switch
+    {
+      "arc" or "" => false,
+      "three_centered" or "three-centered" or "three_centred" or "ccc" => true,
+      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"curveType '{curveType}' isn't offered: give arc or three_centered."),
+    };
     if (!double.IsFinite(radius) || radius <= 0)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "radius must be more than 0.");
-    if (overlapIn < 0 || overlapOut < 0)
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "overlapIn and overlapOut can't be negative.");
+    double radiusIn = 0, radiusOut = 0, arcInLength = 0, arcOutLength = 0;
+    if (threeCentred)
+    {
+      static double Required(double? value, string key)
+      {
+        if (value is not { } given || !double.IsFinite(given) || given <= 0)
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"A three-centred curb return needs {key} more than 0 (radiusIn, radiusOut, arcInLength and arcOutLength; radius is the middle arc).");
+        return given;
+      }
+
+      radiusIn = Required(PluginRuntime.GetOptionalDouble(parameters, "radiusIn"), "radiusIn");
+      radiusOut = Required(PluginRuntime.GetOptionalDouble(parameters, "radiusOut"), "radiusOut");
+      arcInLength = Required(PluginRuntime.GetOptionalDouble(parameters, "arcInLength"), "arcInLength");
+      arcOutLength = Required(PluginRuntime.GetOptionalDouble(parameters, "arcOutLength"), "arcOutLength");
+    }
+    // Civil 3D refuses 0 ("ConnectionOverlapLengthIn should be greater than 0.0", checked live 2026-12-11).
+    if (!double.IsFinite(overlapIn) || !double.IsFinite(overlapOut) || overlapIn <= 0 || overlapOut <= 0)
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "overlapIn and overlapOut must be more than 0: Civil 3D refuses a curb return without a straight overlap onto each road (e.g. 5 in a feet drawing, 1.5 in metres).");
     if (string.Equals(incomingName, outgoingName, StringComparison.OrdinalIgnoreCase))
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "A curb return joins two different alignments.");
 
@@ -482,11 +508,23 @@ public static class AlignmentCommands
         OutgoingParentAlignmentStation = outgoingStation,
         OffsetIn = offsetIn,
         OffsetOut = offsetOut,
-        CurveGroupType = Autodesk.Civil.CurbReturnCurveGroupType.Arc,
-        CurveRadius = radius,
         ConnectionOverlapLengthIn = overlapIn,
         ConnectionOverlapLengthOut = overlapOut,
       };
+      if (threeCentred)
+      {
+        settings.CurveGroupType = Autodesk.Civil.CurbReturnCurveGroupType.CCC;
+        settings.ArcInRadius = radiusIn;
+        settings.ArcMiddleRadius = radius;
+        settings.ArcOutRadius = radiusOut;
+        settings.ArcInLength = arcInLength;
+        settings.ArcOutLength = arcOutLength;
+      }
+      else
+      {
+        settings.CurveGroupType = Autodesk.Civil.CurbReturnCurveGroupType.Arc;
+        settings.CurveRadius = radius;
+      }
 
       ObjectId returnId;
       try
@@ -496,7 +534,7 @@ public static class AlignmentCommands
       catch (Exception exception) when (exception is not JsonRpcDispatchException)
       {
         throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
-          $"Civil 3D couldn't fit a curb return of radius {radius} there ({exception.Message}): check that the stations and offsets put the return in a corner both roads reach, or try another radius. Nothing was made.");
+          $"Civil 3D couldn't fit a {(threeCentred ? $"three-centred curb return of radii {radiusIn} / {radius} / {radiusOut}" : $"curb return of radius {radius}")} there ({exception.Message}): check that the stations and offsets put the return in a corner both roads reach, or try other radii or arc lengths. Nothing was made.");
       }
 
       var curbReturn = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, returnId, OpenMode.ForRead);
@@ -518,8 +556,12 @@ public static class AlignmentCommands
       }
 
       PostCommitVerification.ExpectFact<Alignment>(returnId, "a connected (curb return) alignment", a => a.IsConnectedAlignment && a.Length > 0);
-      PostCommitVerification.ExpectFact<Alignment>(returnId, $"an arc of radius {radius}",
-        a => a.Entities.Cast<AlignmentEntity>().OfType<AlignmentArc>().Any(arc => Math.Abs(arc.Radius - radius) < 1e-6));
+      // Read the arcs as sub-entities: a three-centred return is one entity holding three arcs, so looking only for
+      // AlignmentArc entities missed them (found live 2026-12-11).
+      var expectedRadii = threeCentred ? new[] { radiusIn, radius, radiusOut } : new[] { radius };
+      PostCommitVerification.ExpectFact<Alignment>(returnId,
+        threeCentred ? $"arcs of radius {radiusIn} / {radius} / {radiusOut}" : $"an arc of radius {radius}",
+        a => expectedRadii.All(expected => ArcRadii(a).Any(found => Math.Abs(found - expected) < 1e-6)));
 
       return new Dictionary<string, object?>
       {
@@ -531,10 +573,26 @@ public static class AlignmentCommands
         ["length"] = Math.Round(curbReturn.Length, 4),
         ["start"] = new Dictionary<string, object?> { ["x"] = Math.Round(curbReturn.StartPoint.X, 4), ["y"] = Math.Round(curbReturn.StartPoint.Y, 4) },
         ["end"] = new Dictionary<string, object?> { ["x"] = Math.Round(curbReturn.EndPoint.X, 4), ["y"] = Math.Round(curbReturn.EndPoint.Y, 4) },
+        ["curveType"] = threeCentred ? "three_centered" : "arc",
         ["pieces"] = pieces,
-        ["note"] = "A connected alignment: it follows both roads when they move. Three-centred and spiral returns are set up in Civil 3D's dialog.",
+        ["note"] = "A connected alignment: it follows both roads when they move. Spiral returns are set up in Civil 3D's dialog.",
       };
     });
+  }
+
+  /// <summary>The radius of every arc in an alignment, read from the sub-entities so arcs inside a compound entity
+  /// (a three-centred curve group) count too.</summary>
+  private static IEnumerable<double> ArcRadii(Alignment alignment)
+  {
+    for (var entityIndex = 0; entityIndex < alignment.Entities.Count; entityIndex++)
+    {
+      var entity = alignment.Entities.GetEntityByOrder(entityIndex);
+      for (var subIndex = 0; subIndex < entity.SubEntityCount; subIndex++)
+      {
+        if (entity[subIndex] is AlignmentSubEntityArc arc)
+          yield return arc.Radius;
+      }
+    }
   }
 
   /// <summary>

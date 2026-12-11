@@ -15,8 +15,8 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
  * `insertionPoint` into the plugin's `insertionX` / `insertionY`.
  *
  * Sample line groups are always looked up under an alignment, by name. Stations, offsets and widths are in drawing
- * units. Section view placement (rows, gaps) follows the drawing's draft placement settings, which the .NET API
- * doesn't let a call change.
+ * units. Section view placement (views per row and column, gaps) comes from the section view group's plot style:
+ * `plotStyle` names an existing one, and Civil 3D lays the views out by it when the change is committed.
  */
 
 // ─── Shared schemas ───────────────────────────────────────────────────────────
@@ -95,7 +95,8 @@ const SectionCreateSampleLinesArgsSchema = z.object({
 
 // view_create's offsets are a signed range (Civil 3D's SetOffsetRange(left, right)), unlike create_sample_lines'
 // leftWidth, a positive distance: a view 30 left and 40 right is leftOffset -30, rightOffset 40.
-const VIEW_LEFT_OFFSET_NOTE = "view_create: left end of the offset range, SIGNED (left of the alignment is negative: -30 for 30 left; unlike leftWidth, which is a positive distance). Give it with rightOffset and less than it.";
+const GROUP_PLOT_STYLE_NOTE = "Name of an existing group plot style: it sets how the views are laid out (views per row and column, space between them). Civil 3D applies it when the change is committed. There are no rows or gap parameters.";
+const VIEW_LEFT_OFFSET_NOTE ="view_create: left end of the offset range, SIGNED (left of the alignment is negative: -30 for 30 left; unlike leftWidth, which is a positive distance). Give it with rightOffset and less than it.";
 const VIEW_RIGHT_OFFSET_NOTE = "view_create: right end of the offset range, signed (right of the alignment is positive). Give it with leftOffset and greater than it.";
 
 /**
@@ -116,6 +117,7 @@ const SectionViewCreateArgsSchema = z.object({
   rightOffset: z.number().nonnegative().optional().describe(VIEW_RIGHT_OFFSET_NOTE),
   stationStart: z.number().optional(),
   stationEnd: z.number().optional(),
+  plotStyle: z.string().optional().describe(GROUP_PLOT_STYLE_NOTE),
 }).superRefine((value, ctx) => {
   if (value.leftOffset !== undefined && value.rightOffset !== undefined && value.leftOffset >= value.rightOffset) {
     ctx.addIssue({
@@ -151,7 +153,7 @@ const SectionViewGroupCreateArgsSchema = z.object({
   sampleLineGroupName: z.string(),
   insertionPoint: z.tuple([z.number(), z.number()]),
   style: z.string().optional(),
-  plotStyle: z.string().optional(),
+  plotStyle: z.string().optional().describe(GROUP_PLOT_STYLE_NOTE),
 });
 
 /**
@@ -300,6 +302,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
             rightOffset: args.rightOffset ?? null,
             stationStart: args.stationStart ?? null,
             stationEnd: args.stationEnd ?? null,
+            plotStyle: args.plotStyle ?? null,
           });
         },
       ),
@@ -416,6 +419,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         rightOffset: z.number().nonnegative().optional().describe(VIEW_RIGHT_OFFSET_NOTE),
         stationStart: z.number().optional(),
         stationEnd: z.number().optional(),
+        plotStyle: z.string().optional().describe(GROUP_PLOT_STYLE_NOTE),
       },
       supportedActions: ["view_create"],
       resolveAction: (rawArgs) => ({
@@ -431,6 +435,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
           rightOffset: rawArgs.rightOffset,
           stationStart: rawArgs.stationStart,
           stationEnd: rawArgs.stationEnd,
+          plotStyle: rawArgs.plotStyle,
         },
       }),
     },

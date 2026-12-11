@@ -434,10 +434,11 @@ public static class PipeHydraulicsCommands
       var invertIn = pipe is Pipe startOf ? InvertIn(startOf) : startPt?.Z ?? 0.0;
       var invertOut = pipe is Pipe endOf ? InvertOut(endOf) : endPt?.Z ?? 0.0;
       var length = GetAnyDouble(pipe, "Length3D", "Length2D", "Length") ?? 0.0;
-      // In percent from the pipe's ends (PipeMath.SlopePercent): Civil 3D's own Slope value isn't documented as a
-      // percent or a ratio.
+      // In percent from the pipe's ends (PipeMath.SlopePercent), signed. Civil 3D's own Slope is the absolute value as
+      // a ratio, so the fallback scales it to percent (it was taken as a percent, 100 times too small).
       var slope = (startPt is Point3d a && endPt is Point3d b ? PipeMath.SlopePercent(a.X, a.Y, a.Z, b.X, b.Y, b.Z) : null)
-        ?? GetAnyDouble(pipe, "Slope", "FlowSlope") ?? (length > 0 ? (invertIn - invertOut) / length * 100 : 0);
+        ?? (GetAnyDouble(pipe, "Slope") is double ratio ? ratio * 100 : (double?)null)
+        ?? (length > 0 ? (invertIn - invertOut) / length * 100 : 0);
       var diameter = GetAnyDouble(pipe, "InnerDiameterOrWidth", "InnerDiameter", "Diameter") ?? 1.0;
       // What each end connects to, for the HGL walk over the network's topology.
       var startStructureId = pipe is Pipe connectedStart ? connectedStart.StartStructureId : ObjectId.Null;

@@ -24,8 +24,9 @@ public static class PipeMath
 {
   /// <summary>
   /// A pipe's slope in percent from its two ends: the fall from start to end over the horizontal distance between
-  /// them (positive when it falls toward the end). Worked out from the geometry because the value Civil 3D's
-  /// <c>Pipe.Slope</c> returns isn't documented as a percent or a ratio. Null for a vertical or zero-length pipe.
+  /// them (positive when it falls toward the end). Worked out from the geometry because Civil 3D's <c>Pipe.Slope</c> is
+  /// the absolute value, a ratio, so it doesn't say which way the pipe falls (seen live 2026-12-11: a reversed pipe
+  /// kept +0.0427). Null for a vertical or zero-length pipe.
   /// </summary>
   public static double? SlopePercent(double startX, double startY, double startZ, double endX, double endY, double endZ)
   {

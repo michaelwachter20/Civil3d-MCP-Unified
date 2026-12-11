@@ -133,6 +133,8 @@ const AlignmentReportResponseSchema = z.object({
  */
 /** The offset sign, checked live on 2027 (PointLocation, StationOffset, offset alignments): the AI was never told it. */
 const OFFSET_DESCRIPTION = "Offset from the alignment in drawing units: positive to the RIGHT, negative to the left, looking up-station.";
+const CURB_RETURN_OVERLAP_NOTE = "Straight overlap onto that road, more than 0 (Civil 3D refuses 0), e.g. 5 in a feet drawing or 1.5 in metres.";
+const CURB_RETURN_CURVE_TYPE_NOTE ="create_curb_return: arc (default, one arc of radius) or three_centered (three arcs: radiusIn for arcInLength, radius in the middle, radiusOut for arcOutLength; all four required). Spiral returns aren't offered.";
 
 const canonicalAlignmentInputShape = {
   action: z.enum([
@@ -188,8 +190,13 @@ const canonicalAlignmentInputShape = {
   outgoingStation: z.number().optional().describe("create_curb_return: where it joins the outgoing road"),
   offsetIn: z.number().optional().describe("create_curb_return: offset from the incoming road (right positive), e.g. the edge of pavement"),
   offsetOut: z.number().optional().describe("create_curb_return: offset from the outgoing road"),
-  overlapIn: z.number().nonnegative().optional().describe("create_curb_return: straight overlap onto the incoming road (default 0)"),
-  overlapOut: z.number().nonnegative().optional().describe("create_curb_return: straight overlap onto the outgoing road (default 0)"),
+  overlapIn: z.number().positive().optional().describe("create_curb_return (required there): straight overlap onto the incoming road, more than 0"),
+  overlapOut: z.number().positive().optional().describe("create_curb_return (required there): straight overlap onto the outgoing road, more than 0"),
+  curveType: z.enum(["arc", "three_centered"]).optional().describe(CURB_RETURN_CURVE_TYPE_NOTE),
+  radiusIn: z.number().positive().optional().describe("create_curb_return three_centered: radius of the first arc (radius is the middle one)"),
+  radiusOut: z.number().positive().optional().describe("create_curb_return three_centered: radius of the last arc"),
+  arcInLength: z.number().positive().optional().describe("create_curb_return three_centered: length of the first arc"),
+  arcOutLength: z.number().positive().optional().describe("create_curb_return three_centered: length of the last arc"),
   spiralType: z.enum(["clothoid", "cubic", "biquadratic"]).optional(),
   fromEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity before the new one, by the index alignment get shows"),
   toEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity after the new one"),
@@ -432,7 +439,8 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("alignmentPiTable", { name: args.name }),
       ),
     },
-    // A curb return between two roads: Civil 3D's connected alignment (one arc), tied to both roads. A create.
+    // A curb return between two roads: Civil 3D's connected alignment (one arc, or three for three_centered), tied to
+    // both roads. A create.
     create_curb_return: {
       action: "create_curb_return",
       inputSchema: z.object({
@@ -445,11 +453,25 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
         radius: z.number().positive(),
         offsetIn: z.number().optional(),
         offsetOut: z.number().optional(),
-        overlapIn: z.number().nonnegative().optional(),
-        overlapOut: z.number().nonnegative().optional(),
+        // Civil 3D refuses an overlap of 0 ("ConnectionOverlapLengthIn should be greater than 0.0", checked live
+        // 2026-12-11), so both are required rather than defaulted to a length that would be a guess.
+        overlapIn: z.number().positive().describe(CURB_RETURN_OVERLAP_NOTE),
+        overlapOut: z.number().positive().describe(CURB_RETURN_OVERLAP_NOTE),
+        curveType: z.enum(["arc", "three_centered"]).optional().describe(CURB_RETURN_CURVE_TYPE_NOTE),
+        radiusIn: z.number().positive().optional(),
+        radiusOut: z.number().positive().optional(),
+        arcInLength: z.number().positive().optional(),
+        arcOutLength: z.number().positive().optional(),
         style: z.string().optional(),
         layer: z.string().optional(),
         labelSet: z.string().optional(),
+      }).superRefine((value, ctx) => {
+        if (value.curveType !== "three_centered") return;
+        for (const key of ["radiusIn", "radiusOut", "arcInLength", "arcOutLength"] as const) {
+          if (value[key] === undefined) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is required for curveType three_centered` });
+          }
+        }
       }),
       responseSchema: z.object({}).passthrough(),
       capabilities: ["create"],
@@ -468,6 +490,11 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
           offsetOut: args.offsetOut,
           overlapIn: args.overlapIn,
           overlapOut: args.overlapOut,
+          curveType: args.curveType,
+          radiusIn: args.radiusIn,
+          radiusOut: args.radiusOut,
+          arcInLength: args.arcInLength,
+          arcOutLength: args.arcOutLength,
           style: args.style,
           layer: args.layer,
           labelSet: args.labelSet,
@@ -783,7 +810,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_alignment",
       displayName: "Civil 3D Alignment",
-      description: "Reads Civil 3D alignments, reports geometry, and manages editing actions through a single domain tool. pi_table gives the PI table (each PI's station, x, y, deflection, radius, tangent, PC and PT), with Civil 3D's own PI beside it for simple curves. create_curb_return makes a curb return between two roads as Civil 3D's connected alignment (one arc of the radius given, offsets and overlaps), tied to both roads. export_landxml writes alignments (lines, arcs, spirals) and their profiles as LandXML 1.2 without Civil 3D's dialog, then reads the file back and says whether it matches the drawing.",
+      description: "Reads Civil 3D alignments, reports geometry, and manages editing actions through a single domain tool. pi_table gives the PI table (each PI's station, x, y, deflection, radius, tangent, PC and PT), with Civil 3D's own PI beside it for simple curves. create_curb_return makes a curb return between two roads as Civil 3D's connected alignment (one arc of the radius given, or three for curveType three_centered; offsets, and overlaps of more than 0 onto each road), tied to both roads. export_landxml writes alignments (lines, arcs, spirals) and their profiles as LandXML 1.2 without Civil 3D's dialog, then reads the file back and says whether it matches the drawing.",
       inputShape: canonicalAlignmentInputShape,
       supportedActions: [
         "list",

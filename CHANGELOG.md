@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+Found while checking a list of Civil 3D API limits against the installed 2027 API and in Civil 3D itself (2026-12-11):
+
+- **DEM import takes the file's coordinate system:** `civil3d_surface action=create_from_dem` with `coordinateSystem`
+  (e.g. LL83) now has Civil 3D transform the grid into the drawing's coordinate system. It was refused on the belief
+  that `AddDEMFile` can't take one; its four-argument form can (seen live: a latitude/longitude grid came in at the right
+  place). An unknown code, or a drawing without a coordinate system, gets a clear message.
+- **Three-centred curb returns:** `create_curb_return` takes `curveType: "three_centered"` with `radiusIn`, `radiusOut`,
+  `arcInLength` and `arcOutLength` (`radius` is the middle arc). It said only Civil 3D's dialog could make them.
+- **Curb return overlaps are required:** `overlapIn` and `overlapOut` defaulted to 0, which Civil 3D refuses
+  ("ConnectionOverlapLengthIn should be greater than 0"), so a curb return without them always failed. Both are now
+  required and more than 0. The check after a three-centred return also counted its arcs wrongly (it looked for whole
+  arc entities, and the three arcs are one entity), so it warned about a return that was right.
+- **Section view layout by group plot style:** `civil3d_section action=view_create` takes `plotStyle`, as
+  `view_group_create` did, and both now ask Civil 3D to lay the views out by it (the views move when the change is
+  committed). Rows and gaps are refused with a message that points to the group plot style instead of saying the API
+  can't lay views out.
+- **Pipe slope fallback:** when a pipe's end points can't be read, the hydraulics took Civil 3D's `Pipe.Slope` (a
+  ratio) as a percent, 100 times too small. Comments now say what `Pipe.Slope` is: the absolute value (seen live).
+- **Preview refusals** of changes to parts of an object (a surface's definition, the drawing's settings) no longer
+  speak only of a profile's grade points.
+
 ## v3.2.0 — 2026-12-10
 
 - **Undo checks itself:** after the AI's undo, `civil3d_drawing undo` waits for Civil 3D to finish it and says

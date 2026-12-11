@@ -173,9 +173,11 @@ internal static class ScriptSymbolCheck
   /// drawing when their profile was opened for read, outside the transaction, so the rollback doesn't take them back
   /// (seen live 2026-12-04 on 2027.1.1: a query added a grade point and changed another's elevation, and a preview added
   /// one that its change list didn't even show; idea from medmonie/civil3d-mcp's live notes). A query refuses every
-  /// Civil 3D changing call and property assignment: it never needs one, and a whole object opened for read throws
-  /// anyway. A preview refuses them on sub-objects only: changes to a whole object opened for write roll back as they
-  /// should, so those still preview.
+  /// Civil 3D changing call and property assignment: it never needs one, and even a whole object opened for read can
+  /// take a change outside the transaction (an alignment's Description, seen live 2026-12-10; see
+  /// RefuseWritesToReadOpened). A preview refuses them on sub-objects only (a profile's grade points, a surface's
+  /// definition collections, drawing settings): changes to a whole object opened for write roll back as they should,
+  /// so those still preview.
   /// </summary>
   private static void RefuseCivilChange(INamedTypeSymbol type, string typeName, ISymbol symbol, SimpleNameSyntax name, ScriptMode mode)
   {
@@ -191,7 +193,7 @@ internal static class ScriptSymbolCheck
     if (mode == ScriptMode.Preview && IsDatabaseObject(type)) return;
     var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
     var where = mode == ScriptMode.Preview
-      ? "a preview: Civil 3D applies changes to a profile's grade points and segments outside the transaction, so the preview could keep them. Run the change with civil3d_execute (approval-gated), with the profile opened ForWrite, and undo it if needed"
+      ? "a preview: it isn't a whole drawing object (it's part of one, like a profile's grade points, a surface's definition or the drawing's settings), and Civil 3D can apply such changes outside the transaction, so the preview could keep them. Run the change with civil3d_execute (approval-gated), with its owner opened ForWrite, and undo it if needed"
       : "a query, which must keep nothing (Civil 3D applies some of these outside the transaction, so they would stay). Use civil3d_execute (approval-gated) instead";
     throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
       $"Script line {line}: '{name.Identifier.Text}' ({typeName}) changes Civil 3D data, which is not allowed in {where}.");

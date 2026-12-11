@@ -365,8 +365,11 @@ public static class SectionCommands
   /// placed from (<c>insertionX</c>, <c>insertionY</c>) by the drawing's draft placement settings, and applies the
   /// optional section view <c>style</c> and <c>bandSetStyle</c> to every new view. <c>leftOffset</c> /
   /// <c>rightOffset</c> (together, left less than right) set the offset range; <c>stationStart</c> /
-  /// <c>stationEnd</c> limit the station range (default: the whole alignment). Refuses <c>rows</c> and
-  /// <c>gapBetweenViews</c> with CIVIL3D.INVALID_INPUT because the API has no per-call layout. Writes to the drawing.
+  /// <c>stationEnd</c> limit the station range (default: the whole alignment). <c>plotStyle</c> names a group plot
+  /// style, which sets how the views are laid out (rows, columns, gaps). <c>rows</c> and <c>gapBetweenViews</c> are
+  /// refused with CIVIL3D.INVALID_INPUT, pointing to <c>plotStyle</c>: Civil 3D lays a group out only from its group plot
+  /// style (GroupPlotStyle MaximumInRow/MaximumInColumn, SpaceRow/SpaceColumn), and how its counts map onto rows wasn't
+  /// confirmed live. Writes to the drawing.
   /// </summary>
   public static Task<object?> CreateSectionViewsAsync(JsonObject? parameters)
   {
@@ -380,14 +383,13 @@ public static class SectionCommands
     var rightOffset = PluginRuntime.GetOptionalDouble(parameters, "rightOffset");
     var stationStart = PluginRuntime.GetOptionalDouble(parameters, "stationStart");
     var stationEnd = PluginRuntime.GetOptionalDouble(parameters, "stationEnd");
+    var plotStyle = PluginRuntime.GetOptionalString(parameters, "plotStyle");
     var rows = PluginRuntime.GetOptionalInt(parameters, "rows");
     var gapBetweenViews = PluginRuntime.GetOptionalDouble(parameters, "gapBetweenViews");
 
     if (rows.HasValue || gapBetweenViews.HasValue)
     {
-      throw new JsonRpcDispatchException(
-        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: the caller can leave these out, so INVALID_INPUT
-        "Civil 3D SectionViewGroup draft placement uses drawing settings; per-call rows and gapBetweenViews are not exposed by the .NET API.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", LayoutByPlotStyleMessage);
     }
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -396,6 +398,7 @@ public static class SectionCommands
       var group = FindSampleLineGroup(alignment, transaction, sampleLineGroupName);
       var styleId = LookupUtils.GetSectionViewStyleId(civilDoc, transaction, style);
       var bandSetId = LookupUtils.GetSectionViewBandSetId(civilDoc, transaction, bandSetStyle);
+      var plotStyleId = LookupUtils.GetGroupPlotStyleId(civilDoc, transaction, plotStyle);
       var insertionPoint = new Point3d(insertionX, insertionY, 0);
 
       var createdGroup = CreateSectionViewGroup(
@@ -406,6 +409,7 @@ public static class SectionCommands
         rightOffset,
         stationStart,
         stationEnd);
+      ApplyGroupPlotStyle(createdGroup, plotStyleId);
       var createdViews = OpenSectionViews(createdGroup, transaction, OpenMode.ForWrite).ToList();
       ApplySectionViewStyles(createdViews, styleId, bandSetId, applyToAll: true);
 
@@ -414,7 +418,7 @@ public static class SectionCommands
         ["alignmentName"] = alignment.Name,
         ["sampleLineGroupName"] = group.Name,
         ["created"] = createdViews.Count,
-        ["layoutSource"] = "Civil 3D SectionViewGroup draft placement settings",
+        ["layoutSource"] = LayoutSource(transaction, createdGroup),
         ["insertionPoint"] = new Dictionary<string, object?>
         {
           ["x"] = insertionPoint.X,
@@ -530,9 +534,9 @@ public static class SectionCommands
 
   /// <summary>
   /// Like <see cref="CreateSectionViewsAsync"/> over the whole alignment, but also sets the group's
-  /// <c>plotStyle</c> (group plot style name) and takes no band set or ranges. Refuses <c>rows</c>, <c>columns</c>,
-  /// <c>gapX</c> and <c>gapY</c> with CIVIL3D.INVALID_INPUT (draft placement uses the drawing's settings). Writes to the
-  /// drawing.
+  /// <c>plotStyle</c> (group plot style name, which lays the views out) and takes no band set or ranges. Refuses
+  /// <c>rows</c>, <c>columns</c>, <c>gapX</c> and <c>gapY</c> with CIVIL3D.INVALID_INPUT, pointing to <c>plotStyle</c>
+  /// (see <see cref="CreateSectionViewsAsync"/>). Writes to the drawing.
   /// </summary>
   public static Task<object?> CreateSectionViewGroupAsync(JsonObject? parameters)
   {
@@ -549,9 +553,7 @@ public static class SectionCommands
 
     if (rows.HasValue || columns.HasValue || gapX.HasValue || gapY.HasValue)
     {
-      throw new JsonRpcDispatchException(
-        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: the caller can leave these out, so INVALID_INPUT
-        "Civil 3D SectionViewGroup draft placement uses drawing settings; per-call rows, columns, gapX, and gapY are not exposed by the .NET API.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", LayoutByPlotStyleMessage);
     }
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -570,10 +572,7 @@ public static class SectionCommands
         null,
         null,
         null);
-      if (plotStyleId != ObjectId.Null)
-      {
-        createdGroup.PlotStyleId = plotStyleId;
-      }
+      ApplyGroupPlotStyle(createdGroup, plotStyleId);
       var createdViews = OpenSectionViews(createdGroup, transaction, OpenMode.ForWrite).ToList();
       ApplySectionViewStyles(createdViews, styleId, ObjectId.Null, applyToAll: true);
 
@@ -582,7 +581,7 @@ public static class SectionCommands
         ["alignmentName"] = alignment.Name,
         ["sampleLineGroupName"] = group.Name,
         ["created"] = createdViews.Count,
-        ["layoutSource"] = "Civil 3D SectionViewGroup draft placement settings",
+        ["layoutSource"] = LayoutSource(transaction, createdGroup),
         ["insertionPoint"] = new Dictionary<string, object?>
         {
           ["x"] = insertionPoint.X,
@@ -745,6 +744,33 @@ public static class SectionCommands
         yield return CivilObjectUtils.GetRequiredObject<SectionView>(transaction, viewId, openMode);
       }
     }
+  }
+
+  /// <summary>Why rows, columns and gaps aren't call parameters, and what to use instead.</summary>
+  private const string LayoutByPlotStyleMessage =
+    "Civil 3D lays section views out from the section view group's plot style (Group Plot Style: views per row and " +
+    "column, space between them), not from call parameters. Pass plotStyle with the name of a group plot style set up " +
+    "the way you want; leave rows, columns and gaps out.";
+
+  /// <summary>
+  /// Gives the new group plot style <paramref name="plotStyleId"/> (nothing when null) and asks Civil 3D to lay the
+  /// views out again. Seen live 2026-12-11: the views move to the style's layout once the run commits; read in the same
+  /// run they still sit where they were.
+  /// </summary>
+  private static void ApplyGroupPlotStyle(SectionViewGroup createdGroup, ObjectId plotStyleId)
+  {
+    if (plotStyleId.IsNull) return;
+    createdGroup.PlotStyleId = plotStyleId;
+    createdGroup.UpdateLayout();
+  }
+
+  /// <summary>Where the views' layout comes from: the group plot style's name, for the answer.</summary>
+  private static string LayoutSource(Transaction transaction, SectionViewGroup createdGroup)
+  {
+    var name = createdGroup.PlotStyleId.IsNull
+      ? null
+      : CivilObjectUtils.GetName(transaction.GetObject(createdGroup.PlotStyleId, OpenMode.ForRead));
+    return name == null ? "the drawing's default group plot style" : $"group plot style '{name}' (applied when the change is committed)";
   }
 
   /// <summary>

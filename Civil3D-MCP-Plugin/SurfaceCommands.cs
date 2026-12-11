@@ -1434,9 +1434,12 @@ public static class SurfaceCommands
 
   /// <summary>
   /// Creates TIN surface <c>name</c> from a DEM file (.dem, .tif, .tiff, .asc, .adf). The path goes through
-  /// FileBoundary.ResolveImportPath, so it must be inside the import roots and not in the suite's shared folder. A
-  /// <c>coordinateSystem</c> is refused up front because AddDEMFile can't assign one; if the import fails, the new
-  /// surface is erased so no empty surface is left behind.
+  /// FileBoundary.ResolveImportPath, so it must be inside the import roots and not in the suite's shared folder.
+  /// <c>coordinateSystem</c> is the DEM file's own coordinate system code (e.g. LL83 for a latitude/longitude grid):
+  /// Civil 3D transforms the grid into the drawing's coordinate system (AddDEMFile's coordinateSystemCode overload; seen
+  /// live 2026-12-11: an LL83 grid came in at the right place in a CA83-VIF drawing). It needs a drawing with a
+  /// coordinate system, and the code must be one Civil 3D knows. If the import fails, the new surface is erased so no
+  /// empty surface is left behind.
   /// </summary>
   public static Task<object?> CreateSurfaceFromDemAsync(JsonObject? parameters)
   {
@@ -1447,25 +1450,37 @@ public static class SurfaceCommands
     var style = PluginRuntime.GetOptionalString(parameters, "style");
     var layer = PluginRuntime.GetOptionalString(parameters, "layer");
     var description = PluginRuntime.GetOptionalString(parameters, "description");
-    var coordinateSystem = PluginRuntime.GetOptionalString(parameters, "coordinateSystem");
-
-    if (!string.IsNullOrWhiteSpace(coordinateSystem))
-    {
-      throw new JsonRpcDispatchException(
-        "CIVIL3D.INVALID_INPUT", // 2026-12-03 review: leave coordinateSystem out; the caller can fix it
-        "createSurfaceFromDem cannot assign a coordinate system through SurfaceDefinitionDEMFiles.AddDEMFile. " +
-        "Assign the drawing coordinate system explicitly before importing the DEM.");
-    }
+    var coordinateSystem = PluginRuntime.GetOptionalString(parameters, "coordinateSystem")?.Trim();
+    if (string.IsNullOrEmpty(coordinateSystem)) coordinateSystem = null;
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      if (coordinateSystem != null)
+      {
+        // A drawing without one reports "." (lesson-59); there is nothing to transform the grid into.
+        var drawingCode = civilDoc.Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode;
+        if (string.IsNullOrWhiteSpace(drawingCode) || drawingCode.Trim() == ".")
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"coordinateSystem '{coordinateSystem}' needs a drawing with a coordinate system to transform the DEM into, and this drawing has none. Set the drawing's coordinate system first, or leave coordinateSystem out to import the grid as it is.");
+        }
+      }
+
       var styleId = LookupUtils.GetSurfaceStyleId(civilDoc, transaction, style);
 
       var surfaceId = CreateTinSurface(name, styleId);
       var surface = CivilObjectUtils.GetRequiredObject<TinSurface>(transaction, surfaceId, OpenMode.ForWrite);
       try
       {
-        surface.DEMFilesDefinition.AddDEMFile(filePath);
+        if (coordinateSystem != null) surface.DEMFilesDefinition.AddDEMFile(filePath, coordinateSystem, false, 0);
+        else surface.DEMFilesDefinition.AddDEMFile(filePath);
+      }
+      catch (ArgumentException exception) when (coordinateSystem != null)
+      {
+        // An unknown code fails with only the parameter's name ("coordinateSystemCode"), seen live 2026-12-11.
+        surface.Erase();
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Civil 3D refused coordinate system '{coordinateSystem}' ({exception.Message}). Give a code from Civil 3D's coordinate system library, e.g. LL83 for a latitude/longitude grid on NAD83. Nothing was made.");
       }
       catch (Exception exception)
       {
@@ -1482,7 +1497,7 @@ public static class SurfaceCommands
         ["handle"] = CivilObjectUtils.GetHandle(surface),
         ["filePath"] = filePath,
         ["created"] = true,
-        ["coordinateSystem"] = null,
+        ["coordinateSystem"] = coordinateSystem,
       };
     });
   }
