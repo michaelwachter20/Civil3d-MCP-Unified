@@ -1,6 +1,5 @@
 # Late-bound names that Civil 3D 2027 doesn't have, kept on purpose: each is a fallback tried after a name that does
 # exist (for other releases or object kinds). One name per line, then " # why". tests/LateBoundNames skips these.
-CatchmentIds # CatchmentCommands: tried only after the catchment group's ids were found another way
 PipeNetworkStyles # PipeNetworkCommands: "NetworkStyles" (2027's name) is tried next
 GetPressureNetworkIds # PressureNetworkCommands: one of several candidates; the typed lookup before it is what 2027 uses
 StartGrade # ProfileEditCommands: fallback after "GradeIn", which profile curves have

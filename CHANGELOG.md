@@ -22,6 +22,20 @@ Found while checking a list of Civil 3D API limits against the installed 2027 AP
   ratio) as a percent, 100 times too small. Comments now say what `Pipe.Slope` is: the absolute value (seen live).
 - **Preview refusals** of changes to parts of an object (a surface's definition, the drawing's settings) no longer
   speak only of a profile's grade points.
+- **Pressure networks join their pipes:** `build_pressure_network` connects two pipe ends that meet
+  (`PressurePipe.ConnectToPipe`; `connectEnds`, default true) and lists each join with its angle. Three or more ends at
+  one point need a tee or cross, so they are listed in `notConnected`. It said the API couldn't join them.
+- **Catchment curve numbers are the ones runoff uses:** a catchment's curve number belongs to its runoff method
+  (`SCSRunoffData`, `SBUHRunoffData` or SWMM's `CurveNumberData`). `set_catchment_properties` could fall back to the
+  obsolete `Catchment.CurveNumber`, a separate stored value runoff ignores (seen live: setting it left the SCS curve
+  number unchanged), and reported it as changed. Now the runoff method's curve number is set and read back; a method
+  without one (rational, time of concentration) is refused with what to change first, and the answers show
+  `runoffMethod`. Groups, catchments and the other properties use the typed API instead of reflection, and a refused
+  Manning's n gives Civil 3D's reason.
+- **Putting the unsaved mark back** after a request that kept nothing uses AutoCAD's managed `SetDbmod`, not a native
+  export looked up by its decorated name in a DLL whose name changes with every release.
+- **Skill `mass_save_as`:** says which `Database.SaveAs` writes only a copy (the two-argument form) instead of all of
+  them.
 
 ## v3.2.0 — 2026-12-10
 

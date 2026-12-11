@@ -351,8 +351,12 @@ public static class PressureNetworkCommands
   /// rows of <c>{startPoint, endPoint, partName, diameter?}</c>) in one transaction: one approval, one undo step, and a
   /// row that fails leaves nothing behind (the reviewed server committed the rows before a failure; idea from
   /// DaniGhosy/civil3d-mcp, 2026-12-10). Every row is checked before anything is created and a bad one is named by
-  /// its number. Pipes that meet at a point aren't joined (AddLinePipe doesn't connect them): fittings or Civil 3D's
-  /// Connect do that. Returns name, handle, partsList, pipeCount, pipes (each pipe's data) and created.
+  /// its number. AddLinePipe doesn't join pipes that meet, so with <c>connectEnds</c> (default true) two pipe ends at
+  /// one point are joined with PressurePipe.ConnectToPipe (port 0 is a pipe's start, 1 its end; checked live 2026-12-11,
+  /// straight on and at 90 degrees, no fitting added) and listed in <c>connections</c> with the angle between them.
+  /// Three or more ends at one point need a tee or cross fitting and are listed in <c>notConnected</c>, as is a join
+  /// Civil 3D refuses (the pipes stay). Returns name, handle, partsList, pipeCount, pipes (each pipe's data), created,
+  /// connections and notConnected.
   /// CIVIL3D.INVALID_INPUT for a bad row, CIVIL3D.CONFLICT for a name in use, CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// parts list, part, surface or alignment.
   /// </summary>
@@ -369,6 +373,8 @@ public static class PressureNetworkCommands
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"pipes has {rows.Count} rows; one call takes at most {MaxBuildPipes}. Build the network in parts: this call, then add_pressure_pipe for the rest.");
     }
+
+    var connectEnds = PluginRuntime.GetOptionalBool(parameters, "connectEnds") ?? true;
 
     // Every row is read and checked first: nothing is created when one is wrong.
     var pipes = new List<(string Part, Point3d Start, Point3d End, double? Diameter)>();
@@ -420,7 +426,7 @@ public static class PressureNetworkCommands
         network.ReferenceAlignmentId = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, referenceAlignment!).ObjectId;
       }
 
-      var added = new List<Dictionary<string, object?>>();
+      var pipeIds = new List<ObjectId>();
       for (var index = 0; index < pipes.Count; index++)
       {
         var (part, start, end, diameter) = pipes[index];
@@ -435,9 +441,15 @@ public static class PressureNetworkCommands
           throw new JsonRpcDispatchException(exception.Code, $"pipes row {index + 1}: {exception.Message.TrimEnd('.')}. Nothing was created.");
         }
 
-        added.Add(ToPressurePipeData(CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, pipeId, OpenMode.ForRead)));
+        pipeIds.Add(pipeId);
       }
 
+      var connections = new List<Dictionary<string, object?>>();
+      var notConnected = new List<Dictionary<string, object?>>();
+      if (connectEnds) JoinMeetingEnds(transaction, pipeIds, connections, notConnected);
+
+      // Read after joining, so each pipe's data shows what it is connected to.
+      var added = pipeIds.Select(id => ToPressurePipeData(CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, id, OpenMode.ForRead))).ToList();
       return new Dictionary<string, object?>
       {
         ["name"] = CivilObjectUtils.GetName(network) ?? name,
@@ -446,9 +458,88 @@ public static class PressureNetworkCommands
         ["pipeCount"] = added.Count,
         ["pipes"] = added,
         ["created"] = true,
-        ["note"] = "Pipes that meet at a point aren't joined: add fittings (add_pressure_fitting) or use Civil 3D's Connect.",
+        ["connections"] = connections,
+        ["notConnected"] = notConnected,
+        ["note"] = !connectEnds
+          ? "connectEnds was false, so no pipes were joined: Civil 3D's Connect or fittings (add_pressure_fitting) join them."
+          : notConnected.Count > 0
+            ? "Some ends that meet weren't joined (notConnected): add a tee, cross or bend fitting there (add_pressure_fitting)."
+            : "Pipe ends that meet were joined directly; a sharp angle (see connections) may still need a bend fitting.",
       };
     });
+  }
+
+  /// <summary>How close two pipe ends must be, in drawing units, to count as meeting.</summary>
+  private const double MeetTolerance = 0.001;
+
+  /// <summary>
+  /// Joins the new pipes' ends that meet: where exactly two ends share a point, the first pipe is connected to the
+  /// second with PressurePipe.ConnectToPipe (port 0 = start, 1 = end) and the join goes in <paramref name="connections"/>
+  /// with its deflection (0 for straight on). Three or more ends at one point, or a join Civil 3D refuses, go in
+  /// <paramref name="notConnected"/> with the reason; the pipes themselves stay.
+  /// </summary>
+  private static void JoinMeetingEnds(Transaction transaction, List<ObjectId> pipeIds,
+    List<Dictionary<string, object?>> connections, List<Dictionary<string, object?>> notConnected)
+  {
+    var ends = new List<(ObjectId Pipe, int Port, Point3d At, Vector3d Away)>();
+    foreach (var id in pipeIds)
+    {
+      var pipe = CivilObjectUtils.GetRequiredObject<PressurePipe>(transaction, id, OpenMode.ForRead);
+      ends.Add((id, 0, pipe.StartPoint, pipe.EndPoint - pipe.StartPoint));
+      ends.Add((id, 1, pipe.EndPoint, pipe.StartPoint - pipe.EndPoint));
+    }
+
+    var used = new bool[ends.Count];
+    for (var first = 0; first < ends.Count; first++)
+    {
+      if (used[first]) continue;
+      var group = new List<int> { first };
+      for (var other = first + 1; other < ends.Count; other++)
+      {
+        if (!used[other] && ends[other].At.DistanceTo(ends[first].At) <= MeetTolerance) group.Add(other);
+      }
+
+      foreach (var member in group) used[member] = true;
+      if (group.Count < 2) continue;
+
+      var at = ends[first].At;
+      var point = new Dictionary<string, object?> { ["x"] = Math.Round(at.X, 4), ["y"] = Math.Round(at.Y, 4), ["z"] = Math.Round(at.Z, 4) };
+      var names = group.Select(member => CivilObjectUtils.GetName(transaction.GetObject(ends[member].Pipe, OpenMode.ForRead))).ToList();
+      if (group.Count > 2)
+      {
+        notConnected.Add(new Dictionary<string, object?>
+        {
+          ["pipes"] = names,
+          ["at"] = point,
+          ["reason"] = $"{group.Count} pipe ends meet here: that needs a tee or cross fitting (add_pressure_fitting).",
+        });
+        continue;
+      }
+
+      var (a, b) = (ends[group[0]], ends[group[1]]);
+      if (a.Pipe == b.Pipe) continue; // a pipe whose two ends meet: nothing to join
+      var deflection = 180.0 - a.Away.GetAngleTo(b.Away) * 180.0 / Math.PI;
+      try
+      {
+        var pipeA = CivilObjectUtils.GetRequiredObject<PressurePipe>(transaction, a.Pipe, OpenMode.ForWrite);
+        pipeA.ConnectToPipe(a.Port, b.Pipe, b.Port);
+        connections.Add(new Dictionary<string, object?>
+        {
+          ["pipes"] = names,
+          ["at"] = point,
+          ["deflectionDegrees"] = Math.Round(deflection, 2),
+        });
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        notConnected.Add(new Dictionary<string, object?>
+        {
+          ["pipes"] = names,
+          ["at"] = point,
+          ["reason"] = $"Civil 3D refused to join them ({exception.Message}); a bend fitting may be needed (add_pressure_fitting).",
+        });
+      }
+    }
   }
 
   // -------------------------------------------------------------------------

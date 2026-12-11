@@ -43,7 +43,9 @@ const STRUCTURE_DEPTH_NOTE =
   "add_structure: depth from the rim down to the sump (the structure's height, e.g. 8), not Civil 3D's sump depth below the lowest pipe.";
 
 /** size_network's velocity window is in the drawing's units; its default follows them (defaultVelocityWindow). */
-const TARGET_VELOCITY_MIN_NOTE = "slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
+// PressurePipe.ConnectToPipe joins two pipe ends directly (checked live 2026-12-11, straight on and at 90 degrees).
+const CONNECT_ENDS_NOTE = "build_pressure_network: join pipe ends that meet (default true). Two ends at one point are joined and the answer gives the angle between them; a sharp angle may need a bend (add_pressure_fitting). Three or more ends at one point need a tee or cross fitting, so they are listed in notConnected instead.";
+const TARGET_VELOCITY_MIN_NOTE ="slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
 const TARGET_VELOCITY_MAX_NOTE = "fastest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 10 ft/s or 3.05 m/s)";
 
 const PipeFlowSchema = z.object({
@@ -159,6 +161,7 @@ const canonicalPipeInputShape = {
     partName: z.string().min(1),
     diameter: z.number().positive().optional(),
   })).optional().describe("build_pressure_network: every pipe of the new network, {startPoint, endPoint, partName, diameter?} (1-500)"),
+  connectEnds: z.boolean().optional().describe(CONNECT_ENDS_NOTE),
 };
 
 const PipeListArgsSchema = z.object({ action: z.literal("list") });
@@ -308,7 +311,8 @@ const PipeCreatePressureNetworkArgsSchema = z.object({
 });
 /**
  * `build_pressure_network`: a new network and all its pipes in one call (one approval, one undo step; a failing row
- * leaves nothing behind). Pipes that meet aren't joined: fittings or Civil 3D's Connect do that.
+ * leaves nothing behind). Two pipe ends that meet are joined (connectEnds, default true); three or more at one point
+ * need a tee or cross fitting, so they are listed, not joined.
  */
 const PipeBuildPressureNetworkArgsSchema = z.object({
   action: z.literal("build_pressure_network"),
@@ -323,6 +327,7 @@ const PipeBuildPressureNetworkArgsSchema = z.object({
     partName: z.string().min(1),
     diameter: z.number().positive().optional(),
   })).min(1).max(500),
+  connectEnds: z.boolean().optional().describe(CONNECT_ENDS_NOTE),
 });
 const PipeDeletePressureNetworkArgsSchema = z.object({ action: z.literal("delete_pressure_network"), name: z.string() });
 const PipeAssignPressurePartsListArgsSchema = z.object({
@@ -958,6 +963,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         referenceAlignment: args.referenceAlignment,
         referenceSurface: args.referenceSurface,
         pipes: args.pipes,
+        connectEnds: args.connectEnds ?? true,
       })),
     },
     add_pressure_pipe: {
@@ -1054,7 +1060,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",

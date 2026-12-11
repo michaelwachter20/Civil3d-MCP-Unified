@@ -350,13 +350,14 @@ describe("a request that keeps nothing leaves the drawing unmarked", () => {
     expect(plugin("ViewImageCommands.cs")).toContain("markGuard.RestoreIfNothingKept();");
     const guard = plugin("ScriptChangeList.cs");
     expect(guard).toContain("if (!NothingLeft()) return false;");
-    expect(guard).toContain("Civil3DCompatibility.TrySetDrawingModifiedFlag(_database, before)");
+    expect(guard).toContain("Autodesk.AutoCAD.Internal.Utils.SetDbmod(before, _database);");
+    // It counts as put back only when DBMOD reads the old value again.
+    expect(guard).toContain("var restored = ReadDbmod() == before;");
   });
 
-  it("keeps the native lookup inside the compatibility boundary", () => {
-    expect(plugin("Civil3DCompatibility.cs")).toContain('"?acdbSetDbmod@@YAHPEAVAcDbDatabase@@H@Z"');
-    for (const file of ["ScriptChangeList.cs", "ScriptEngine.cs", "ViewImageCommands.cs"]) {
-      expect(plugin(file)).not.toMatch(/NativeLibrary|GetDelegateForFunctionPointer/);
+  it("uses AutoCAD's managed SetDbmod, not a native export looked up by name", () => {
+    for (const file of ["Civil3DCompatibility.cs", "ScriptChangeList.cs", "ScriptEngine.cs", "ViewImageCommands.cs"]) {
+      expect(plugin(file)).not.toMatch(/acdbSetDbmod@@|GetDelegateForFunctionPointer/);
     }
   });
 });

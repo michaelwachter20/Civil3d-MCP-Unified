@@ -3,8 +3,7 @@
 // assembly list Roslyn scripts compile against, and making closed generic instances (ScriptResultSerializer's JSON
 // converters). tests/reflection_boundary.test.ts fails if reflection appears in any other plugin file. Serves no
 // JSON-RPC method; used through CivilObjectUtils and directly by command classes, ScriptEngine, ScriptResultSerializer
-// and SheetSetCom. Also the one native export the plugin looks up by name, acdbSetDbmod (TrySetDrawingModifiedFlag),
-// whose library name changes with every release. Lookups are cached per type and name. Reads never throw (null/false on failure); it never writes
+// and SheetSetCom. Lookups are cached per type and name. Reads never throw (null/false on failure); it never writes
 // files and never touches the drawing except through the setters callers invoke.
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -36,67 +35,6 @@ internal static class Civil3DCompatibility
   private static readonly ConcurrentDictionary<MethodFamilyKey, CachedMethods> MethodFamilyCache = new();
   private static readonly ConcurrentDictionary<LoadedStaticMethodKey, CachedMethods> LoadedStaticMethodCache = new();
   private static readonly ConcurrentDictionary<string, CachedType> TypeCache = new(StringComparer.Ordinal);
-
-  [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-  private delegate int SetDbmodFunction(IntPtr database, int value);
-
-  private static readonly Lazy<SetDbmodFunction?> SetDbmod = new(FindSetDbmod);
-
-  /// <summary>
-  /// Sets a drawing's "modified" mark (DBMOD, read-only to managed code) through the database library's own export
-  /// <c>acdbSetDbmod</c>, found by name in the loaded <c>acdbNN.dll</c> (2027: acdb26.dll). For putting the mark back
-  /// after a request that verifiably kept nothing (a query, a preview, a picture): AutoCAD raises it even for a
-  /// rolled-back transaction or a plot. False when the export can't be found or the call fails; the mark then stays.
-  /// The approach follows nezolder/civil3d-mcp-roslyn (MIT, DrawingModifiedFlag.cs).
-  /// </summary>
-  public static bool TrySetDrawingModifiedFlag(Autodesk.AutoCAD.DatabaseServices.Database database, int value)
-  {
-    try
-    {
-      var setDbmod = SetDbmod.Value;
-      var pointer = database.UnmanagedObject;
-      if (setDbmod == null || pointer == IntPtr.Zero) return false;
-      setDbmod(pointer, value);
-      return true;
-    }
-    catch (Exception exception)
-    {
-      PluginLog.Warn("Civil3DCompatibility", $"acdbSetDbmod failed: {exception.Message}");
-      return false;
-    }
-  }
-
-  private static SetDbmodFunction? FindSetDbmod()
-  {
-    try
-    {
-      using var process = System.Diagnostics.Process.GetCurrentProcess();
-      foreach (System.Diagnostics.ProcessModule module in process.Modules)
-      {
-        var name = module.ModuleName ?? string.Empty;
-        if (!name.StartsWith("acdb", StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-          || !name[4..^4].All(char.IsAsciiDigit) || name.Length <= 8)
-        {
-          continue;
-        }
-
-        // The int form is 2025-2027's; the long form older releases used. Both are 32-bit on x64.
-        foreach (var export in new[] { "?acdbSetDbmod@@YAHPEAVAcDbDatabase@@H@Z", "?acdbSetDbmod@@YAJPEAVAcDbDatabase@@J@Z" })
-        {
-          if (NativeLibrary.TryGetExport(module.BaseAddress, export, out var address) && address != IntPtr.Zero)
-          {
-            return Marshal.GetDelegateForFunctionPointer<SetDbmodFunction>(address);
-          }
-        }
-      }
-    }
-    catch (Exception exception)
-    {
-      PluginLog.Warn("Civil3DCompatibility", $"Looking up acdbSetDbmod failed: {exception.Message}");
-    }
-
-    return null;
-  }
 
   /// <summary>
   /// A public instance property read late-bound and converted to <typeparamref name="T"/> (Convert.ChangeType);

@@ -35,9 +35,10 @@ the window tab and the drawing's file change to the new file).
    FILEDIA back as 1.
 
 ## Pitfalls
-- `Database.SaveAs(path, ...)` from a script only writes a COPY: the file is created but the open document keeps its
-  old name and file (an unsaved DrawingN stays DrawingN and QSAVE still asks for a name). Use the SAVEAS command in
-  each document instead.
+- `Database.SaveAs(path, version)` (two arguments) from a script only writes a COPY: the file is created but the open
+  document keeps its old name and file (an unsaved DrawingN stays DrawingN and QSAVE still asks for a name). The
+  four-argument form with bBakAndRename true renames the database, and COM's AcadDocument.SaveAs is documented as a
+  real Save As, but whether the tab follows either one hasn't been checked here; the SAVEAS command is the checked way.
 - `civil3d_drawing action=save saveAs=...` only writes inside the configured project roots; for other folders use
   SAVEAS through `acad_command`. Civil 3D then asks the user in a window before each SAVEAS (it shows the path), so tell
   the user to expect one window per drawing; a "Don't allow" stops that drawing's save and nothing is written.

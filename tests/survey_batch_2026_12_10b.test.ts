@@ -43,6 +43,36 @@ describe("build_pressure_network", () => {
     expect(method).toContain("pipeId = AddPressurePipeToNetwork(network, transaction, part, start, end, diameter);");
     expect(method).toContain("Nothing was created.");
   });
+
+  it("joins pipe ends that meet unless connectEnds is false (2026-12-11)", () => {
+    const schema = action.inputSchema;
+    expect(schema.safeParse({ action: "build_pressure_network", name: "W-1", partsList: "PVC", pipes: [pipe], connectEnds: false }).success).toBe(true);
+    const commands = read("Civil3D-MCP-Plugin", "PressureNetworkCommands.cs");
+    expect(commands).toContain('var connectEnds = PluginRuntime.GetOptionalBool(parameters, "connectEnds") ?? true;');
+    expect(commands).toContain("if (connectEnds) JoinMeetingEnds(transaction, pipeIds, connections, notConnected);");
+    // Port 0 is a pipe's start and 1 its end (checked live); three or more ends at one point are listed, not joined.
+    expect(commands).toContain("pipeA.ConnectToPipe(a.Port, b.Pipe, b.Port);");
+    expect(commands).toContain("pipe ends meet here: that needs a tee or cross fitting");
+    expect(read("src", "tools", "domains", "pipeDomain.ts")).toContain("connectEnds: args.connectEnds ?? true,");
+  });
+});
+
+describe("catchments use the typed API (2026-12-11)", () => {
+  it("reaches groups, catchments and their properties without reflection", () => {
+    const commands = read("Civil3D-MCP-Plugin", "CatchmentCommands.cs");
+    expect(commands).not.toContain("Civil3DCompatibility.");
+    expect(commands).toContain("foreach (ObjectId id in civilDoc.GetCatchmentGroups())");
+    expect(commands).toContain("foreach (ObjectId id in group.GetAllCatchmentIds())");
+    expect(commands).toContain("TrySet(() => catchment.ManningsCoefficient = value, () => catchment.ManningsCoefficient, value)");
+  });
+
+  it("reads and sets the curve number of the catchment's runoff method, never the obsolete one runoff ignores", () => {
+    const commands = read("Civil3D-MCP-Plugin", "CatchmentCommands.cs");
+    expect(commands).toContain("RunoffMethod.SoilConservationService => catchment.SCSRunoffData?.CompositeCurveNumber,");
+    expect(commands).toContain("return TrySet(() => scs.CompositeCurveNumber = (int)value, () => scs.CompositeCurveNumber, value);");
+    expect(commands).toContain("has no curve number (it uses the runoff coefficient)");
+    expect(commands).not.toMatch(/catchment\.CurveNumber\b/);
+  });
 });
 
 describe("deviation_check on a grid", () => {

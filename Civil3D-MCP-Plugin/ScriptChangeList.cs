@@ -455,8 +455,13 @@ internal sealed class ModifiedMarkGuard
     {
       if (_before is not int before || ReadDbmod() is not int now || now == before) return false;
       if (!NothingLeft()) return false;
-      var restored = Civil3DCompatibility.TrySetDrawingModifiedFlag(_database, before);
-      if (restored) PluginLog.Info("ModifiedMarkGuard", $"Put DBMOD back from {now} to {before}: the request kept nothing.");
+      // AutoCAD's managed SetDbmod (acmgd, Autodesk.AutoCAD.Internal.Utils). Until 2026-12-11 this looked up the
+      // native acdbSetDbmod export by its decorated name in acdbNN.dll, whose name changes with every release.
+      Autodesk.AutoCAD.Internal.Utils.SetDbmod(before, _database);
+      var restored = ReadDbmod() == before;
+      PluginLog.Info("ModifiedMarkGuard", restored
+        ? $"Put DBMOD back from {now} to {before}: the request kept nothing."
+        : $"Tried to put DBMOD back from {now} to {before}, but it reads {ReadDbmod()}.");
       return restored;
     }
     catch (Exception)

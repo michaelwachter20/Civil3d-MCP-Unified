@@ -579,7 +579,9 @@ public static class DrawingCommands
       }
       catch (Exception exception) when (exception is not JsonRpcDispatchException)
       {
-        // A damaged drawing answers only "Invalid execution context".
+        // A damaged drawing answers with Civil 3D's reason (seen 2026-12-11 on a corrupted copy: "Error Decrypting
+        // Data"). One Civil 3D would offer to recover can answer "Invalid execution context" instead: recovery asks the
+        // user, which it can't from the command context this runs in. Either way RECOVER is the user's next step.
         throw new JsonRpcDispatchException("CIVIL3D.FILE_IO_ERROR", $"Civil 3D couldn't open {Path.GetFileName(path)} ({exception.Message}). The drawing may be damaged: try RECOVER on it in Civil 3D.");
       }
       manager.MdiActiveDocument = document;

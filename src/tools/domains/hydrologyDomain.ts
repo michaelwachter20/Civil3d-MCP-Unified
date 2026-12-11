@@ -308,13 +308,16 @@ const GetCatchmentPropertiesArgsSchema = z.object({
   groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
 });
 
+// The curve number lives in the runoff method's data (SCSRunoffData etc.); checked live 2026-12-11.
+const CATCHMENT_CURVE_NUMBER_NOTE = "set_catchment_properties: the curve number of the catchment's runoff method (SCS, SBUH, or SWMM with SCS curve-number infiltration), read back after setting. A catchment with another runoff method (rational, time of concentration) has none, and it is refused: its runoff method is not changed.";
+
 const SetCatchmentPropertiesArgsSchema = z.object({
   action: z.literal("set_catchment_properties"),
   catchmentName: z.string(),
   groupName: z.string().optional().describe("The catchment's group, when the same name is used in more than one group"),
   runoffCoefficient: z.number().min(0).max(1).optional(),
   manningsCoefficient: z.number().positive().optional(),
-  curveNumber: z.number().min(0).max(100).optional(),
+  curveNumber: z.number().min(0).max(100).optional().describe(CATCHMENT_CURVE_NUMBER_NOTE),
   description: z.string().optional(),
   newName: z.string().optional(),
 });
@@ -938,7 +941,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
         targetGroupName: z.string().optional(),
         runoffCoefficient: z.number().min(0).max(1).optional(),
         manningsCoefficient: z.number().positive().optional(),
-        curveNumber: z.number().min(0).max(100).optional(),
+        curveNumber: z.number().min(0).max(100).optional().describe(CATCHMENT_CURVE_NUMBER_NOTE),
         description: z.string().optional(),
         newName: z.string().optional(),
       },

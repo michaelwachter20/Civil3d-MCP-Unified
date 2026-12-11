@@ -3,8 +3,9 @@
 // getCatchmentProperties, setCatchmentProperties, copyCatchmentToGroup, getCatchmentFlowPath, getCatchmentBoundary.
 // Called by src/tools/domains/hydrologyDomain.ts (civil3d_hydrology catchment actions).
 // Reads use CivilExecution.ReadAsync; setCatchmentProperties and copyCatchmentToGroup use WriteAsync (one undo step).
-// Finding groups and their catchments, and properties that differ between releases, go late-bound through
-// Civil3DCompatibility. Properties Civil 3D can't answer come back as null rather than failing. No file access.
+// Everything is typed: CivilDocument.GetCatchmentGroups, CatchmentGroup.GetAllCatchmentIds and the Catchment
+// properties are public in 2027 (they went late-bound through Civil3DCompatibility until 2026-12-11, for releases this
+// plugin no longer loads in). Properties Civil 3D can't answer come back as null rather than failing. No file access.
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -15,8 +16,7 @@ namespace Civil3DMcpPlugin;
 
 /// <summary>
 /// Backend commands for Civil 3D catchment management.
-/// Uses the verified Autodesk.Civil.DatabaseServices.Catchment class from AeccDbMgd.dll.
-/// CatchmentGroup collection access uses reflection for forward-compatibility with 2023+ API.
+/// Uses the typed Catchment, CatchmentGroup and CivilDocument.GetCatchmentGroups members from AeccDbMgd.dll.
 /// A catchment is found by <c>catchmentName</c> in any group, or in <c>groupName</c> when given; a name used in more
 /// than one group without <c>groupName</c> is CIVIL3D.INVALID_INPUT (<see cref="FindCatchmentByName"/>).
 /// </summary>
@@ -164,9 +164,10 @@ public static class CatchmentCommands
   /// <summary>
   /// setCatchmentProperties: changes catchment <c>catchmentName</c> (required). Optional <c>runoffCoefficient</c>,
   /// <c>manningsCoefficient</c>, <c>curveNumber</c> (rounded to an integer), <c>description</c>, <c>newName</c>; at
-  /// least one is needed. Changes the drawing. Returns the list of <c>changes</c>, <c>notChanged</c> (what was asked
-  /// but this release can't set) and the updated summary. Manning's n and curve number are set late-bound and read
-  /// back, so they are listed as changed only when the new value is really there. CIVIL3D.INVALID_INPUT when nothing
+  /// least one is needed. Changes the drawing. Returns the list of <c>changes</c>, <c>notChanged</c> (what Civil 3D
+  /// refused or didn't keep, with its reason) and the updated summary. Manning's n and the curve number
+  /// (Catchment.ManningsCoefficient, Catchment.CurveNumber) are read back, so they are listed as changed only when the
+  /// new value is really there. CIVIL3D.INVALID_INPUT when nothing
   /// is given, CIVIL3D.API_ERROR when nothing asked for could be set, CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// catchment.
   /// </summary>
@@ -193,22 +194,26 @@ public static class CatchmentCommands
         changes.Add($"RunoffCoefficient={runoffCoefficient.Value}");
       }
 
-      // Manning's n and the curve number are only late-bound: listed as changed only when the value reads back.
+      // Manning's n and the curve number are listed as changed only when the value reads back; a refusal says why.
       if (manningsCoefficient.HasValue)
       {
-        if (TrySetDeprecatedProperty(catchment, manningsCoefficient.Value, "ManningsCoefficient") is { } setName)
-          changes.Add($"{setName}={manningsCoefficient.Value}");
+        var value = manningsCoefficient.Value;
+#pragma warning disable CS0618 // Obsolete with no catchment-level replacement (SWMM has pervious/impervious n, flow
+        // segments ManningRoughness); it still sets and reads back (checked live 2026-12-11).
+        if (TrySet(() => catchment.ManningsCoefficient = value, () => catchment.ManningsCoefficient, value) is { } refused)
+#pragma warning restore CS0618
+          notChanged.Add($"manningsCoefficient: {refused}");
         else
-          notChanged.Add("manningsCoefficient: this Civil 3D release has no writable Manning's n on a catchment (set it in the catchment's properties or its flow segments).");
+          changes.Add($"ManningsCoefficient={value}");
       }
 
       if (curveNumber.HasValue)
       {
         var rounded = Math.Round(curveNumber.Value);
-        if (TrySetDeprecatedProperty(catchment, rounded, "CompositeCurveNumber", "CurveNumber") is { } setName)
-          changes.Add($"{setName}={rounded}");
+        if (SetCurveNumber(catchment, rounded) is { } refused)
+          notChanged.Add($"curveNumber: {refused}");
         else
-          notChanged.Add("curveNumber: this Civil 3D release has no writable curve number on a catchment.");
+          changes.Add($"CurveNumber={rounded} ({catchment.RunoffMethod} runoff)");
       }
 
       if (!string.IsNullOrWhiteSpace(description))
@@ -412,69 +417,33 @@ public static class CatchmentCommands
   //  Helpers
   // ──────────────────────────────────────────────
 
-  /// <summary>
-  /// Gets catchment group ObjectIds from CivilDocument.GetCatchmentGroups() via reflection
-  /// for forward-compatibility. Falls back to Database extension method.
-  /// </summary>
-  private static List<ObjectId> GetCatchmentGroupIds(object civilDoc, Database database)
+  /// <summary>The ids of the drawing's catchment groups (CivilDocument.GetCatchmentGroups).</summary>
+  private static List<ObjectId> GetCatchmentGroupIds(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database)
   {
     var ids = new List<ObjectId>();
-    if (Civil3DCompatibility.TryInvokeMethod(civilDoc, "GetCatchmentGroups", out var result))
+    foreach (ObjectId id in civilDoc.GetCatchmentGroups())
     {
-      foreach (var id in CivilObjectUtils.ToObjectIds(result))
-      {
-        ids.Add(id);
-      }
-    }
-
-    if (ids.Count > 0) return ids;
-
-    if (Civil3DCompatibility.TryInvokeLoadedStaticMethod(
-      "GetCivilCatchmentGroups", typeof(Database), out result, database))
-    {
-      foreach (var id in CivilObjectUtils.ToObjectIds(result))
-      {
-        ids.Add(id);
-      }
+      ids.Add(id);
     }
 
     return ids;
   }
 
-  /// <summary>
-  /// Gets catchment ObjectIds from a group object. Group typically has a method or
-  /// property to enumerate its child catchment IDs.
-  /// </summary>
+  /// <summary>The ids of the catchments in a group (CatchmentGroup.GetAllCatchmentIds); empty for anything else.</summary>
   private static List<ObjectId> GetCatchmentIdsInGroup(AcDbObject? groupObj)
   {
-    if (groupObj == null) return new List<ObjectId>();
-
     var ids = new List<ObjectId>();
-
-    if (Civil3DCompatibility.TryInvokeMethod(groupObj, "GetAllCatchmentIds", out var result))
+    if (groupObj is not CatchmentGroup group) return ids;
+    foreach (ObjectId id in group.GetAllCatchmentIds())
     {
-      foreach (var id in CivilObjectUtils.ToObjectIds(result))
-      {
-        ids.Add(id);
-      }
-    }
-
-    if (ids.Count > 0) return ids;
-
-    result = Civil3DCompatibility.GetPropertyValue(groupObj, "CatchmentIds");
-    if (result != null)
-    {
-      foreach (var id in CivilObjectUtils.ToObjectIds(result))
-      {
-        ids.Add(id);
-      }
+      ids.Add(id);
     }
 
     return ids;
   }
 
   /// <summary>The catchment group named <paramref name="name"/> (case-insensitive). CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
-  private static ObjectId FindCatchmentGroupByName(object civilDoc, Database database, Transaction transaction, string name)
+  private static ObjectId FindCatchmentGroupByName(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database, Transaction transaction, string name)
   {
     var groupIds = GetCatchmentGroupIds(civilDoc, database);
     foreach (var gId in groupIds)
@@ -496,7 +465,7 @@ public static class CatchmentCommands
   /// CIVIL3D.INVALID_INPUT, naming the groups, when the name is in more than one group and no group is given
   /// (2026-12-03 review: names are unique only within a group, and the first group's was used).
   /// </summary>
-  private static Catchment FindCatchmentByName(object civilDoc, Database database, Transaction transaction, string name, OpenMode openMode, string? groupName = null)
+  private static Catchment FindCatchmentByName(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database, Transaction transaction, string name, OpenMode openMode, string? groupName = null)
   {
     var matches = new List<(Catchment Catchment, string? Group)>();
     var groupIds = GetCatchmentGroupIds(civilDoc, database);
@@ -544,29 +513,34 @@ public static class CatchmentCommands
       ["area2d"] = SafeGet(() => catchment.Area2d),
       ["perimeter2d"] = SafeGet(() => catchment.Perimeter2d),
       ["runoffCoefficient"] = SafeGet(() => catchment.RunoffCoefficient),
-      ["curveNumber"] = SafeGetDouble(catchment, "CompositeCurveNumber", "CurveNumber"),
+      // The curve number of the catchment's runoff method; null for a method without one (rational, TOC).
+      ["curveNumber"] = CurveNumberOf(catchment),
+      ["runoffMethod"] = SafeGetStr(() => catchment.RunoffMethod.ToString()),
       ["timeOfConcentration"] = SafeGet(() => catchment.TimeOfConcentration),
       ["referenceSurfaceName"] = SafeGetStr(() => catchment.ReferenceSurfaceName),
     };
   }
 
-  /// <summary>The summary plus every detail property; release-dependent ones are read late-bound under either name.</summary>
+  /// <summary>The summary plus every detail property, each read through its typed member.</summary>
   private static Dictionary<string, object?> ToCatchmentDetail(Catchment catchment, Transaction transaction)
   {
     var detail = ToCatchmentSummary(catchment);
 
     // Additional detailed properties
     detail["description"] = SafeGetStr(() => catchment.Description);
-    detail["manningsCoefficient"] = SafeGetDouble(catchment, "ManningsCoefficient");
     detail["imperviousArea"] = SafeGet(() => catchment.ImperviousArea);
-    detail["unconnectedImperviousArea"] = SafeGetDouble(catchment, "UnconnectedImperviousArea");
-    detail["hydrologicalSoilGroup"] = SafeGetEnumText(catchment, "HydrologicalSoilGroup");
-    detail["hydrologicallyMostDistantLength"] = SafeGetDouble(catchment, "FlowPathLength", "HydrologicallyMostDistantLength");
-    detail["antecedentWetness"] = SafeGetEnumText(catchment, "AntecedentWetness");
+#pragma warning disable CS0618 // Obsolete in 2027 with no replacement on the catchment; still read so the answer keeps them.
+    detail["manningsCoefficient"] = SafeGet(() => catchment.ManningsCoefficient);
+    detail["unconnectedImperviousArea"] = SafeGet(() => catchment.UnconnectedImperviousArea);
+    detail["hydrologicalSoilGroup"] = SafeGetStr(() => catchment.HydrologicalSoilGroup.ToString());
+    detail["antecedentWetness"] = SafeGetStr(() => catchment.AntecedentWetness.ToString());
+#pragma warning restore CS0618
+    // Kept under its old key; FlowPathLength is what Civil 3D 2027 names as its replacement.
+    detail["hydrologicallyMostDistantLength"] = SafeGet(() => catchment.FlowPathLength);
     detail["exclusionary"] = SafeGet(() => catchment.Exclusionary);
     detail["referencePipeNetworkName"] = SafeGetStr(() => catchment.ReferencePipeNetworkName);
-    detail["referencePipeNetworkStructureName"] = SafeGetStringProperty(catchment, "ReferenceDischargeObjectName", "ReferencePipeNetworkStructureName");
-    detail["timeOfConcentrationCalculationMethod"] = SafeGetEnumText(catchment, "TimeOfConcentrationCalculationMethod");
+    detail["referencePipeNetworkStructureName"] = NonEmpty(SafeGetStr(() => catchment.ReferenceDischargeObjectName));
+    detail["timeOfConcentrationCalculationMethod"] = SafeGetStr(() => catchment.TimeOfConcentrationCalculationMethod.ToString());
 
     // Discharge point
     try
@@ -636,56 +610,81 @@ public static class CatchmentCommands
     catch { return null; }
   }
 
-  /// <summary>The first of <paramref name="propertyNames"/> that reads as a number (late-bound), else null.</summary>
-  private static double? SafeGetDouble(object target, params string[] propertyNames)
+  private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+  /// <summary>
+  /// The curve number of the catchment's runoff method: SCSRunoffData, SBUHRunoffData or SWMM's CurveNumberData
+  /// CompositeCurveNumber. Null for a method without one (rational, modified rational, time of concentration) or SWMM
+  /// with another infiltration method. The obsolete Catchment.CurveNumber is a separate stored value that runoff
+  /// doesn't use (checked live 2026-12-11: setting it left the SCS curve number as it was), so it isn't read.
+  /// </summary>
+  private static double? CurveNumberOf(Catchment catchment)
   {
-    foreach (var propertyName in propertyNames)
+    try
     {
-      var value = CivilObjectUtils.GetDoubleProperty(target, propertyName);
-      if (value.HasValue)
-        return value.Value;
+      return catchment.RunoffMethod switch
+      {
+        RunoffMethod.SoilConservationService => catchment.SCSRunoffData?.CompositeCurveNumber,
+        RunoffMethod.SantaBarbaraUrbanHydrograph => catchment.SBUHRunoffData?.CompositeCurveNumber,
+        RunoffMethod.SWMM => catchment.SWMMRunoffData?.CurveNumberData?.CompositeCurveNumber,
+        _ => null,
+      };
     }
-
-    return null;
-  }
-
-  private static string? SafeGetStringProperty(object target, params string[] propertyNames)
-  {
-    foreach (var propertyName in propertyNames)
+    catch (Exception)
     {
-      var value = CivilObjectUtils.GetStringProperty(target, propertyName);
-      if (!string.IsNullOrWhiteSpace(value))
-        return value;
+      return null;
     }
-
-    return null;
-  }
-
-  private static string? SafeGetEnumText(object target, params string[] propertyNames)
-  {
-    foreach (var propertyName in propertyNames)
-    {
-      var value = Civil3DCompatibility.GetPropertyValue(target, propertyName);
-      if (value != null) return value.ToString();
-    }
-
-    return null;
   }
 
   /// <summary>
-  /// Sets the first of <paramref name="propertyNames"/> this release can write (late-bound) and reads it back. Returns
-  /// the name of the property that now holds <paramref name="value"/>, or null when no name could be written or the
-  /// value didn't stick (a property can accept a set and ignore it), so the caller reports only real changes.
+  /// Sets the curve number of the catchment's runoff method and reads it back; null when it took, else why not. The
+  /// runoff method is never changed here: a method without a curve number is refused with what to change first.
   /// </summary>
-  private static string? TrySetDeprecatedProperty(object target, double value, params string[] propertyNames)
+  private static string? SetCurveNumber(Catchment catchment, double value)
   {
-    foreach (var propertyName in propertyNames)
+    var method = catchment.RunoffMethod;
+    switch (method)
     {
-      if (!Civil3DCompatibility.TrySetProperty(target, propertyName, value)) continue;
-      var readBack = CivilObjectUtils.GetDoubleProperty(target, propertyName);
-      return readBack.HasValue && Math.Abs(readBack.Value - value) <= 1e-9 * Math.Max(1.0, Math.Abs(value)) ? propertyName : null;
+      case RunoffMethod.SoilConservationService when catchment.SCSRunoffData is { } scs:
+        return TrySet(() => scs.CompositeCurveNumber = (int)value, () => scs.CompositeCurveNumber, value);
+      case RunoffMethod.SantaBarbaraUrbanHydrograph when catchment.SBUHRunoffData is { } sbuh:
+        return TrySet(() => sbuh.CompositeCurveNumber = (int)value, () => sbuh.CompositeCurveNumber, value);
+      case RunoffMethod.SWMM when catchment.SWMMRunoffData?.CurveNumberData is { } swmm:
+        return TrySet(() => swmm.CompositeCurveNumber = (int)value, () => swmm.CompositeCurveNumber, value);
+      case RunoffMethod.SWMM:
+        return "its SWMM runoff uses an infiltration method other than SCS curve number, so it has no curve number. Change its infiltration method in Civil 3D first.";
+      default:
+        return $"its runoff method ({method}) has no curve number (it uses the runoff coefficient). Change the runoff method to SCS, SBUH or SWMM in Civil 3D first.";
+    }
+  }
+
+  /// <summary>
+  /// Runs a typed set and reads the value back. Returns null when <paramref name="value"/> is now there, else why not
+  /// (Civil 3D's message when it refused, or the value it kept), so the caller reports only real changes.
+  /// </summary>
+  private static string? TrySet(Action set, Func<double> read, double value)
+  {
+    try
+    {
+      set();
+    }
+    catch (Exception exception)
+    {
+      return $"Civil 3D refused it ({exception.Message}).";
     }
 
-    return null;
+    double readBack;
+    try
+    {
+      readBack = read();
+    }
+    catch (Exception exception)
+    {
+      return $"set, but it can't be read back ({exception.Message}).";
+    }
+
+    return Math.Abs(readBack - value) <= 1e-9 * Math.Max(1.0, Math.Abs(value))
+      ? null
+      : $"Civil 3D kept {readBack.ToString(System.Globalization.CultureInfo.InvariantCulture)}, not {value.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
   }
 }
