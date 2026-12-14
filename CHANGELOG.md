@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **PDF publishing no longer crashes Civil 3D when a sheet's viewport is active:** `civil3d_plan_production
+  action=sheet_publish_pdf` switches layouts to plot them, and switching while a layout viewport was active (model space
+  inside a sheet, e.g. left there after measuring labels at the sheet's scale) hung Civil 3D and took it down, for a
+  single sheet as well as a batch (seen live three times on 2026-12-14). The publisher now steps out to paper space
+  before each layout switch and puts the user back in their viewport afterwards. Tested live: the same 8-sheet batch,
+  started from inside a plan viewport, now publishes.
+
 ## v3.3.0 — 2026-12-11
 
 Found while checking a list of Civil 3D API limits against the installed 2027 API and in Civil 3D itself; every item

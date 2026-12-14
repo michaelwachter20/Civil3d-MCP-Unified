@@ -5,7 +5,8 @@
 // Serves no JSON-RPC method itself. Runs inside the caller's CivilExecution.WriteAsync (main thread, command context,
 // document lock), because a layout must be made current to plot it. The output path is resolved by the caller through
 // FileBoundary; the plot engine writes the file. Changes no drawing objects: the current layout and BACKGROUNDPLOT
-// are restored afterwards, even after a failure.
+// are restored afterwards, even after a failure. Layouts are only switched from paper space: switching while a layout
+// viewport was active (model space inside a sheet) hung and crashed Civil 3D (EnsurePaperSpace).
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.PlottingServices;
@@ -62,6 +63,8 @@ internal static class PdfPublisher
     var papers = new List<string>();
     var manager = LayoutManager.Current;
     var previousLayout = manager.CurrentLayout;
+    // Out of a layout viewport before the first layout switch; put back at the end.
+    var previousViewport = EnsurePaperSpace(document);
     var previousBackground = App.GetSystemVariable("BACKGROUNDPLOT");
     App.SetSystemVariable("BACKGROUNDPLOT", 0);
     try
@@ -76,7 +79,7 @@ internal static class PdfPublisher
         PluginRuntime.SetOperationStage($"checking sheet {planned.Count + 1} of {layoutNames.Count}");
         try
         {
-          var setup = PlotInfoFor(manager, transaction, name, paperSize, plotStyleTable);
+          var setup = PlotInfoFor(document, manager, transaction, name, paperSize, plotStyleTable);
           planned.Add((name, setup.Rotation == PlotRotation.Degrees000 ? setup.Paper : $"{setup.Paper} rotated {RotationDegrees(setup.Rotation)} degrees"));
         }
         catch (Autodesk.AutoCAD.Runtime.Exception exception)
@@ -100,7 +103,7 @@ internal static class PdfPublisher
       {
         // Health shows which sheet a long plot is on (PluginRuntime.SetOperationStage).
         PluginRuntime.SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}");
-        var (info, paper, layoutPaper, fit, scale, fallback, _) = PlotInfoFor(manager, transaction, layoutNames[index], paperSize, plotStyleTable);
+        var (info, paper, layoutPaper, fit, scale, fallback, _) = PlotInfoFor(document, manager, transaction, layoutNames[index], paperSize, plotStyleTable);
         pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });
         papers.Add(paper);
         // The layout's own plot scale is used. A sheet set to Fit to paper is scaled whenever its paper isn't the
@@ -149,6 +152,7 @@ internal static class PdfPublisher
     {
       App.SetSystemVariable("BACKGROUNDPLOT", previousBackground);
       manager.CurrentLayout = previousLayout;
+      RestoreViewport(document, previousViewport);
     }
 
     var written = new FileInfo(outputPath);
@@ -210,11 +214,15 @@ internal static class PdfPublisher
   /// layout. Also returns the paper chosen, the layout's own paper, and, when neither it nor one of its size was on the
   /// device, how the page fits the paper it went on when that isn't the sheet's own size (null when it is), the
   /// layout's plot scale, and whether the paper was a fallback (no paper of the sheet's size, none asked for).</summary>
-  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale, bool Fallback, PlotRotation Rotation) PlotInfoFor(LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
+  private static (PlotInfo Info, string Paper, string LayoutPaper, string? Fit, PlotScale Scale, bool Fallback, PlotRotation Rotation) PlotInfoFor(Document document, LayoutManager manager, Transaction transaction, string layoutName, string? paperSize, string? plotStyleTable)
   {
     var layoutId = RequirePlottableLayout(manager, layoutName);
 
+    EnsurePaperSpace(document);
     manager.CurrentLayout = layoutName;
+    // A layout reopens the way it was left: one saved with its viewport active comes back in model space, and the next
+    // switch away from it is the one that hangs.
+    EnsurePaperSpace(document);
     var layout = CivilObjectUtils.GetRequiredObject<Layout>(transaction, layoutId, OpenMode.ForRead);
     var settings = new PlotSettings(layout.ModelType);
     settings.CopyFrom(layout);
@@ -237,6 +245,40 @@ internal static class PdfPublisher
     // scaled, and a sheet bigger than an asked-for paper is cut off (2026-12-10).
     var ownSize = MediaSizeMm(paper) is { } paperMm && SameSize(layoutSize, paperMm);
     return (info, paper, layout.CanonicalMediaName ?? string.Empty, ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper)), ScaleOf(layout), fallback, layout.PlotRotation);
+  }
+
+  /// <summary>
+  /// Leaves a layout viewport for the sheet's paper space when one is active (TILEMODE 0 and CVPORT above 1) and returns
+  /// the viewport number that was active, else null. Model tab (TILEMODE 1) is left alone: switching to paper space
+  /// there would change tabs. Switching layouts while a layout viewport was active hung Civil 3D and took it down
+  /// (2026-12-14, seen live three times: an 8-sheet publish froze at the sheet after the layout whose plan viewport was
+  /// active, and a single-sheet plot crashed at once from such a layout; the same single-sheet plot from paper space
+  /// worked, and with the viewport active again it crashed again).
+  /// </summary>
+  internal static short? EnsurePaperSpace(Document document)
+  {
+    if (Convert.ToInt16(App.GetSystemVariable("TILEMODE")) != 0) return null;
+    var viewport = Convert.ToInt16(App.GetSystemVariable("CVPORT"));
+    if (viewport <= 1) return null;
+    document.Editor.SwitchToPaperSpace();
+    return viewport;
+  }
+
+  /// <summary>Puts the user back in the layout viewport they were in before the publish (EnsurePaperSpace's answer), once
+  /// the plot is done and the layout restored. Best effort: the viewport may be off or off screen, and failing to go
+  /// back in must not hide the plot's own result or error.</summary>
+  private static void RestoreViewport(Document document, short? viewport)
+  {
+    if (viewport is not { } number) return;
+    try
+    {
+      document.Editor.SwitchToModelSpace();
+      App.SetSystemVariable("CVPORT", number);
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+      // Left in paper space: harmless.
+    }
   }
 
   /// <summary>A plot rotation in degrees (0, 90, 180, 270).</summary>
