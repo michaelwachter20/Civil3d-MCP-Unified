@@ -1,6 +1,28 @@
 # Changelog
 
+## v3.4.1 — 2026-12-14
+
+- **PDF publishing now uses AutoCAD's own batch plot, in the background:** `civil3d_plan_production
+  action=sheet_publish_pdf` and `sheet_set_export` (and the publish job and workflow) write a sheet list and run
+  AutoCAD's `-PUBLISH` with background publishing on, then wait for the finished PDF and check it as before (page
+  count, each page's size against its sheet's paper, empty pages, sheets not at 1:1). No PDF viewer opens. Civil 3D is
+  free again as soon as the job is queued, and a job still running after about 100 s is answered with
+  `published: false` and a note saying where the PDF will be, not an error.
+- **Why:** 3.4.0 did not fix the crashes. The plugin's own plot engine made each layout current inside its write
+  transaction and command group; with 3.4.0 an 8-sheet publish finished its PDF and Civil 3D died seconds later in its
+  own Land module, and an earlier crash was in AutoCAD Map during the plugin's commit (read from the crash dumps with
+  WinDbg). The viewport was not the cause. AutoCAD's PUBLISH plots each sheet without switching tabs: tested live from
+  inside a plan viewport, 8 sheets and a single sheet, with Civil 3D still responsive afterwards and the tab, viewport,
+  BACKGROUNDPLOT, FILEDIA and the drawing's modified mark left as they were.
+- **Changed behaviour:** the PDF is plotted from the drawing as saved on disk; unsaved changes aren't in it and the
+  answer says so (a drawing never saved is refused). Each sheet uses its own Page Setup, as the batch plot does, so
+  `paperSize` and `plotStyleTable` are refused (they used to override the paper and plot style); sheets on different
+  papers now go into one PDF instead of being refused.
+
 ## v3.4.0 — 2026-12-14
+
+Note: the fix below did not stop the crashes; see v3.4.1.
+
 
 - **PDF publishing no longer crashes Civil 3D when a sheet's viewport is active:** `civil3d_plan_production
   action=sheet_publish_pdf` switches layouts to plot them, and switching while a layout viewport was active (model space

@@ -192,7 +192,7 @@ describe("health says what a running call is doing", () => {
     expect(plugin("CivilExecution.cs")).toContain('SetOperationStage("waiting for Civil 3D to be idle")');
     expect(plugin("ScriptEngine.cs")).toContain('SetOperationStage("running script")');
     expect(plugin("ScriptEngine.cs")).toContain('SetOperationStage("committing")');
-    expect(plugin("PdfPublisher.cs")).toContain('SetOperationStage($"plotting sheet {index + 1} of {layoutNames.Count}")');
+    expect(plugin("PdfPublisher.cs")).toContain('SetOperationStage("waiting for the background batch plot to finish the PDF")');
     const health = plugin("DrawingCommands.cs");
     expect(health).toContain('["currentStage"] = status.CurrentStage');
   });

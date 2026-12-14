@@ -48,17 +48,11 @@ describe("workflows with several changes", () => {
 const read = (...parts: string[]) => readFileSync(join(import.meta.dirname, "..", ...parts), "utf8");
 
 describe("PDF publishing says which paper each page went on", () => {
-  it("returns the paper per layout, matches by size, and warns only when it fell back", () => {
+  // Since 3.4.1 AutoCAD's PUBLISH puts each sheet on its own Page Setup's paper; the plugin no longer chooses one.
+  it("returns each layout's own paper and plot scale per page", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = layoutNames[index], ["paper"] = paper, ["plotScale"] = scale.Text });');
-    expect(publisher).toContain("if (SameSizeMedia(media, layoutSizeMm) is { } sameSize) return (sameSize, false);");
-    expect(publisher).toContain("if (fit != null && fallback && !scale.FitToPaper)");
-    const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
-    expect(paperMath).toContain('"the sheet is bigger than that paper, so part of it may be cut off"');
-    expect(paperMath).toContain('"the whole sheet is on it, with blank paper around it"');
-    // No paper of the sheet's size: the smallest one it fits on (a 32x24 sheet on 36x24), before 11x17.
-    expect(publisher).toContain("if (SmallestHolding(media, layoutSizeMm, settings.PlotPaperUnits != PlotPaperUnit.Millimeters) is { } holding) return (holding, true);");
-    expect(publisher.indexOf("SmallestHolding(media, layoutSizeMm)")).toBeLessThan(publisher.indexOf('name.Contains("ANSI_B"'));
+    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text });');
+    expect(publisher).toContain("list.Add(new Sheet(layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout)));");
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
     expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);
@@ -85,12 +79,14 @@ describe("a call that ends after the server stopped waiting", () => {
 describe("every published PDF is checked for sheet size and scale", () => {
   it("reports each page's plot scale and its size in the PDF, and warns when either is off", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    expect(publisher).toContain('["plotScale"] = scale.Text');
-    expect(publisher).toContain("if (scale.FitToPaper && fit != null)");
-    expect(publisher).toMatch(/else if \(!scale\.FitToPaper && scale\.Ratio is \{ \} ratio && Math\.Abs\(ratio - 1\) > 1e-6\)/);
+    expect(publisher).toContain('["plotScale"] = sheet.Scale.Text');
+    expect(publisher).toContain("if (sheet.Scale.FitToPaper)");
+    expect(publisher).toMatch(/else if \(sheet\.Scale\.Ratio is \{ \} ratio && Math\.Abs\(ratio - 1\) > 1e-6\)/);
     expect(publisher).toContain("var pdfPages = ReadPdfPageSizes(outputPath);");
     expect(publisher).toContain('pages[index]["pdfPageInches"]');
+    // Against the sheet's own paper size, either way round.
     expect(publisher).toContain("!SameSize((width * 25.4 / 72, height * 25.4 / 72), expected)");
+    expect(publisher).toContain("var expected = sheets[index].SizeMm;");
     // The paper math has no AutoCAD types, so the .NET harness tests it.
     const paperMath = read("Civil3D-MCP-Plugin", "PaperMath.cs");
     expect(paperMath).not.toMatch(/Autodesk\./);
@@ -99,31 +95,24 @@ describe("every published PDF is checked for sheet size and scale", () => {
 });
 
 describe("sheets on different papers, and a PDF Civil 3D still holds", () => {
-  it("checks every sheet's paper before plotting, refusing a mix, and reads the PDF back shared", () => {
+  // The plot engine took one paper and rotation per PDF (Letter and Arch D sheets failed at BeginPage, 2026-12-10);
+  // AutoCAD's PUBLISH writes mixed papers into one multi-sheet PDF, so since 3.4.1 a mix isn't refused.
+  it("doesn't refuse a mix of papers any more, and reads the PDF back shared", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    // Seen live 2026-12-10: Letter and Arch D sheets in one PDF failed at BeginPage (eInvalidPlotInfo).
-    const check = publisher.indexOf("var byPaper = planned.GroupBy(sheet => sheet.Paper).ToList();");
-    expect(check).toBeGreaterThan(0);
-    expect(check).toBeLessThan(publisher.indexOf("using var engine = PlotFactory.CreatePublishEngine();"));
-    expect(publisher).toContain("one PDF from Civil 3D holds one paper and one rotation");
-    // Seen live 2026-12-10: the same paper rotated 90 degrees on one layout and 0 on another failed too.
-    expect(publisher).toContain('planned.Add((name, setup.Rotation == PlotRotation.Degrees000 ? setup.Paper : $"{setup.Paper} rotated {RotationDegrees(setup.Rotation)} degrees"));');
-    expect(publisher).toContain("can''t be plotted to PDF".replace("''", "'"));
+    expect(publisher).not.toContain("one PDF from Civil 3D holds one paper and one rotation");
     // A plain read failed while Civil 3D still held the file.
     expect(publisher).toContain("FileShare.ReadWrite | FileShare.Delete");
-    // A sheet set to Fit to paper gets the scaling warning only.
-    expect(publisher).toContain("if (fit != null && fallback && !scale.FitToPaper)");
   });
 });
 
-describe("a paper named in part, and a paper smaller than the sheet", () => {
-  it("takes the sheet's own way round from its size, and warns when an asked-for paper cuts a sheet off", () => {
+describe("a paper or plot style asked for", () => {
+  // Until 3.4.0 the plugin chose a paper from paperSize (by name and the sheet's way round) and set plotStyleTable.
+  // AutoCAD's PUBLISH uses each sheet's Page Setup, so both are refused, saying where to change them.
+  it("is refused before anything runs, pointing at Page Setup", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    // Seen live 2026-12-10: "ARCH_D" put upright plotter sheets (no size in their paper names) on sideways ARCH D.
-    expect(publisher).toContain("?? (layoutSizeMm.Width > 0 && layoutSizeMm.Height > 0 ? layoutSizeMm.Width >= layoutSizeMm.Height : true);");
-    expect(publisher).toContain("give paperSize as one full paper name (e.g. {byPaper[0].Key.Split(' ')[0]})");
-    // Fit is set whenever the paper isn't the sheet's size, asked for or not.
-    expect(publisher).toContain("ownSize ? null : DescribeFit(layoutSize, MediaSizeMm(paper))");
-    expect(publisher).toContain('if (fit != null && !fallback && !scale.FitToPaper && fit.Contains("cut off", StringComparison.Ordinal))');
+    const refusal = publisher.indexOf("paperSize and plotStyleTable can't override them");
+    expect(refusal).toBeGreaterThan(0);
+    expect(refusal).toBeLessThan(publisher.indexOf("await RunPublishCommandAsync(sheetList);"));
+    expect(publisher).toContain("change the layouts' Page Setup (with the user's OK)");
   });
 });

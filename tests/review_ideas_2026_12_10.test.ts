@@ -133,8 +133,8 @@ describe("second batch: shape quantities, view frames, exact region volumes, pub
   });
 
   it("publishing a PDF is a run that keeps nothing, so the AI's undo skips it", () => {
-    const sheets = plugin("PlanProductionCommands.cs");
-    expect(sheets.match(/CivilExecution\.MarkRunKeptNothing\(\);/g)?.length).toBe(2);
+    // Since 3.4.1 both publish actions go through PdfPublisher's one command run, which keeps nothing.
+    expect(plugin("PdfPublisher.cs")).toContain("CivilExecution.ExecuteKeepingNothingAsync<object?>(async () =>");
   });
 
   it("drops the two late-bound reads Civil 3D 2027 has no member for", () => {

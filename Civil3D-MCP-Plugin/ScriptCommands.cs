@@ -290,7 +290,7 @@ public static class ScriptCommands
   /// the command events say are running, without EXECUTEFUNCTION (the plugin's own command-context wrapper). Main
   /// thread only. Empty when the command finished.
   /// </summary>
-  private static List<string> StillRunningCommands()
+  internal static List<string> StillRunningCommands()
   {
     const string Wrapper = "EXECUTEFUNCTION";
     var names = new List<string>();

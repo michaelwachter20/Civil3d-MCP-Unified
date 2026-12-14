@@ -6,8 +6,10 @@
  *
  * A sheet set is a .dst file, handled by the plugin's SheetSetCom: `sheet_set_create` makes one, `sheet_set_list` finds
  * the ones beside the drawing, and `sheet_set_get_info`, `sheet_get_properties`, `sheet_add` and `sheet_set_export` take
- * its path as the name. `sheet_set_export` plots with the same engine as `sheet_publish_pdf`, which answers once the
- * file exists. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `sheet_set_title_block`,
+ * its path as the name. `sheet_set_export` publishes the same way as `sheet_publish_pdf`: AutoCAD's own batch plot
+ * (-PUBLISH) in the background, each sheet with its own Page Setup, no viewer opened (PdfPublisher.cs, since 3.4.1:
+ * the plugin's own plot engine crashed Civil 3D). It answers once the PDF is finished, or after about 100 s with
+ * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `sheet_set_title_block`,
  * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported`: Civil 3D has no API
  * for them, so the runtime refuses (CIVIL3D.API_ERROR, saying what to do) without asking approval or calling the plugin.
  *
@@ -202,13 +204,17 @@ const SheetViewSetScaleArgsSchema = z.object({
   scale: z.number().positive().describe(SCALE_NOTE),
 });
 
+/** Each sheet is published with its own Page Setup, so these are refused since 3.4.1 (kept so a caller hears why). */
+const PAGE_SETUP_ONLY = "Not supported: each sheet is published with its own Page Setup; giving this is refused.";
+
+/** Published from the drawing as saved on disk (background batch plot): unsaved changes aren't in the PDF. */
 const SheetPublishPdfArgsSchema = z.object({
   action: z.literal("sheet_publish_pdf"),
   layoutNames: z.array(z.string()).min(1),
   outputPath: z.string(),
   overwrite: z.boolean().optional(),
-  plotStyleTable: z.string().optional(),
-  paperSize: z.string().optional(),
+  plotStyleTable: z.string().optional().describe(PAGE_SETUP_ONLY),
+  paperSize: z.string().optional().describe(PAGE_SETUP_ONLY),
 });
 
 /** `sheetSetName` is the .dst path; every sheet to plot must be a layout of the active drawing. */
@@ -217,8 +223,8 @@ const SheetSetExportArgsSchema = z.object({
   sheetSetName: z.string(),
   outputPath: z.string(),
   overwrite: z.boolean().optional(),
-  plotStyleTable: z.string().optional(),
-  paperSize: z.string().optional(),
+  plotStyleTable: z.string().optional().describe(PAGE_SETUP_ONLY),
+  paperSize: z.string().optional().describe(PAGE_SETUP_ONLY),
 });
 
 /**
@@ -422,8 +428,8 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // The plugin checks the output path (FileBoundary: export roots, .pdf, no overwrite without `overwrite: true`),
-    // then plots. sheet_set_export plots the set's sheets the same way, but refuses (nothing published) when a sheet
-    // to plot is in another drawing or the set has none to plot.
+    // then runs AutoCAD's -PUBLISH in the background. sheet_set_export publishes the set's sheets the same way, but
+    // refuses (nothing published) when a sheet to plot is in another drawing or the set has none to plot.
     sheet_publish_pdf: {
       action: "sheet_publish_pdf",
       inputSchema: SheetPublishPdfArgsSchema,
@@ -647,7 +653,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_sheet_publish_pdf",
       displayName: "Civil 3D Sheet Publish PDF",
-      description: "Publishes one or more sheet layouts to a PDF file.",
+      description: "Publishes one or more sheet layouts to a PDF file with AutoCAD's batch plot, in the background, from the drawing as saved.",
       inputShape: {
         layoutNames: z.array(z.string()).min(1),
         outputPath: z.string(),

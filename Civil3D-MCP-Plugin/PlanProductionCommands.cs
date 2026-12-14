@@ -603,13 +603,14 @@ public static class PlanProductionCommands
   // -------------------------------------------------------------------------
 
   /// <summary>
-  /// publishSheetPdf: plots the active drawing's <c>layoutNames</c> (required, non-empty) to one PDF at
-  /// <c>outputPath</c> (required, .pdf, export roots; <c>overwrite</c> default false) with optional
-  /// <c>paperSize</c> and <c>plotStyleTable</c> (PdfPublisher). Runs as a write (the layouts must be made current) but
-  /// leaves no drawing change. Returns outputPath, sheetsPublished, layouts, sizeBytes and published. Throws
-  /// CIVIL3D.INVALID_INPUT for an empty list or Model, plus PdfPublisher's and FileBoundary's errors.
+  /// publishSheetPdf: publishes the active drawing's <c>layoutNames</c> (required, non-empty) to one PDF at
+  /// <c>outputPath</c> (required, .pdf, export roots; <c>overwrite</c> default false) with AutoCAD's PUBLISH in the
+  /// background, each sheet with its own Page Setup (PdfPublisher; <c>paperSize</c> / <c>plotStyleTable</c> are
+  /// refused). Leaves no drawing change. Returns outputPath, sheetsPublished, layouts, pages, sizeBytes, published
+  /// (false while the background job is still running: see note) and warnings. Throws CIVIL3D.INVALID_INPUT for an
+  /// empty list or Model, plus PdfPublisher's and FileBoundary's errors.
   /// </summary>
-  public static Task<object?> PublishSheetPdfAsync(JsonObject? parameters)
+  public static async Task<object?> PublishSheetPdfAsync(JsonObject? parameters)
   {
     var layoutNamesNode = parameters?["layoutNames"] as JsonArray;
     if (layoutNamesNode == null || layoutNamesNode.Count == 0)
@@ -623,23 +624,19 @@ public static class PlanProductionCommands
     var paperSize = PluginRuntime.GetOptionalString(parameters, "paperSize");
     var plotStyleTable = PluginRuntime.GetOptionalString(parameters, "plotStyleTable");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    // No write transaction: AutoCAD's PUBLISH plots without switching layouts (PdfPublisher says why that matters).
+    var pdf = await PdfPublisher.PublishAsync(layoutNames, outputPath, paperSize, plotStyleTable);
+    return new Dictionary<string, object?>
     {
-      // Plotting changes no drawing (the layouts are switched back, the page setups only copied): its undo step is a
-      // blank one, so the AI's undo must skip it rather than spend "undo the last change" on it (2026-12-10).
-      CivilExecution.MarkRunKeptNothing();
-      var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
-      return new Dictionary<string, object?>
-      {
-        ["outputPath"] = outputPath,
-        ["sheetsPublished"] = layoutNames.Count,
-        ["layouts"] = layoutNames,
-        ["pages"] = pdf.Pages,
-        ["sizeBytes"] = pdf.SizeBytes,
-        ["published"] = true,
-        ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
-      };
-    });
+      ["outputPath"] = outputPath,
+      ["sheetsPublished"] = layoutNames.Count,
+      ["layouts"] = layoutNames,
+      ["pages"] = pdf.Pages,
+      ["sizeBytes"] = pdf.SizeBytes,
+      ["published"] = pdf.Finished,
+      ["note"] = pdf.Note,
+      ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -655,7 +652,7 @@ public static class PlanProductionCommands
   /// sheetsSkipped, layouts, sizeBytes and exported. Throws CIVIL3D.INVALID_INPUT for a set with nothing to plot or
   /// with sheets in other drawings, plus PdfPublisher's and FileBoundary's errors.
   /// </summary>
-  public static Task<object?> ExportSheetSetAsync(JsonObject? parameters)
+  public static async Task<object?> ExportSheetSetAsync(JsonObject? parameters)
   {
     var sheetSetPath = SheetSetFile(PluginRuntime.GetRequiredString(parameters, "sheetSetName"));
     var outputPath = FileBoundary.ResolveExportPath(
@@ -665,7 +662,7 @@ public static class PlanProductionCommands
     var paperSize = PluginRuntime.GetOptionalString(parameters, "paperSize");
     var plotStyleTable = PluginRuntime.GetOptionalString(parameters, "plotStyleTable");
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    var (sheetCount, layoutNames) = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
     {
       var sheets = SheetSetCom.Sheets(sheetSetPath);
       var plotted = sheets.Where(sheet => !sheet.DoNotPlot).ToList();
@@ -682,22 +679,24 @@ public static class PlanProductionCommands
           + string.Join(", ", elsewhere.Select(sheet => $"{sheet.Name} ({Path.GetFileName(sheet.Drawing)})")) + ".");
       }
 
-      var layoutNames = plotted.Select(sheet => sheet.Layout!).ToList();
-      CivilExecution.MarkRunKeptNothing(); // as in publishSheetPdf: plotting keeps no change
-      var pdf = PdfPublisher.Publish(doc, transaction, layoutNames, outputPath, paperSize, plotStyleTable);
-      return new Dictionary<string, object?>
-      {
-        ["sheetSetName"] = sheetSetPath,
-        ["outputPath"] = outputPath,
-        ["sheetsExported"] = layoutNames.Count,
-        ["sheetsSkipped"] = sheets.Count - layoutNames.Count,
-        ["layouts"] = layoutNames,
-        ["pages"] = pdf.Pages,
-        ["sizeBytes"] = pdf.SizeBytes,
-        ["exported"] = true,
-        ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
-      };
+      return (sheets.Count, plotted.Select(sheet => sheet.Layout!).ToList());
     });
+
+    // Published as publishSheetPdf does (AutoCAD's PUBLISH in the background, no write transaction).
+    var pdf = await PdfPublisher.PublishAsync(layoutNames, outputPath, paperSize, plotStyleTable);
+    return new Dictionary<string, object?>
+    {
+      ["sheetSetName"] = sheetSetPath,
+      ["outputPath"] = outputPath,
+      ["sheetsExported"] = layoutNames.Count,
+      ["sheetsSkipped"] = sheetCount - layoutNames.Count,
+      ["layouts"] = layoutNames,
+      ["pages"] = pdf.Pages,
+      ["sizeBytes"] = pdf.SizeBytes,
+      ["exported"] = pdf.Finished,
+      ["note"] = pdf.Note,
+      ["warnings"] = pdf.Warnings.Count > 0 ? pdf.Warnings : null,
+    };
   }
 
   // =========================================================================

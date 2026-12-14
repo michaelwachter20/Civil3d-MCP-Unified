@@ -1,7 +1,7 @@
 // Guards the fixes from the review of LuiccianDev/autocad-mcp (Apache-2.0; ideas taken, no code copied):
-// - PDF publishing checks every layout, the plot style and the output folder before the plot starts (a misspelled
-//   layout further down the list failed halfway, an unknown plot style gave a raw engine error), and picks a paper by
-//   the layout's orientation when part of a name matches several ("ANSI_D" took the first, maybe portrait);
+// - PDF publishing checks every layout and the output folder before the plot starts (a misspelled layout further down
+//   the list failed halfway); the plot style and paper matching went with the plot engine in 3.4.1 (AutoCAD's PUBLISH
+//   uses each sheet's Page Setup);
 // - Save As and a new sheet set file refuse a folder that doesn't exist instead of failing in Civil 3D;
 // - the approval fingerprint counts the user's own edits (getDrawingInfo's userEdits), so an edit that adds or removes
 //   nothing no longer leaves an approval valid (seen live 2026-12-04: a viewport scale change kept the fingerprint).
@@ -16,22 +16,15 @@ const plugin = (file: string) => readFileSync(join(import.meta.dirname, "..", "C
 describe("PDF publishing checks everything before it plots", () => {
   const publisher = plugin("PdfPublisher.cs");
 
-  it("checks the folder, every layout and the plot style before the publish engine starts", () => {
+  // Since 3.4.1 AutoCAD's PUBLISH plots each sheet with its own Page Setup, so there is no plot style or paper to
+  // match any more (both are refused); the folder and every layout are still checked before anything runs.
+  it("checks the folder and every layout before the batch plot starts", () => {
     const checks = publisher.indexOf("FileBoundary.RequireExistingFolder(outputPath);");
-    const layouts = publisher.indexOf("foreach (var name in layoutNames) RequirePlottableLayout(LayoutManager.Current, name);");
-    const style = publisher.indexOf("plotStyleTable = MatchPlotStyle(plotStyleTable);");
-    const engine = publisher.indexOf("PlotFactory.CreatePublishEngine()");
+    const layouts = publisher.indexOf("RequirePlottableLayout(LayoutManager.Current, name)");
+    const command = publisher.indexOf("await RunPublishCommandAsync(sheetList);");
     expect(checks).toBeGreaterThan(0);
     expect(layouts).toBeGreaterThan(checks);
-    expect(style).toBeGreaterThan(layouts);
-    expect(engine).toBeGreaterThan(style);
-    expect(publisher).toContain('throw LookupUtils.NotFound("Plot style table", plotStyleTable, tables);');
-  });
-
-  it("takes an exact paper name first, else the match with the layout's orientation", () => {
-    expect(publisher).toContain("var exact = media.FirstOrDefault(name => string.Equals(name, paperSize.Trim(), StringComparison.OrdinalIgnoreCase));");
-    expect(publisher).toContain("return (matches.FirstOrDefault(name => IsLandscape(name) == landscape) ?? matches[0], false);");
-    expect(publisher).not.toContain("return media.FirstOrDefault(name => name.Contains(paperSize, StringComparison.OrdinalIgnoreCase))");
+    expect(command).toBeGreaterThan(layouts);
   });
 });
 
