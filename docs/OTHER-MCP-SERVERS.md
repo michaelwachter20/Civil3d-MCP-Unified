@@ -25,7 +25,8 @@ approves, test, commit, then delete the clone.
   - API lookup from Roslyn symbols (`ScriptApiLookup.cs`, `civil3d_script action=api`)
   - change list of a write (`ScriptChangeList.cs`), `preview: true`
   - pictures of the drawing for the AI (`ViewImageCommands.cs`, `civil3d_drawing action=view_image`)
-  - putting DBMOD back after requests that keep nothing (`ModifiedMarkGuard`, `acdbSetDbmod`)
+  - putting DBMOD back after requests that keep nothing (`ModifiedMarkGuard`; their native `acdbSetDbmod` lookup at
+    first, AutoCAD's managed `Autodesk.AutoCAD.Internal.Utils.SetDbmod` since 3.3.0)
   - the per-session key idea, grown into our own sessions + optional password design (c09cf0a, 4d10c96)
 - **Not taken:** the write journal (our plugin log covers it), plugin-side idempotency keys (our single-use approval
   tokens cover it), the modal-command route into Civil 3D (a different way to the same goal; risky to switch),
