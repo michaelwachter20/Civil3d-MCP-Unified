@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`civil3d_drawing action=view_image` with `area=window` no longer comes back blank on the model tab:** the plot
+  reads a window in the view's display coordinates, which differ from the drawing's by the view's target point as
+  well as its twist. Only the twist was handled (and refused), so in a drawing whose view target sat far from 0,0 every
+  window pictured empty ground (seen live 2026-12-18: target about 745607,772970, a white page every time). The window
+  is now converted through the view's target, direction and twist before plotting; a twisted view is pictured as the
+  box around the window instead of being refused. Confirmed live by passing the converted window by hand.
+
 ## v3.4.1 — 2026-12-14
 
 - **PDF publishing now uses AutoCAD's own batch plot, in the background:** `civil3d_plan_production

@@ -336,9 +336,18 @@ describe("the AI can look at the drawing", () => {
 
   it("picks the picture size that gives the area the most pixels and crops the blank page (a landscape view got a portrait picture, and a 3:1 window a mostly empty page, live)", () => {
     const code = plugin("ViewImageCommands.cs");
-    expect(code).toContain("AreaAspect(document, database, area, window)");
+    expect(code).toContain("AreaAspect(document, database, area, plotWindow)");
     expect(code).toContain("OrderByDescending(size => Math.Round(UsedPixels(size.Width, size.Height, ratio)))");
     expect(code).toContain("var bytes = CropToArea(File.ReadAllBytes(path), aspect);");
+  });
+
+  it("converts a model-tab window to the view's display coordinates (target and twist), so a far-off view target doesn't picture empty ground (a white page every time, live)", () => {
+    const code = plugin("ViewImageCommands.cs");
+    expect(code).toContain("var plotWindow = window is Extents2d requested && layout.ModelType ? ToDisplayBox(document, requested) : window;");
+    expect(code).toContain("validator.SetPlotWindowArea(settings, box);");
+    expect(code).toMatch(/if \(plotWindow is Extents2d box\)/);
+    expect(code).toContain("Matrix3d.Displacement(target - Point3d.Origin)");
+    expect(code).not.toContain("can't be pictured reliably");
   });
 });
 

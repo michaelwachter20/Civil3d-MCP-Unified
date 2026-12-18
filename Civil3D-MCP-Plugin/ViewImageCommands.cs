@@ -31,8 +31,10 @@ public static class ViewImageCommands
   /// 1600: the image's longer side at most) and <c>plotStyleTable</c> (optional .ctb/.stb). Returns the image (as
   /// <c>mcpImages</c>, which the MCP server turns into an image block) and its size, media and area. Throws
   /// CIVIL3D.HOST_BUSY while another plot runs, CIVIL3D.INVALID_INPUT for bad arguments, CIVIL3D.API_ERROR when the
-  /// device is missing or writes nothing, CIVIL3D.INVALID_INPUT when the picture would be over 4 MB or a window is asked
-  /// for in a twisted view. The extents picture isn't cropped to the extents' shape (their stored size can be stale).
+  /// device is missing or writes nothing, CIVIL3D.INVALID_INPUT when the picture would be over 4 MB. On the model tab a
+  /// window is converted to the view's display coordinates first (target and twist); in a twisted view the picture
+  /// covers the box around the window. The extents picture isn't cropped to the extents' shape (their stored size can
+  /// be stale).
   /// </summary>
   public static Task<object?> GetViewImageAsync(JsonObject? parameters)
   {
@@ -78,22 +80,20 @@ public static class ViewImageCommands
       validator.SetPlotConfigurationName(settings, Device, null);
       validator.RefreshLists(settings);
 
-      // 2026-12-03 review: in a twisted view the plot reads the window in the view's own (display) coordinates, not the
-      // drawing's, so a window in drawing units pictured somewhere else. Refused rather than guessed.
-      if (window != null && CurrentViewTwist(document) is { } twist && Math.Abs(twist) > 1e-9)
-      {
-        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-          $"The current view is twisted ({twist * 180 / Math.PI:0.##} degrees), so a window in drawing coordinates can't be pictured reliably. Use area=display after zooming to the place (or ask the user to set the view twist to 0).");
-      }
+      // The model tab's plot reads the window in the current view's display coordinates (DCS), not the drawing's: they
+      // differ by the view's target point as well as its twist. Only the twist used to be checked, so in a drawing whose
+      // view target sat far from 0,0 every window pictured empty ground and came back blank (seen live 2026-12-18, target
+      // about 745607,772970). The window is converted here; a twisted view gets the display box around it.
+      var plotWindow = window is Extents2d requested && layout.ModelType ? ToDisplayBox(document, requested) : window;
 
-      var (pageAspect, aspectExact) = AreaAspect(document, database, area, window);
+      var (pageAspect, aspectExact) = AreaAspect(document, database, area, plotWindow);
       var (media, width, height) = ChooseMedia(validator.GetCanonicalMediaNameList(settings).Cast<string>(), maxPixels, pageAspect);
       // Cropped only to a shape known exactly (a window, the view on screen): the drawing's stored extents can be stale
       // (EXTMIN/EXTMAX change only on a regen) or in the wrong space, and a crop to a wrong shape cut part of the
       // picture away (2026-12-03 review). A null aspect leaves the picture uncropped.
       var aspect = aspectExact ? pageAspect : null;
       validator.SetPlotConfigurationName(settings, Device, media);
-      if (window is Extents2d box)
+      if (plotWindow is Extents2d box)
       {
         validator.SetPlotWindowArea(settings, box);
         validator.SetPlotType(settings, Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
@@ -218,18 +218,40 @@ public static class ViewImageCommands
     }
   }
 
-  /// <summary>The current view's twist in radians, or null when it can't be read.</summary>
-  private static double? CurrentViewTwist(Autodesk.AutoCAD.ApplicationServices.Document document)
+  /// <summary>
+  /// The window (drawing coordinates) as a box in the current view's display coordinates, which is what a model tab's
+  /// plot window is read in: the four corners go through world-to-display (view target, direction and twist, as in
+  /// ViewFollower) and the box around them is returned. With no twist that is the same window, only moved; with a twist
+  /// it is a little larger than asked for.
+  /// </summary>
+  private static Extents2d ToDisplayBox(Autodesk.AutoCAD.ApplicationServices.Document document, Extents2d window)
   {
-    try
+    using var view = document.Editor.GetCurrentView();
+    var worldToDisplay = DisplayToWorld(view.ViewTwist, view.ViewDirection, view.Target).Inverse();
+    return DisplayBox(worldToDisplay, window);
+  }
+
+  /// <summary>The display-to-world matrix of a view with this twist (radians), direction and target.</summary>
+  internal static Matrix3d DisplayToWorld(double twist, Vector3d direction, Point3d target) =>
+    Matrix3d.Rotation(-twist, direction, target) *
+    Matrix3d.Displacement(target - Point3d.Origin) *
+    Matrix3d.PlaneToWorld(direction);
+
+  /// <summary>The 2D box around the window's four corners (at elevation 0) after <paramref name="worldToDisplay"/>.</summary>
+  internal static Extents2d DisplayBox(Matrix3d worldToDisplay, Extents2d window)
+  {
+    double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+    foreach (var x in new[] { window.MinPoint.X, window.MaxPoint.X })
+    foreach (var y in new[] { window.MinPoint.Y, window.MaxPoint.Y })
     {
-      using var view = document.Editor.GetCurrentView();
-      return view.ViewTwist;
+      var point = new Point3d(x, y, 0).TransformBy(worldToDisplay);
+      minX = Math.Min(minX, point.X);
+      minY = Math.Min(minY, point.Y);
+      maxX = Math.Max(maxX, point.X);
+      maxY = Math.Max(maxY, point.Y);
     }
-    catch (Exception)
-    {
-      return null;
-    }
+
+    return new Extents2d(new Point2d(minX, minY), new Point2d(maxX, maxY));
   }
 
   /// <summary>
