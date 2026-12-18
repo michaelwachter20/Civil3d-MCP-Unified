@@ -1,9 +1,9 @@
 <Project>
   <!-- Generated from package.json by scripts/sync-version.mjs. -->
   <PropertyGroup>
-    <Version>3.4.1</Version>
-    <AssemblyVersion>3.4.1.0</AssemblyVersion>
-    <FileVersion>3.4.1.0</FileVersion>
-    <InformationalVersion>3.4.1</InformationalVersion>
+    <Version>3.4.2</Version>
+    <AssemblyVersion>3.4.2.0</AssemblyVersion>
+    <FileVersion>3.4.2.0</FileVersion>
+    <InformationalVersion>3.4.2</InformationalVersion>
   </PropertyGroup>
 </Project>

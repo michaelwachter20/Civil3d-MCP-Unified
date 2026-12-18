@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.4.2 — 2026-12-18
 
 - **`civil3d_drawing action=view_image` with `area=window` no longer comes back blank on the model tab:** the plot
   reads a window in the view's display coordinates, which differ from the drawing's by the view's target point as
