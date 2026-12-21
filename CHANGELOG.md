@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.4.3 — 2026-12-21
 
 - **Claude Desktop loads `civil3d_section`, `civil3d_parcel` and their aliases again** (GitHub issue 5): their
   `[x, y]` points (`insertionPoint`, parcel `points`) were declared as tuples, which became the old draft-07 schema
