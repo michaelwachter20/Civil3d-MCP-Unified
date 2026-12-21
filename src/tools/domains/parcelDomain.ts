@@ -18,6 +18,10 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
 
 const GenericParcelResponseSchema = z.object({}).passthrough();
 
+// An [x, y] vertex as an array of exactly two numbers, not z.tuple: a tuple becomes draft-07 "items": [...], which
+// clients that check tool schemas against JSON Schema 2020-12 (Claude Desktop) refuse, dropping the whole tool.
+const XY_POINT = z.array(z.number()).length(2).describe("[x, y] in drawing units");
+
 const ParcelSiteSchema = z.object({
   name: z.string().optional(),
   handle: z.string().optional(),
@@ -76,7 +80,7 @@ const canonicalParcelInputShape = {
   parcelName: z.string().optional(),
   name: z.string().optional(),
   sourceHandle: z.string().optional(),
-  points: z.array(z.tuple([z.number(), z.number()])).optional(),
+  points: z.array(XY_POINT).optional(),
   style: z.string().optional(),
   areaLabelStyle: z.string().optional(),
   newName: z.string().optional(),
@@ -122,7 +126,7 @@ const ParcelCreateArgsSchema = z.object({
   siteName: z.string(),
   name: z.string().optional(),
   sourceHandle: z.string().optional(),
-  points: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
+  points: z.array(XY_POINT).min(3).optional(),
   style: z.string().optional(),
   areaLabelStyle: z.string().optional(),
 });
@@ -361,7 +365,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
         siteName: z.string(),
         name: z.string().optional(),
         sourceHandle: z.string().optional(),
-        points: z.array(z.tuple([z.number(), z.number()])).min(3).optional(),
+        points: z.array(XY_POINT).min(3).optional(),
         style: z.string().optional(),
         areaLabelStyle: z.string().optional(),
       },

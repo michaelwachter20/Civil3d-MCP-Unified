@@ -99,6 +99,10 @@ const GROUP_PLOT_STYLE_NOTE = "Name of an existing group plot style: it sets how
 const VIEW_LEFT_OFFSET_NOTE ="view_create: left end of the offset range, SIGNED (left of the alignment is negative: -30 for 30 left; unlike leftWidth, which is a positive distance). Give it with rightOffset and less than it.";
 const VIEW_RIGHT_OFFSET_NOTE = "view_create: right end of the offset range, signed (right of the alignment is positive). Give it with leftOffset and greater than it.";
 
+// An [x, y] point as an array of exactly two numbers, not z.tuple: a tuple becomes draft-07 "items": [...], which
+// clients that check tool schemas against JSON Schema 2020-12 (Claude Desktop) refuse, dropping the whole tool.
+const XY_POINT = z.array(z.number()).length(2).describe("[x, y] in drawing units");
+
 /**
  * Section views for every sample line of the group, placed from `insertionPoint` [x, y] in model space. Style and
  * band set are names (the drawing's defaults when left out); the offsets and station range narrow what the views
@@ -110,7 +114,7 @@ const SectionViewCreateArgsSchema = z.object({
   action: z.literal("view_create"),
   alignmentName: z.string(),
   sampleLineGroupName: z.string(),
-  insertionPoint: z.tuple([z.number(), z.number()]),
+  insertionPoint: XY_POINT,
   style: z.string().optional(),
   bandSetStyle: z.string().optional(),
   leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
@@ -151,7 +155,7 @@ const SectionViewGroupCreateArgsSchema = z.object({
   action: z.literal("view_group_create"),
   alignmentName: z.string(),
   sampleLineGroupName: z.string(),
-  insertionPoint: z.tuple([z.number(), z.number()]),
+  insertionPoint: XY_POINT,
   style: z.string().optional(),
   plotStyle: z.string().optional().describe(GROUP_PLOT_STYLE_NOTE),
 });
@@ -199,7 +203,7 @@ const canonicalSectionInputShape = {
   leftWidth: z.number().optional(),
   rightWidth: z.number().optional(),
   surfaces: z.array(z.string()).optional(),
-  insertionPoint: z.tuple([z.number(), z.number()]).optional(),
+  insertionPoint: XY_POINT.optional(),
   style: z.string().optional(),
   bandSetStyle: z.string().optional(),
   leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
@@ -412,7 +416,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         alignmentName: z.string(),
         sampleLineGroupName: z.string(),
-        insertionPoint: z.tuple([z.number(), z.number()]),
+        insertionPoint: XY_POINT,
         style: z.string().optional(),
         bandSetStyle: z.string().optional(),
         leftOffset: z.number().optional().describe(VIEW_LEFT_OFFSET_NOTE),
@@ -488,7 +492,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         alignmentName: z.string(),
         sampleLineGroupName: z.string(),
-        insertionPoint: z.tuple([z.number(), z.number()]),
+        insertionPoint: XY_POINT,
         style: z.string().optional(),
         plotStyle: z.string().optional(),
       },

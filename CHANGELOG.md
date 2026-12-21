@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Claude Desktop loads `civil3d_section`, `civil3d_parcel` and their aliases again** (GitHub issue 5): their
+  `[x, y]` points (`insertionPoint`, parcel `points`) were declared as tuples, which became the old draft-07 schema
+  form `"items": [...]`. Claude Desktop checks tool schemas against JSON Schema 2020-12 and dropped every tool with it:
+  `civil3d_section`, `civil3d_section_view_create`, `civil3d_section_view_group_create`, `civil3d_parcel` and
+  `civil3d_parcel_create`. The points are now arrays of exactly two numbers; calls look the same as before. A new test
+  lists every tool, aliases included, and fails on any draft-07 tuple form.
+
 ## v3.4.2 — 2026-12-18
 
 - **`civil3d_drawing action=view_image` with `area=window` no longer comes back blank on the model tab:** the plot
