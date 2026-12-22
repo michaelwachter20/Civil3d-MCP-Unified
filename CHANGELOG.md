@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.4.5 — 2026-12-22
+
+A small security update. No new tools.
+
+- **Security:** `parse5`, the package that reads the Autodesk help pages for `civil3d_help`, is now 8.1.1, which fixes
+  a published advisory (GHSA-wp8c-jm64-5g84): a page with certain broken characters could make it throw an error. The
+  tool only reads the help files installed with Civil 3D, so the risk was low.
+
 ## v3.4.4 — 2026-12-22
 
 A full audit of the code, documentation and performance (2026-12-22). No new tools. Most of the changes that need
