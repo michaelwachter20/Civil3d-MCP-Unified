@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.4.4 — 2026-12-22
 
 A full audit of the code, documentation and performance (2026-12-22). No new tools. Checked offline only: the changes
 that need a drawing haven't been run in Civil 3D yet.
