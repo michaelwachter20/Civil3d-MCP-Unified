@@ -636,7 +636,8 @@ public static class PlanProductionCommands
     return new Dictionary<string, object?>
     {
       ["outputPath"] = outputPath,
-      ["sheetsPublished"] = layoutNames.Count,
+      // The pages really in the PDF: it said 2 for a PDF with 1 page, next to a warning that one was missing (seen live 2026-12-22).
+      ["sheetsPublished"] = pdf.PdfPageCount ?? layoutNames.Count,
       ["layouts"] = layoutNames,
       ["pages"] = pdf.Pages,
       ["sizeBytes"] = pdf.SizeBytes,

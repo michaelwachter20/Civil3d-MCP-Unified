@@ -157,7 +157,10 @@ internal static class ScriptSymbolCheck
         var member = symbol is INamedTypeSymbol ? string.Empty : symbol!.Name;
         RefusePluginInternals(definition, typeName, name);
         Refuse(Always, typeName, member, name, "is blocked because it can freeze Civil 3D");
-        Refuse(ScriptSandbox.HostProtectionEnabled ? HostProtection : Array.Empty<Rule>(), typeName, member, name, "is blocked by the script sandbox");
+        // x.GetType().Name only reads a type's name, but the compiler resolves Name to reflection's MemberInfo, so the
+        // reflection rule refused it, in four of the shipped skills too (seen live 2026-12-22). Nothing else there is let by.
+        var readsTypeName = typeName == "System." + "Reflection.MemberInfo" && member == "Name";
+        Refuse(ScriptSandbox.HostProtectionEnabled && !readsTypeName ? HostProtection : Array.Empty<Rule>(), typeName, member, name, "is blocked by the script sandbox");
         if (!writeMode)
         {
           Refuse(ReadOnly, typeName, member, name, "is not allowed in a query or a preview, which must keep nothing; use civil3d_execute (approval-gated) instead");

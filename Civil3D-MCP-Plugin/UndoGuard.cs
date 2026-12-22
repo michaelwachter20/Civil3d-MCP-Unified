@@ -331,9 +331,12 @@ internal static class UndoGuard
 
     if (changes > edits)
     {
+      var before = state.Steps.LastOrDefault(step => step.RanCommands) is { } ranCommands
+        ? $"{ranCommands.Method}, which ran AutoCAD commands whose undo effect isn't known"
+        : state.EndedBy;
       throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
         $"Only {edits} of the AI's changes can be undone safely here" +
-        (state.EndedBy != null ? $" (before them came {state.EndedBy})" : string.Empty) + ". Nothing was undone.");
+        (before != null ? $" (before them came {before})" : string.Empty) + ". Nothing was undone.");
     }
 
     var groups = 0;

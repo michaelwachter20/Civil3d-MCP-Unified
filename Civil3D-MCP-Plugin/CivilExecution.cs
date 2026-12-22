@@ -577,7 +577,8 @@ public static class CivilExecution
   /// For a read that has to make a temporary object: a TIN volume surface is the only way to get exact volumes, and
   /// Civil 3D refuses to create one without a document lock ("Fail to create a surface"). Runs like a write, under the
   /// lock, but the transaction is never committed, so the object is gone and the view stays put. The lock leaves one
-  /// blank undo step.
+  /// blank undo step. Rolling the transaction back marks the drawing modified (seen live 2026-12-22: a saved drawing
+  /// read as unsaved after a volume and a clearance check), so the mark is put back afterwards, also after a failure.
   /// </summary>
   public static Task<T> MeasureAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action)
   {
@@ -586,8 +587,17 @@ public static class CivilExecution
       MarkRunKeptNothing();
       var (doc, civilDoc) = GetVerifiedActiveDocuments();
       using var documentLock = doc.LockDocument();
-      using var transaction = doc.Database.TransactionManager.StartTransaction();
-      return Task.FromResult(action(doc, civilDoc, doc.Database, transaction));
+      var markGuard = ModifiedMarkGuard.Remember(doc.Database);
+      try
+      {
+        // Closed before the mark is put back: it is the rollback that raises it.
+        using var transaction = doc.Database.TransactionManager.StartTransaction();
+        return Task.FromResult(action(doc, civilDoc, doc.Database, transaction));
+      }
+      finally
+      {
+        markGuard.RestoreIfNothingKept();
+      }
     }
 
     return ExecuteInCommandContextAsync(Run);

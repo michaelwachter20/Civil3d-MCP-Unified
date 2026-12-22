@@ -18,6 +18,7 @@ vi.mock("../src/utils/ConnectionManager.js", () => ({
 }));
 
 import { routeIntent } from "../src/orchestration/IntentRouter.js";
+import { executeCivil3DOrchestrate } from "../src/tools/civil3d_orchestrate.js";
 import { TOOL_CATALOG } from "../src/orchestration/ToolCatalog.js";
 import { PIPE_DOMAIN_DEFINITION } from "../src/tools/domains/pipeDomain.js";
 import { PROFILE_DOMAIN_DEFINITION } from "../src/tools/domains/profileDomain.js";
@@ -132,6 +133,32 @@ describe("civil3d_orchestrate", () => {
       return shape ? entry.requiredFields.filter((field) => !(field in shape)).map((field) => `${entry.toolName} ${entry.action}: ${field}`) : [];
     });
     expect(wrong).toEqual([]);
+  });
+
+  it("runs nothing when nothing in the request matched a tool", async () => {
+    const sent: string[] = [];
+    fake.send = async (method) => { sent.push(method); return {}; };
+    const answer = await executeCivil3DOrchestrate({ request: "check k values", execute: true });
+    expect(answer.status).toBe("needs_input");
+    expect(answer.canExecute).toBe(false);
+    expect(sent).toEqual([]);
+  });
+});
+
+// Found live on 2026-12-22; the plugin can't run here, so these keep the fixes from being taken out unnoticed.
+describe("found while testing in Civil 3D", () => {
+  const plugin = (file: string) => readFileSync(join(process.cwd(), "Civil3D-MCP-Plugin", file), "utf8");
+
+  it("a measurement puts the drawing's unsaved mark back, after its transaction is closed", () => {
+    const code = plugin("CivilExecution.cs");
+    const measure = code.slice(code.indexOf("Task<T> MeasureAsync<T>"), code.indexOf("Task<T> WithDocumentLockAsync<T>"));
+    expect(measure).toMatch(/ModifiedMarkGuard\.Remember[\s\S]*try\s*\{[\s\S]*using var transaction[\s\S]*\}\s*finally\s*\{\s*markGuard\.RestoreIfNothingKept\(\);/);
+  });
+
+  it("a script may read a type's name and nothing else of reflection", () => {
+    const check = plugin("ScriptSymbolCheck.cs");
+    expect(check).toContain('typeName == "System." + "Reflection.MemberInfo" && member == "Name"');
+    expect(check).toContain('new("System." + "Reflection.", null, "reflection or dynamic loading")');
   });
 });
 

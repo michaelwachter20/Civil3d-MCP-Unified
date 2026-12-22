@@ -39,8 +39,9 @@ internal static class PdfPublisher
   private static readonly TimeSpan FinishWait = TimeSpan.FromSeconds(100);
 
   /// <summary>What a publish wrote: the PDF's size, each page (layout, paper, plot scale, size in the PDF), warnings,
-  /// whether the background job finished within <see cref="FinishWait"/>, and a note when it hadn't.</summary>
-  public sealed record Result(long SizeBytes, List<Dictionary<string, object?>> Pages, List<string> Warnings, bool Finished, string? Note);
+  /// whether the background job finished within <see cref="FinishWait"/>, a note when it hadn't, and how many pages the
+  /// finished PDF really has (null when they can't be counted, or while it is still being written).</summary>
+  public sealed record Result(long SizeBytes, List<Dictionary<string, object?>> Pages, List<string> Warnings, bool Finished, string? Note, int? PdfPageCount = null);
 
   /// <summary>One sheet to publish, read from its layout: the name as the drawing spells it, its paper and size (mm)
   /// and its plot scale.</summary>
@@ -357,7 +358,7 @@ internal static class PdfPublisher
       }
     }
 
-    return new Result(new FileInfo(outputPath).Length, pages, warnings, true, null);
+    return new Result(new FileInfo(outputPath).Length, pages, warnings, true, null, pdfPages?.Count);
   }
 
   /// <summary>A layout's plot scale from its Page Setup: Fit to paper, or paper units per drawing unit (1 is 1:1).</summary>

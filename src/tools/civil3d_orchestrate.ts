@@ -482,7 +482,7 @@ export async function executeToolCallViaOrchestrator(
  * action, the confidence, the parameters (and which came from the selection), advice, the plan and the missing
  * fields; a direct (toolName) call also returns `toolArguments`, exactly what is sent to the tool, so an approval can
  * be requested for those. Status: "planned" / "planned_needs_input" without `execute`; with it, "needs_input"
- * (nothing run) or "executed" with the tool's result.
+ * (nothing run: a field is missing, or nothing in the request matched a tool) or "executed" with the tool's result.
  */
 export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
   const args = Civil3DOrchestrateInputSchema.parse(rawArgs);
@@ -547,6 +547,12 @@ export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
       response.status = "needs_input";
       response.message = `Missing required fields: ${missingFields.join(", ")}`;
       response.clarificationQuestions = workflowPlan.clarificationQuestions;
+    } else if (routed.confidence === 0) {
+      // Nothing in the request matched, and the router still returns its first route: "check k values" ran drawing info
+      // and answered "executed" (seen live 2026-12-22).
+      response.status = "needs_input";
+      response.canExecute = false;
+      response.message = "Nothing in the request matched a tool, so nothing was run. Find the tool with civil3d_tools action=search, or pass toolName and toolAction.";
     } else {
       response.status = "executed";
       const result = toolArguments

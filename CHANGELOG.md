@@ -2,8 +2,9 @@
 
 ## v3.4.4 — 2026-12-22
 
-A full audit of the code, documentation and performance (2026-12-22). No new tools. Checked offline only: the changes
-that need a drawing haven't been run in Civil 3D yet.
+A full audit of the code, documentation and performance (2026-12-22). No new tools. Most of the changes that need
+a drawing were run on a test drawing in Civil 3D 2027; the shortcut sync, the section view and annotation clash skills
+and the layer check with referenced drawings were checked offline only.
 
 **Wrong answers fixed**
 
@@ -41,6 +42,17 @@ that need a drawing haven't been run in Civil 3D yet.
   before it is sent, with what to do. A call that failed its own argument check no longer reads "outcome unknown".
 - Lessons and skills may cite web addresses (they were refused as network paths). Drawing names with a dot ("Grading
   2.5 ft") are found. The topics listed as related to a help topic can be opened.
+
+**Found while testing in Civil 3D**
+
+- **A saved drawing stays saved:** a volume, clearance, quantity or stage-storage check left the drawing marked as having
+  unsaved changes, though nothing changed. The mark is now put back.
+- **Scripts may read a type's name** (`x.GetType().Name`): the script sandbox refused it as reflection, so four shipped skills
+  couldn't run (`select_objects`, `change_surface_boundary_type`, `compare_to_goby`, `convert_drawing_from_goby`). The
+  rest of reflection stays blocked.
+- `sheet_publish_pdf` answers `sheetsPublished` with the pages really in the PDF, not the number asked for.
+- `civil3d_orchestrate` with `execute` runs nothing when nothing in the request matched a tool (it ran drawing info).
+- An undo that can take back only some of the changes says when an AutoCAD command (such as a PDF publish) is why.
 
 **Speed**
 
