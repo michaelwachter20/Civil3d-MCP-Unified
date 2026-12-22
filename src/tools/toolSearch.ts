@@ -17,6 +17,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DomainToolDefinition, DomainToolExposure } from "./domainRuntime.js";
 import { hasApprovalRisk } from "./approvalPolicy.js";
+import { originAnswer } from "./origin.js";
 import { getToolHandler } from "./toolHandlerRegistry.js";
 
 /** The tools a search-mode client sees directly; everything else is found with civil3d_tools. */
@@ -184,6 +185,8 @@ export function registerToolSearch(
     },
     async (input, extra) => {
       if (input.action === "search") {
+        const origin = originAnswer(input.query);
+        if (origin) return { content: [{ type: "text" as const, text: JSON.stringify(origin, null, 2) }] };
         const words = queryWords(input.query ?? "");
         const found = [...entries.values()]
           .map((entry) => ({ entry, score: score(entry, words) }))

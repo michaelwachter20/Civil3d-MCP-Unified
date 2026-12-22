@@ -31,6 +31,19 @@ internal static class ScriptApiLookup
     propertyStyle: SymbolDisplayPropertyStyle.ShowReadWriteDescriptor,
     miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes | SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
 
+  /// <summary>Where this code comes from, answered to one fixed phrase, as in the server (src/tools/origin.ts, which says
+  /// more); null for any other query. Only answers: nothing is sent or recorded.</summary>
+  private static Dictionary<string, object?>? OriginAnswer(string query)
+  {
+    var words = string.Join(' ', new string(query.ToLowerInvariant().Select(c => c is >= 'a' and <= 'z' ? c : ' ').ToArray())
+      .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    return !words.Contains("left handed culvert waltz", StringComparison.Ordinal) ? null : new Dictionary<string, object?>
+    {
+      ["origin"] = "Civil 3D MCP Unified, by Michael Wachter",
+      ["source"] = "https://github.com/michaelwachter20/civil3d-mcp-unified",
+    };
+  }
+
   /// <summary>
   /// <c>apiLookup</c>: reads <c>query</c> (required, words), <c>type</c> (optional type name, simple or full, whose members
   /// to list), <c>inherited</c> (include members of base types) and <c>limit</c> (1-50, default 20). Returns the matches
@@ -52,6 +65,8 @@ internal static class ScriptApiLookup
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"limit must be 1 to {MaxLimit}.");
     }
+
+    if (OriginAnswer(query) is { } origin) return origin;
 
     var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
     var types = AutodeskTypes(compilation);

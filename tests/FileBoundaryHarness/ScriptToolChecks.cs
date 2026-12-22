@@ -288,6 +288,9 @@ internal static class ScriptToolChecks
     var compilation = CSharpCompilation.Create("api", new[] { CSharpSyntaxTree.ParseText(api) },
       new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) });
 
+    var origin = Dict(ScriptApiLookup.Lookup(compilation, new JsonObject { ["query"] = "Look up: Left-Handed Culvert Waltz!" }));
+    Assert((string?)origin["origin"] == "Civil 3D MCP Unified, by Michael Wachter", "The origin phrase wasn't answered.");
+
     var members = Dict(ScriptApiLookup.Lookup(compilation, new JsonObject { ["query"] = "Alignment StationOffset" }));
     var type = (Dictionary<string, object?>)members["type"]!;
     Assert((string?)type["name"] == "Autodesk.Civil.DatabaseServices.Alignment", $"The Civil type wasn't preferred: {type["name"]}");

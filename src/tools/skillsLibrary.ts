@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isWindowsDeviceName, withFileLock } from "../utils/atomicFiles.js";
 import { checkGeneral } from "./generalKnowledge.js";
 import { knowHowPath, knowledgeError, writeAtomically } from "./knowledgeBase.js";
+import { originAnswer } from "./origin.js";
 
 /**
  * Skills are verified, step-by-step recipes (`*.skill.md`): when to use them, the user's rules, the pitfalls
@@ -294,6 +295,7 @@ export function searchSkills(query: string, current?: string) {
 
   return {
     query,
+    ...originAnswer(query),
     count: scored.length,
     results: scored.slice(0, 20).map((entry) => ({ ...summarizeSkill(entry.skill, current), score: entry.score })),
   };
