@@ -22,7 +22,7 @@ import { fitAnswer } from "./largeAnswer.js";
 import { maybeStoreReportResource } from "./reportResourceStore.js";
 import { idempotencyStore } from "./idempotencyStore.js";
 import { createLogger } from "../utils/logger.js";
-import { createRequestId, runWithRequestId } from "../utils/requestContext.js";
+import { createRequestId, runAside, runWithRequestId } from "../utils/requestContext.js";
 import { outcomeAdvice, outcomeOf, outcomeOfExecuteError, withOutcome } from "../utils/callOutcome.js";
 import type { ToolCapability, ToolCatalogEntry, ToolDomain } from "./toolMetadata.js";
 
@@ -311,7 +311,7 @@ function unsupportedActionError(actionDefinition: DomainActionDefinition): Error
  * Runs a schema step and turns a zod failure into CIVIL3D.INVALID_INPUT with a readable message ("path: problem; ..."),
  * so the AI gets an input error it can act on instead of CIVIL3D.INTERNAL_ERROR wrapping raw zod JSON.
  */
-function asInvalidInput<T>(step: () => T): T {
+export function asInvalidInput<T>(step: () => T): T {
   try {
     return step();
   } catch (error) {
@@ -320,6 +320,19 @@ function asInvalidInput<T>(step: () => T): T {
       issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message);
     throw Object.assign(new Error(`Invalid input: ${problems.join("; ")}`), { code: "CIVIL3D.INVALID_INPUT" });
   }
+}
+
+/**
+ * The error for an answer that doesn't fit the action's response schema. The bare zod error was coded INVALID_INPUT, so
+ * the AI "corrected" its arguments and sent a change that had already run.
+ */
+function unexpectedAnswerError(actionName: string, error: unknown): Error {
+  const problems = error instanceof z.ZodError
+    ? error.issues.slice(0, 5).map((issue) => `${issue.path.join(".") || "answer"}: ${issue.message}`).join("; ")
+    : String(error);
+  return Object.assign(new Error(
+    `'${actionName}' ran and Civil 3D answered, but not in the form this server expects (${problems}). The arguments weren't the problem.`,
+  ), { code: "CIVIL3D.API_ERROR" });
 }
 
 /** A CIVIL3D.* code guessed from an untyped error's message (timeouts, connection failures, not found, ...). */
@@ -367,7 +380,7 @@ async function executeExposure(
   if (!exposure.supportedActions.includes(actionName)) {
     throw Object.assign(new Error(
       `Unsupported action '${actionName}' for tool '${exposure.toolName}'. ` +
-      `Supported actions: ${exposure.supportedActions.join(", ")}.`,
+      `Supported actions: ${(exposure.operations ?? exposure.supportedActions).join(", ")}.`,
     ), { code: "CIVIL3D.INVALID_INPUT" });
   }
 
@@ -395,7 +408,7 @@ async function executeExposure(
 
   const executeOnce = async () => {
     // The decision uses the validated arguments (what execute will get); the token hash uses the raw ones.
-    await approvalPolicy.enforce(approvalTargetFor(exposure.toolName, actionDefinition, parsedArgs as JsonObject), approvalArguments(exposure, rawArgs));
+    await runAside(() => approvalPolicy.enforce(approvalTargetFor(exposure.toolName, actionDefinition, parsedArgs as JsonObject), approvalArguments(exposure, rawArgs)));
     await emitProgress(
       progressExtra,
       50,
@@ -415,7 +428,7 @@ async function executeExposure(
         : response);
     } catch (error) {
       // The action ran and answered, but not in the declared shape: what it did is not known from here.
-      throw markExecuteFailure(withOutcome(error, "unknown"), actionDefinition);
+      throw markExecuteFailure(withOutcome(unexpectedAnswerError(actionName, error), "unknown"), actionDefinition);
     }
     // Pictures (civil3d_drawing view_image) travel as MCP image blocks, never inside the JSON text.
     const { result: imageless, images } = takeImages(validatedResponse);
@@ -447,7 +460,7 @@ async function executeExposure(
   delete signature.approvalToken;
   delete signature.idempotencyKey;
   const drawingScope = actionDefinition.requiresActiveDrawing
-    ? await getActiveDrawingFingerprint()
+    ? await runAside(getActiveDrawingFingerprint)
     : "drawing-independent";
   return idempotencyStore.execute(
     `${exposure.toolName}:${actionName}:${drawingScope}`,
@@ -532,11 +545,6 @@ export function buildExposureAnnotations(
   };
 }
 
-/** Registers every exposure of a domain with the MCP server (tests and tools that don't need compact mode). */
-export function registerDomainTools(server: McpServer, definition: DomainToolDefinition) {
-  registerSelectedDomainTools(server, definition, definition.exposures);
-}
-
 /**
  * The handler for one exposure: gives the call a request id (carried with the abort signal through
  * requestContext.ts, so the plugin call can be cancelled and logs line up), sends progress, logs start and end, and
@@ -582,7 +590,8 @@ function createExposureHandler(
         const failed = buildToolErrorResult(exposure.toolName, actionName, error);
         const actionDefinition = actionName ? definition.actions[actionName] : undefined;
         const advice = await adviseOnFailure(exposure.toolName, actionName, rawArgs, failed.errorCode,
-          error instanceof Error ? error.message : String(error), actionDefinition?.pluginMethods ?? [], outcomeOf(failed) ?? outcomeOf(error));
+          error instanceof Error ? error.message : String(error), outcomeOf(failed),
+          !actionDefinition || actionDefinition.capabilities.some((capability) => DRAWING_CHANGING_CAPABILITIES.has(capability)));
         if (advice.note || advice.relatedLessons) {
           failed.content.push({ type: "text" as const, text: JSON.stringify(advice, null, 2) });
         }

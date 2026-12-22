@@ -60,6 +60,12 @@ public static class SightMath
     return RoundedForDesign(distance, gradePercent, friction);
   }
 
+  /// <summary>
+  /// Whether a curve's K meets the minimum, with a millionth of it to spare for rounding: a 400 ft curve over exactly
+  /// 5 % works out as 79.99999999999999, and a plain >= failed a curve designed right at the minimum (audit 2026-12-22).
+  /// </summary>
+  public static bool MeetsK(double k, double required) => k >= required - 1e-6 * Math.Abs(required);
+
   /// <summary>AASHTO's minimum passing sight distance in feet, between rows interpolated, outside them the nearest.</summary>
   public static double PassingDistanceFeet(double mph)
   {

@@ -1,6 +1,6 @@
 // civil3d_skills: the skill library. Reads the built-in skills shipped in skills\ (read-only) and the user's skills in
 // <shared folder>\civil3d\skills (or CIVIL3D_USER_SKILLS_DIR), and writes only the user's. Used by scriptingDomain.ts
-// (the tool) and serverInstructions.ts (the list of skills in every AI's instructions). Every written skill passes the
+// (the tool) and knowledgeBriefing.ts (the user's own skills, listed with working_safely_in_civil3d). Every written skill passes the
 // job-data check (generalKnowledge.ts); a replaced or retired skill is kept in skills\_archive, never deleted. Every
 // change holds <user skills>\skills.lock (withFileLock, like the other knowledge files), keeps the previous version in
 // the archive before the new one is written, and writes with an atomic rename (writeAtomically), so a failed write

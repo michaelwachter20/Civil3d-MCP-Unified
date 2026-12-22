@@ -119,7 +119,7 @@ public static class PlanProductionCommands
       RequireSheetLayouts(doc, layoutNames);
       // 2026-12-03 review: sheets are read from the saved file, so a layout made since the last save failed only after
       // CreateDatabase had already written (or overwritten) the .dst. Refused before anything is written.
-      if (layoutNames.Count > 0 && (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("DBMOD") ?? 0) & ~16) != 0)
+      if (layoutNames.Count > 0 && (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) != 0)
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
           "The drawing has unsaved changes, and a sheet points at a layout in the saved file. Save the drawing first (ask the user), then create the sheet set. Nothing was written.");
@@ -512,9 +512,10 @@ public static class PlanProductionCommands
       }
 
       // If a named view is requested, set it on the viewport
+      var viewApplied = false;
       if (!string.IsNullOrWhiteSpace(viewName) && along == null)
       {
-        TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
+        viewApplied = TryApplyNamedViewToViewport(database, transaction, viewport, viewName!);
         // The named view sets the view height, which changes the scale: the scale asked for wins again, centred on
         // the view (the answer reported a scale the viewport no longer had; plugin audit 2026-12-10).
         if (scaleSet.HasValue) viewport.CustomScale = scaleSet.Value.CustomScale;
@@ -527,6 +528,12 @@ public static class PlanProductionCommands
 
       var warnings = new List<string>();
       if (!turnedOn) warnings.Add($"The viewport was made but Civil 3D wouldn't turn it on; open layout '{layoutName}' and turn it on (Properties > On).");
+      if (!string.IsNullOrWhiteSpace(viewName) && !viewApplied)
+      {
+        warnings.Add(along != null
+          ? $"The named view '{viewName}' wasn't used: alignmentName decides what the viewport shows."
+          : $"There is no named view '{viewName}' in this drawing, so the viewport shows the whole model instead.");
+      }
       if (offSheet)
       {
         warnings.Add($"The viewport ({viewport.Width:0.##} x {viewport.Height:0.##}) at {viewport.CenterPoint.X:0.##}, {viewport.CenterPoint.Y:0.##} runs off the sheet ({sheet.MinPoint.X:0.##}, {sheet.MinPoint.Y:0.##} to {sheet.MaxPoint.X:0.##}, {sheet.MaxPoint.Y:0.##}): what is off it won't plot. Move or resize it.");
@@ -722,14 +729,6 @@ public static class PlanProductionCommands
   }
 
   /// <summary>
-  /// The model viewport to change on the layout (open for read). A layout's first viewport (Layout.GetViewports) is
-  /// its own paper-space viewport (the sheet itself), which has no drawing scale: it is never picked and naming it is
-  /// refused. With
-  /// <paramref name="viewportHandle"/> the model viewport with that handle; without one, the layout's only model
-  /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
-  /// layout has none, the handle matches none of them, or there are several and no handle was given.
-  /// </summary>
-  /// <summary>
   /// Gives <paramref name="viewport"/> the annotation scale that matches its scale, so Civil 3D labels and annotative
   /// text on the sheet come out at their plotted size: the drawing's own scale with the same ratio (paper units per
   /// drawing unit = <paramref name="customScale"/>), else a new one named <paramref name="means"/> ("1" = 40'", "1:500").
@@ -854,6 +853,14 @@ public static class PlanProductionCommands
     }
   }
 
+  /// <summary>
+  /// The model viewport to change on the layout (open for read). A layout's first viewport (Layout.GetViewports) is
+  /// its own paper-space viewport (the sheet itself), which has no drawing scale: it is never picked and naming it is
+  /// refused. With
+  /// <paramref name="viewportHandle"/> the model viewport with that handle; without one, the layout's only model
+  /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
+  /// layout has none, the handle matches none of them, or there are several and no handle was given.
+  /// </summary>
   private static Viewport FindViewport(
     Autodesk.AutoCAD.DatabaseServices.Database database,
     Transaction transaction,
@@ -949,19 +956,20 @@ public static class PlanProductionCommands
     }
   }
 
-  /// <summary>Centres the viewport on the named view and takes its height; does nothing when the view doesn't
-  /// exist.</summary>
-  private static void TryApplyNamedViewToViewport(
+  /// <summary>Centres the viewport on the named view and takes its height; false, changing nothing, when the view
+  /// doesn't exist.</summary>
+  private static bool TryApplyNamedViewToViewport(
     Autodesk.AutoCAD.DatabaseServices.Database database,
     Transaction transaction,
     Viewport viewport,
     string viewName)
   {
     var viewTable = (ViewTable)transaction.GetObject(database.ViewTableId, OpenMode.ForRead);
-    if (!viewTable.Has(viewName)) return;
+    if (!viewTable.Has(viewName)) return false;
 
     var viewRecord = (ViewTableRecord)transaction.GetObject(viewTable[viewName], OpenMode.ForRead);
     viewport.ViewCenter = new Point2d(viewRecord.CenterPoint.X, viewRecord.CenterPoint.Y);
     viewport.ViewHeight = viewRecord.Height;
+    return true;
   }
 }

@@ -98,17 +98,63 @@ internal static class AcadCommandGuard
     "ATTEXT", "DATAEXTRACTION", "LANDXMLOUT", "MAPEXPORT",
   };
 
-  /// <summary>The first word of any token that is a file-writing command (<see cref="FileWriteCommands"/>), without its
-  /// _ . - prefixes, or null. Every word, as for blocked commands: a later answer can start one.</summary>
-  public static string? FileWriteCommand(object[] tokens) => tokens.OfType<string>()
-    .SelectMany(token => token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-    .Select(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant())
-    .FirstOrDefault(word => FileWriteCommands.Contains(word));
+  /// <summary>
+  /// The first word of any token that is a file-writing command (<see cref="FileWriteCommands"/>), without its _ . -
+  /// prefixes, or null. Every word, as for blocked commands: a later answer can start one. With
+  /// <paramref name="aliases"/> (acad.pgp's, from <see cref="ParsePgpFileWriters"/>) a short name counts too and comes
+  /// back as "W (WBLOCK)": the standard file has W, EXP, PRINT, EPDF and more, which ran without asking (audit
+  /// 2026-12-22). After the first word an alias followed by a point is taken as an option (ZOOM's or a selection's W,
+  /// for Window), not as a command.
+  /// </summary>
+  public static string? FileWriteCommand(object[] tokens, IReadOnlyDictionary<string, string>? aliases = null)
+  {
+    var words = tokens.SelectMany(token => token is string text
+      ? text.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Cast<object>()
+      : new[] { token }).ToList();
+    for (var index = 0; index < words.Count; index++)
+    {
+      if (words[index] is not string raw) continue;
+      var word = raw.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
+      if (FileWriteCommands.Contains(word)) return word;
+      if (aliases == null || !aliases.TryGetValue(word, out var target)) continue;
+      var point = index > 0 && index + 1 < words.Count && (words[index + 1] is not string next || LooksLikePoint(next));
+      if (!point) return $"{word} ({target})";
+    }
+
+    return null;
+  }
+
+  /// <summary>Whether an answer is coordinates ("0,0", "@10,5", "-3.5,2,0", "@10&lt;45").</summary>
+  private static bool LooksLikePoint(string text) =>
+    System.Text.RegularExpressions.Regex.IsMatch(text, @"^[@#*]?[-+]?(\d+\.?\d*|\.\d+)([,<][-+]?(\d+\.?\d*|\.\d+)){1,2}$");
+
+  /// <summary>acad.pgp's aliases of file-writing commands, alias to command (<c>W, *WBLOCK</c>, <c>-W, *-WBLOCK</c>),
+  /// without the - prefix, for <see cref="FileWriteCommand"/>.</summary>
+  internal static Dictionary<string, string> ParsePgpFileWriters(IEnumerable<string> lines)
+  {
+    var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var line in lines)
+    {
+      var text = line.Trim();
+      if (text.Length == 0 || text.StartsWith(';')) continue;
+      var fields = text.Split(',');
+      if (fields.Length < 2 || !fields[1].Trim().StartsWith('*')) continue;
+      var target = AliasTarget(fields[1]);
+      var name = fields[0].Trim().TrimStart('-');
+      if (name.Length > 0 && FileWriteCommands.Contains(target)) aliases[name] = target.ToUpperInvariant();
+    }
+
+    return aliases;
+  }
+
+  /// <summary>The command an acad.pgp alias field names: "*-WBLOCK" is WBLOCK.</summary>
+  private static string AliasTarget(string field) => field.Trim().TrimStart('*').Trim().TrimStart('-');
 
   /// <summary>
   /// The names acad.pgp lines make dangerous: an external command (<c>DEL, DEL, 8, File to delete: ,</c>: the second
   /// field doesn't start with '*', and a flags field follows), and an alias whose target is a blocked command
-  /// (<c>X, *SHELL</c>). Comments (';') and blank lines are skipped.
+  /// (<c>X, *SHELL</c>, <c>X, *-SCRIPT</c>), without the - prefix <see cref="Check"/> takes off. Comments (';') and
+  /// blank lines are skipped.
   /// </summary>
   internal static HashSet<string> ParsePgp(IEnumerable<string> lines)
   {
@@ -119,12 +165,12 @@ internal static class AcadCommandGuard
       if (text.Length == 0 || text.StartsWith(';')) continue;
       var fields = text.Split(',');
       if (fields.Length < 2) continue;
-      var name = fields[0].Trim();
+      var name = fields[0].Trim().TrimStart('-');
       var second = fields[1].Trim();
       if (name.Length == 0) continue;
       if (second.StartsWith('*'))
       {
-        if (BlockedCommands.Contains(second.TrimStart('*').Trim())) blocked.Add(name);
+        if (BlockedCommands.Contains(AliasTarget(second))) blocked.Add(name);
       }
       else if (fields.Length >= 3 && int.TryParse(fields[2].Trim(), out _))
       {

@@ -73,6 +73,16 @@ export function listRegisteredToolNames(): string[] {
 }
 
 /**
+ * An object answer with its pictures back in `mcpImages`: domainRuntime.ts moves them to image blocks, which an HTTP caller or
+ * the orchestrator never saw, so view_image answered "imageCount: 1" and no image.
+ */
+function withImages(result: unknown, content: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result) || !Array.isArray(content)) return result;
+  const images = content.filter((item) => item?.type === "image").map(({ data, mimeType }) => ({ data, mimeType }));
+  return images.length > 0 ? { ...result, mcpImages: images } : result;
+}
+
+/**
  * Execute a registered tool and unwrap the MCP CallToolResult into a plain
  * JSON-serialisable object suitable for HTTP responses.
  *
@@ -120,7 +130,7 @@ export async function executeRegisteredTool(
       "result" in mcpResult.structuredContent &&
       "action" in mcpResult.structuredContent
     ) {
-      return mcpResult.structuredContent.result;
+      return withImages(mcpResult.structuredContent.result, mcpResult.content);
     }
     return mcpResult.structuredContent;
   }

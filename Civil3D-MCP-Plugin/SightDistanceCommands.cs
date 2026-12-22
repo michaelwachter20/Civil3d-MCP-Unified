@@ -134,7 +134,7 @@ public static class SightDistanceCommands
           result["kValueAtStation"] = curve is { } found ? Math.Round(found.K, 1) : (object?)"N/A";
           result["curveTypeAtStation"] = curve is { } atStation ? (atStation.Sag ? "sag" : "crest") : null;
           // Null on a tangent: there is no K to comply or not (it read false, as if failing).
-          result["kValueCompliant"] = curve is { } c ? c.K >= (c.Sag ? sagLimit : crestLimit) : null;
+          result["kValueCompliant"] = curve is { } c ? SightMath.MeetsK(c.K, c.Sag ? sagLimit : crestLimit) : null;
         }
         catch (JsonRpcDispatchException)
         {
@@ -147,6 +147,11 @@ public static class SightDistanceCommands
           result["stationCheckError"] = $"Could not read the profile's K-values at station {checkStation}: {exception.Message}";
         }
       }
+      else if (!string.IsNullOrWhiteSpace(alignmentName) || !string.IsNullOrWhiteSpace(profileName) || checkStation.HasValue)
+      {
+        // One or two of the three did nothing and the answer didn't say so.
+        result["stationCheckNote"] = "No profile was checked: that needs alignmentName, profileName and checkStation together.";
+      }
 
       return (object?)result;
     });
@@ -154,15 +159,6 @@ public static class SightDistanceCommands
 
   // ─── checkStoppingDistance ───────────────────────────────────────────────────
 
-  /// <summary>
-  /// <c>checkStoppingDistance</c>: walks a profile every <c>stationInterval</c> (default 25) from <c>stationStart</c>
-  /// to <c>stationEnd</c> (default: the whole alignment) and lists stations on a vertical curve whose K is below the
-  /// AASHTO minimum for <c>designSpeed</c> (FAIL under 75% of it, else WARN), the minimum in the drawing's length units
-  /// (ProfileEditCommands.DrawingLengthUnits). Reads <c>alignmentName</c>, <c>profileName</c>, <c>designSpeed</c>
-  /// (required) and <c>speedUnits</c>. Read-only. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment;
-  /// CIVIL3D.INVALID_INPUT for an unknown profile (naming the alignment's profiles), an interval or speed that isn't
-  /// positive, or an interval giving more than <see cref="MaxStationsChecked"/> stations.
-  /// </summary>
   /// <summary>
   /// Only AASHTO Green Book values are built in. "FHWA" and "HCM" were accepted and the answer still used AASHTO's
   /// numbers, so any other standard is refused (CIVIL3D.INVALID_INPUT) instead of answering with the wrong one.
@@ -177,6 +173,16 @@ public static class SightDistanceCommands
     }
   }
 
+  /// <summary>
+  /// <c>checkStoppingDistance</c>: walks a profile every <c>stationInterval</c> (default 25) from <c>stationStart</c>
+  /// to <c>stationEnd</c> (default: the whole alignment) and lists stations on a vertical curve whose K is below the
+  /// AASHTO minimum for <c>designSpeed</c> (FAIL under 75% of it, else WARN), the minimum in the drawing's length units
+  /// (ProfileEditCommands.DrawingLengthUnits). Reads <c>alignmentName</c>, <c>profileName</c>, <c>designSpeed</c>
+  /// (required) and <c>speedUnits</c>. <c>compliant</c> is null, with a <c>note</c>, when the range has no vertical
+  /// curve. Read-only. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment; CIVIL3D.INVALID_INPUT for an unknown profile
+  /// (naming the alignment's profiles), a range that is reversed or off the alignment, an interval or speed that isn't
+  /// positive, or an interval giving more than <see cref="MaxStationsChecked"/> stations.
+  /// </summary>
   public static Task<object?> CheckStoppingDistanceAsync(JsonObject? parameters)
   {
     RequireAashto(parameters);
@@ -207,9 +213,15 @@ public static class SightDistanceCommands
       var ssdMetres = mph ? SightMath.StoppingFeet(designSpeed) / FeetPerMetre : SightMath.StoppingMetres(designSpeed);
 
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
-      var alignmentLength = CivilObjectUtils.GetPropertyValue<double?>(alignment, "Length") ?? 0.0;
-      var startSta = stationStart ?? CivilObjectUtils.GetPropertyValue<double?>(alignment, "StartingStation") ?? 0.0;
-      var endSta = stationEnd ?? (startSta + alignmentLength);
+      var startSta = stationStart ?? alignment.StartingStation;
+      var endSta = stationEnd ?? alignment.EndingStation;
+      // A reversed range, or one off the alignment, looked at nothing and answered "compliant" (audit 2026-12-22).
+      if (endSta < startSta || endSta < alignment.StartingStation || startSta > alignment.EndingStation)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Stations {startSta:0.###} to {endSta:0.###} aren't a range on alignment '{alignmentName}', which runs from {alignment.StartingStation:0.###} to {alignment.EndingStation:0.###} (raw stations).");
+      }
+
       if ((endSta - startSta) / stationInterval > MaxStationsChecked)
       {
         throw new JsonRpcDispatchException(
@@ -242,7 +254,7 @@ public static class SightDistanceCommands
         if (CurveAtStation(curves, sta) is not { } curve) continue;
         sampledCurves.Add(curve);
         var required = curve.Sag ? ksagMin : kcrestMin;
-        if (curve.K < required)
+        if (!SightMath.MeetsK(curve.K, required))
         {
           violations.Add(new Dictionary<string, object?>
           {
@@ -262,7 +274,7 @@ public static class SightDistanceCommands
       foreach (var curve in curves.Where(curve => curve.End >= startSta && curve.Start <= endSta && !sampledCurves.Contains(curve)))
       {
         var required = curve.Sag ? ksagMin : kcrestMin;
-        if (curve.K >= required) continue;
+        if (SightMath.MeetsK(curve.K, required)) continue;
         violations.Add(new Dictionary<string, object?>
         {
           ["station"] = Math.Round(Math.Max(curve.Start, startSta), 2),
@@ -275,6 +287,7 @@ public static class SightDistanceCommands
         });
       }
 
+      var curvesChecked = curves.Count(curve => curve.End >= startSta && curve.Start <= endSta);
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignmentName,
@@ -287,7 +300,9 @@ public static class SightDistanceCommands
         ["minimumKValueSag"] = ksagMin,
         ["stationsChecked"] = checkedCount,
         ["violationCount"] = violations.Count,
-        ["compliant"] = violations.Count == 0,
+        ["curvesChecked"] = curvesChecked,
+        ["compliant"] = curvesChecked == 0 ? null : violations.Count == 0,
+        ["note"] = curvesChecked == 0 ? "The profile has no vertical curves in this range, so there was no K to check." : null,
         ["violations"] = violations,
       };
     });
@@ -301,11 +316,8 @@ public static class SightDistanceCommands
       ? !metricDrawing
       : string.Equals(speedUnits, "mph", StringComparison.OrdinalIgnoreCase);
 
-  /// <summary>The alignment's profile with this name (case-insensitive), or ObjectId.Null.</summary>
-  private static ObjectId FindProfileId(Autodesk.AutoCAD.DatabaseServices.DBObject alignment, Transaction transaction, string profileName) =>
-    FindProfileId(alignment, transaction, profileName, out _);
-
-  /// <summary>As above, also giving the names of the alignment's profiles, for an error that lists them.</summary>
+  /// <summary>The alignment's profile with this name (case-insensitive), or ObjectId.Null, and the names of all its
+  /// profiles, for an error that lists them.</summary>
   private static ObjectId FindProfileId(
     Autodesk.AutoCAD.DatabaseServices.DBObject alignment,
     Transaction transaction,

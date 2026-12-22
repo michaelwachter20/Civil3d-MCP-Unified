@@ -458,6 +458,13 @@ function scoreRequest(normalizedRequest: string, entry: ToolCatalogEntry): numbe
 /** The ranking bonus of a hand-written route (scoreRequest); not evidence that the request matched it. */
 const EXPLICIT_ROUTE_BONUS = 10;
 
+/** The share of the action's own words ("get_statistics": get, statistics) in the request, outside the tool's name. */
+function actionWordsMatched(normalizedRequest: string, entry: ToolCatalogEntry): number {
+  const rest = new Set(normalizedRequest.replace(normalize(entry.toolName), " ").split(/[\s_]+/));
+  const actionWords = entry.action.toLowerCase().split("_");
+  return actionWords.filter((word) => rest.has(word)).length / actionWords.length;
+}
+
 /**
  * Routes a request: the longest tool name found in the text wins outright; otherwise the highest-scoring route.
  * Returns the route with the parameters extracted from the text and the required fields they don't cover yet
@@ -466,9 +473,12 @@ const EXPLICIT_ROUTE_BONUS = 10;
 export function routeIntent(request: string): RouteResult {
   const normalizedRequest = normalize(request);
   const extractedParams = extractParams(request);
+  // Several routes share a tool's name, one per action: the words around the name pick between them ("civil3d_surface
+  // delete EG" used to become its first route, list).
   const exactToolMatch = TOOL_CATALOG
     .filter((entry) => normalizedRequest.includes(normalize(entry.toolName)))
-    .sort((left, right) => normalize(right.toolName).length - normalize(left.toolName).length)[0];
+    .map((entry) => ({ entry, length: normalize(entry.toolName).length, score: actionWordsMatched(normalizedRequest, entry) }))
+    .sort((left, right) => right.length - left.length || right.score - left.score)[0]?.entry;
 
   if (exactToolMatch) {
     const missingFields = exactToolMatch.requiredFields.filter((field) => {

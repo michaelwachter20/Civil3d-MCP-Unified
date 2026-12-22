@@ -20,7 +20,8 @@ namespace Civil3DMcpPlugin;
 /// <c>penz</c> = point number, easting, northing, elevation, description (optional); <c>xyzd</c> / <c>xyz</c> =
 /// easting, northing, elevation (and description). X is the easting and Y the northing, as in AutoCAD. Numbers are
 /// read with a dot as the decimal mark whatever the PC's regional settings are, and a description keeps its spaces
-/// ("EP 12" stays "EP 12").
+/// ("EP 12" stays "EP 12"). Between commas, semicolons or tabs an empty column stays one: a blank point number takes the
+/// next free number, and a blank coordinate is refused.
 /// </para>
 /// </summary>
 public static class PointText
@@ -45,7 +46,7 @@ public static class PointText
         continue;
       }
 
-      var tokens = line.Split(new[] { ',', ';', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+      var tokens = Columns(line);
       yield return format switch
       {
         // P, N, E, Z, D: X is the easting (column 3), Y the northing (column 2).
@@ -61,6 +62,22 @@ public static class PointText
           $"Line {lineNumber} doesn't fit point format '{format}' (pnezd, penz, xyzd or xyz): {line}"),
       };
     }
+  }
+
+  /// <summary>
+  /// A line's columns. When the first column ends at a comma, semicolon or tab, those separate the columns and an empty
+  /// one is kept; otherwise any run of separators does. Dropping the empty ones moved every later column over, so
+  /// "7,100,200,,EP" or ",100,200,5,12" gave a point in the wrong place (audit 2026-12-22).
+  /// </summary>
+  private static string[] Columns(string line)
+  {
+    char[] marks = { ',', ';', '\t' };
+    var firstEnd = line.IndexOfAny(new[] { ',', ';', '\t', ' ' });
+    var gapEnd = firstEnd;
+    while (gapEnd >= 0 && gapEnd < line.Length && line[gapEnd] == ' ') gapEnd++;
+    return gapEnd >= 0 && gapEnd < line.Length && marks.Contains(line[gapEnd])
+      ? line.Split(marks, StringSplitOptions.TrimEntries)
+      : line.Split(new[] { ',', ';', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
   }
 
   /// <summary>A finite number read with a dot for decimals; anything else throws CIVIL3D.INVALID_INPUT naming the
@@ -107,6 +124,6 @@ public static class PointText
   /// <summary>The columns from <paramref name="start"/> on, joined by single spaces: the description.</summary>
   private static string Rest(string[] tokens, int start)
   {
-    return tokens.Length > start ? string.Join(" ", tokens.Skip(start)) : string.Empty;
+    return string.Join(" ", tokens.Skip(start).Where(token => token.Length > 0));
   }
 }

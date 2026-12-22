@@ -606,13 +606,14 @@ public static class QcCommands
 
   /// <summary>
   /// Checks every pipe of gravity network <c>name</c> against the limits given: <c>minSlope</c> / <c>maxSlope</c>,
-  /// <c>minCover</c>, <c>minVelocity</c> / <c>maxVelocity</c>. Cover and velocity are the values stored on the pipe;
-  /// a pipe without a stored velocity reads as 0 and is not reported as too slow.
+  /// <c>minCover</c>, <c>minVelocity</c> / <c>maxVelocity</c>. Cover is what Civil 3D keeps on the pipe. Civil 3D 2027
+  /// keeps no velocity on a pipe, so a velocity limit gives a "pipe_velocity_unknown" info finding for each.
   /// <c>name</c> is required; every limit is optional and unchecked when left out. With <c>minCover</c>, a pipe with no
   /// reference surface gets a "pipe_cover_unknown" info finding instead of a cover check (its slope and velocity are
   /// still checked).
-  /// Read-only. Returns <c>networkName</c>, <c>findings</c> and <c>totalViolations</c>. Throws CIVIL3D.INVALID_INPUT
-  /// without <c>name</c>, CIVIL3D.OBJECT_NOT_FOUND for an unknown network, CIVIL3D.QC_ERROR for anything else.
+  /// Read-only. Returns <c>networkName</c>, <c>findings</c>, <c>totalViolations</c> (the info findings aren't
+  /// violations) and <c>notChecked</c> (how many of those there are). Throws CIVIL3D.INVALID_INPUT without <c>name</c>,
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown network, CIVIL3D.QC_ERROR for anything else.
   /// </summary>
   public static Task<object?> QcCheckPipeNetworkAsync(JsonObject? parameters)
   {
@@ -746,7 +747,8 @@ public static class QcCommands
         {
           ["networkName"] = name,
           ["findings"] = findings,
-          ["totalViolations"] = findings.Count,
+          ["totalViolations"] = findings.Count(finding => (string?)finding["severity"] != "info"),
+          ["notChecked"] = findings.Count(finding => (string?)finding["severity"] == "info"),
         };
       }
       catch (JsonRpcDispatchException)
@@ -911,8 +913,8 @@ public static class QcCommands
 
   /// <summary>Looks for alignments without a label set and alignments, surfaces and corridors without a style.
   /// <c>objectType</c> limits the check to one kind of object.
-  /// All parameters are optional: <c>objectType</c> ("alignment", "surface" or "corridor"; any other value matches
-  /// nothing), <c>checkMissing</c> (label sets, alignments only) and <c>checkStyleViolations</c> (styles), both on by
+  /// All parameters are optional: <c>objectType</c> ("alignment", "surface", "corridor" or "all", the default; anything
+  /// else is CIVIL3D.INVALID_INPUT), <c>checkMissing</c> (label sets, alignments only) and <c>checkStyleViolations</c> (styles), both on by
   /// default. Read-only. Returns <c>objectType</c> ("all" when not given), <c>findings</c> and <c>totalViolations</c>.
   /// Throws CIVIL3D.QC_ERROR on failure.</summary>
   public static Task<object?> QcCheckLabelsAsync(JsonObject? parameters)
@@ -920,6 +922,13 @@ public static class QcCommands
     var objectType = PluginRuntime.GetOptionalString(parameters, "objectType");
     var checkMissing = PluginRuntime.GetOptionalBool(parameters, "checkMissing") ?? true;
     var checkStyleViolations = PluginRuntime.GetOptionalBool(parameters, "checkStyleViolations") ?? true;
+    // "all" is what the server sends by default; it matched none of the kinds below, so nothing was ever checked and the
+    // answer was 0 violations (audit 2026-12-22).
+    if (string.IsNullOrWhiteSpace(objectType) || objectType.Equals("all", StringComparison.OrdinalIgnoreCase)) objectType = null;
+    else if (objectType.ToLowerInvariant() is not ("alignment" or "surface" or "corridor"))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{objectType}' can't be checked: objectType is alignment, surface, corridor or all.");
+    }
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -1281,7 +1290,8 @@ public static class QcCommands
   // -------------------------------------------------------------------------
 
   /// <summary>
-  /// Checks every layer except 0 and Defpoints: missing <c>layerPrefix</c>, names over 64 characters or with spaces,
+  /// Checks every layer except 0, Defpoints and those of xrefs (their names and settings are the other drawing's, and
+  /// fix_drawing_standards leaves them alone too): missing <c>layerPrefix</c>, names over 64 characters or with spaces,
   /// frozen layers, and, on request, ByLayer lineweights (<c>checkLineweights</c>) and ByLayer/ByBlock colors
   /// (<c>checkColors</c>). Most findings are "info": they point at things a standard may forbid.
   /// All parameters are optional; <c>checkLineweights</c> and <c>checkColors</c> are off by default. Read-only.
@@ -1317,7 +1327,7 @@ public static class QcCommands
           var layerName = ltr.Name;
 
           // Skip "0" and "Defpoints" reserved layers
-          if (layerName == "0" || layerName.Equals("Defpoints", StringComparison.OrdinalIgnoreCase))
+          if (layerName == "0" || layerName.Equals("Defpoints", StringComparison.OrdinalIgnoreCase) || ltr.IsDependent)
             continue;
 
           // Prefix check
@@ -1454,6 +1464,8 @@ public static class QcCommands
       try
       {
         var changes = new List<Dictionary<string, object?>>();
+        // The new names given so far: a dry run renames nothing, so two layers going to one name must be seen here.
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lt = transaction.GetObject(database.LayerTableId, OpenMode.ForRead) as LayerTable;
         if (lt == null)
         {
@@ -1510,6 +1522,12 @@ public static class QcCommands
               {
                 layerChanges["renamedTo"] = finalName;
               }
+            }
+            else if (!string.Equals(originalName, targetName, StringComparison.OrdinalIgnoreCase) && (lt.Has(targetName) || !taken.Add(targetName)))
+            {
+              // As TryRenameLayer would find it: the dry run listed these as renames (audit 2026-12-22).
+              layerChanges["renameSkipped"] = true;
+              layerChanges["targetName"] = targetName;
             }
             else
             {

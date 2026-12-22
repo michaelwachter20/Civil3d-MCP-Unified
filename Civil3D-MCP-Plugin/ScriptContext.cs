@@ -531,21 +531,5 @@ internal static class ScriptJson
   }
 }
 
-/// <summary>Builds output text for MCPRUN without exposing internals.</summary>
-internal static class ScriptOutputFormatter
-{
-  /// <summary>The lines, each preceded by a newline (the command line's message format).</summary>
-  public static string Join(IEnumerable<string> lines)
-  {
-    var builder = new StringBuilder();
-    foreach (var line in lines)
-    {
-      builder.Append('\n').Append(line);
-    }
-
-    return builder.ToString();
-  }
-}
-
 /// <summary>One source a sample line group samples (see ScriptContext.SectionSources).</summary>
 public sealed record SectionSourceInfo(ObjectId SourceId, string? Name, string SourceType, bool IsSampled, ObjectId StyleId);

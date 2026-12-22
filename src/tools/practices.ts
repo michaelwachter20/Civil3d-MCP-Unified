@@ -1,6 +1,6 @@
 // civil3d_practices: the suite's shared good practices in <shared folder>\practices.json, which Project Analyzer and
-// TBC MCP read and write too. Used by scriptingDomain.ts (the tool), serverInstructions.ts (current practices in every
-// AI's instructions) and projectNotes.ts (overview). Civil 3D MCP changes only entries with source "civil3d" (TOOL from
+// TBC MCP read and write too. Used by scriptingDomain.ts (the tool), knowledgeBriefing.ts (current practices, with the
+// working_safely_in_civil3d skill) and projectNotes.ts (overview). Civil 3D MCP changes only entries with source "civil3d" (TOOL from
 // projectDb.ts), retires instead of deleting, keeps fields it doesn't know, and refuses job data (jobDataIn, stricter
 // than generalKnowledge.ts). Writes go through utils/atomicFiles.ts (lock, backup, atomic rename). Never calls the
 // plugin. The file's contract is in the block below.
@@ -100,7 +100,7 @@ export function listPractices(includeRetired = false) {
   return practices.filter((practice) => includeRetired || !practice.retired);
 }
 
-/** Current practices for the server instructions; never throws. */
+/** Current practices for knowledgeBriefing.ts; never throws. */
 export function practicesForInstructions(): Practice[] {
   try {
     return listPractices();

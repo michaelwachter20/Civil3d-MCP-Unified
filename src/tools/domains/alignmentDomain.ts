@@ -201,8 +201,6 @@ const canonicalAlignmentInputShape = {
   fromEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity before the new one, by the index alignment get shows"),
   toEntityIndex: z.number().int().min(0).optional().describe("add_spiral / add_curve: the entity after the new one"),
   lengthOut: z.number().positive().optional().describe("add_spiral: the spiral out, when it differs from length"),
-  startRadius: z.number().optional(),
-  endRadius: z.number().optional(),
   length: z.number().positive().optional(),
   entityIndex: z.number().int().min(0).optional(),
   rawStation: z.number().optional().describe("set_station_equation: the back station, where the equation is (as measured along the alignment)"),

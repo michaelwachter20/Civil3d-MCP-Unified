@@ -167,8 +167,10 @@ The package is configured for npm publishing as-is. The `files` field in `packag
 ### Steps to publish
 
 ```bash
-# Bump version
-npm version patch   # or minor / major
+# Bump version (no git tag here: pushing a v* tag starts the Release workflow)
+npm version <x.y.z> --no-git-tag-version
+npm run version:sync
+npm run docs:generate
 
 # Build
 npm run build
@@ -340,6 +342,8 @@ See [`Dockerfile`](../Dockerfile) and [`docker-compose.yml`](../docker-compose.y
 ### Production build
 
 ```bash
+npm ci
+npm run build          # the image copies build/
 docker build -t civil3d-mcp .
 docker run --rm -it \
   -e CIVIL3D_HOST=host.docker.internal \
@@ -350,6 +354,8 @@ docker run --rm -it \
 > **Note:** When running in Docker, Civil 3D must be on the host machine. Use `host.docker.internal` (Docker Desktop) to reach it from inside the container. The plugin listens on loopback (`127.0.0.1`) only, and this fork has not verified that a container can reach it. Running the Node server directly is the tested path. A container also can't see the session files (and their keys) in your Windows profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`, or `CIVIL3D_SESSIONS_DIR`), and the plugin refuses requests without the key, so this path is untested. The MCP server still communicates via stdio, so use Docker's `-i` flag or pipe stdio from your MCP client.
 
 ### Local development with hot-reload
+
+Set `MCP_HTTP_TOKEN` to a long random value first; compose stops without it.
 
 ```bash
 docker compose up

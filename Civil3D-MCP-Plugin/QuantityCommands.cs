@@ -42,7 +42,7 @@ public static class QuantityCommands
   /// can't compute is reported with its <c>error</c>, never as zero; with no material list at all, <c>materialLists</c>
   /// is empty and <c>note</c> says to run Compute Materials. Doesn't change the drawing: MeasureAsync, because Civil 3D
   /// computes the totals only in a write context (ReadAsync got none). CIVIL3D.INVALID_INPUT without <c>name</c>,
-  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor. No TS domain calls it yet.
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor.
   /// </summary>
   public static Task<object?> QtyCorridorVolumesAsync(JsonObject? parameters)
   {
@@ -397,17 +397,17 @@ public static class QuantityCommands
   public static Task<object?> QtyParcelAreasAsync(JsonObject? parameters)
   {
     var siteName = PluginRuntime.GetOptionalString(parameters, "siteName");
-    var parcelNamesNode = PluginRuntime.GetParameter(parameters, "parcelNames") as JsonArray;
-    var requestedParcelNames = parcelNamesNode?
-      .Select(n => n?.GetValue<string>())
-      .Where(s => !string.IsNullOrWhiteSpace(s))
-      .Cast<string>()
-      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var requestedParcelNames = RequestedNames(parameters, "parcelNames");
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var parcelResults = new List<Dictionary<string, object?>>();
       var totalArea = 0.0;
+      if (!string.IsNullOrWhiteSpace(siteName) && !civilDoc.GetSiteIds().Cast<ObjectId>().Any(id =>
+        CivilObjectUtils.GetRequiredObject<Site>(transaction, id, OpenMode.ForRead).Name.Equals(siteName, StringComparison.OrdinalIgnoreCase)))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Site '{siteName}' was not found. civil3d_parcel action=list_sites shows the sites.");
+      }
 
       foreach (ObjectId siteId in civilDoc.GetSiteIds())
       {
@@ -440,9 +440,11 @@ public static class QuantityCommands
         }
       }
 
+      var notFound = NamesNotFound(requestedParcelNames, parcelResults, string.IsNullOrWhiteSpace(siteName) ? "parcel" : $"parcel in site '{siteName}'");
       return new Dictionary<string, object?>
       {
         ["parcels"] = parcelResults,
+        ["notFound"] = notFound,
         ["totalArea"] = totalArea,
         ["parcelCount"] = parcelResults.Count,
         // Areas are in the square of the linear unit, perimeters in the linear unit.
@@ -468,15 +470,9 @@ public static class QuantityCommands
   /// </summary>
   public static Task<object?> QtyAlignmentLengthsAsync(JsonObject? parameters)
   {
-    var namesNode = PluginRuntime.GetParameter(parameters, "names") as JsonArray;
+    var requestedNames = RequestedNames(parameters, "names");
     var startStation = PluginRuntime.GetOptionalDouble(parameters, "startStation");
     var endStation = PluginRuntime.GetOptionalDouble(parameters, "endStation");
-
-    var requestedNames = namesNode?
-      .Select(n => n?.GetValue<string>())
-      .Where(s => !string.IsNullOrWhiteSpace(s))
-      .Cast<string>()
-      .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -505,9 +501,11 @@ public static class QuantityCommands
         });
       }
 
+      var notFound = NamesNotFound(requestedNames, alignmentResults, "alignment");
       return new Dictionary<string, object?>
       {
         ["alignments"] = alignmentResults,
+        ["notFound"] = notFound,
         ["totalLength"] = totalLength,
         ["units"] = CivilObjectUtils.LinearUnits(database),
       };
@@ -525,12 +523,7 @@ public static class QuantityCommands
   /// </summary>
   public static Task<object?> QtyPointCountByGroupAsync(JsonObject? parameters)
   {
-    var groupNamesNode = PluginRuntime.GetParameter(parameters, "groupNames") as JsonArray;
-    var requestedGroupNames = groupNamesNode?
-      .Select(n => n?.GetValue<string>())
-      .Where(s => !string.IsNullOrWhiteSpace(s))
-      .Cast<string>()
-      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var requestedGroupNames = RequestedNames(parameters, "groupNames");
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -555,12 +548,43 @@ public static class QuantityCommands
         });
       }
 
+      var notFound = NamesNotFound(requestedGroupNames, groupResults, "point group");
       return new Dictionary<string, object?>
       {
         ["groups"] = groupResults,
+        ["notFound"] = notFound,
         ["totalPoints"] = totalPoints,
       };
     });
+  }
+
+  /// <summary>The names in the optional string array <paramref name="key"/>, ignoring case; null (no filter) when it is
+  /// missing or holds no name.</summary>
+  internal static HashSet<string>? RequestedNames(JsonObject? parameters, string key)
+  {
+    var names = (PluginRuntime.GetParameter(parameters, key) as JsonArray)?
+      .Select(node => node?.GetValue<string>())
+      .Where(text => !string.IsNullOrWhiteSpace(text))
+      .Cast<string>()
+      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return names is { Count: > 0 } ? names : null;
+  }
+
+  /// <summary>
+  /// The requested names no row has, or null when every one was found: a misspelt name used to just make the total
+  /// smaller (audit 2026-12-22). CIVIL3D.OBJECT_NOT_FOUND when none of them was found, since a total of 0 would read as
+  /// an answer.
+  /// </summary>
+  internal static List<string>? NamesNotFound(HashSet<string>? requested, List<Dictionary<string, object?>> rows, string what)
+  {
+    if (requested == null) return null;
+    var missing = requested.Except(rows.Select(row => row["name"] as string ?? ""), StringComparer.OrdinalIgnoreCase).ToList();
+    if (missing.Count == requested.Count)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No {what} is named {string.Join(", ", missing.Select(name => $"'{name}'"))}.");
+    }
+
+    return missing.Count == 0 ? null : missing;
   }
 
   /// <summary>
@@ -948,7 +972,7 @@ public static class QuantityCommands
   /// groups on the corridor's baseline alignments, so this lists each group's lists and their material names
   /// (SampleLineGroup.MaterialLists / GetMaterialNamesInMapping), without volumes (qtyCorridorVolumes has those).
   /// Read-only. An empty <c>materialLists</c> comes with a <c>note</c>. CIVIL3D.INVALID_INPUT without
-  /// <c>corridorName</c>, CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor. No TS domain calls it yet.
+  /// <c>corridorName</c>, CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor.
   /// </summary>
   public static Task<object?> QtyMaterialListGetAsync(JsonObject? parameters)
   {

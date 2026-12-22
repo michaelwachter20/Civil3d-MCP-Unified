@@ -113,7 +113,13 @@ public static class PointCreationGate
         $"was changed. Ask the user in the chat whether they want the points; if they do, try again after {DeclinedPauseSeconds} s from their no.");
     }
 
-    var allowed = await CivilExecution.OnMainThreadAsync(() => Task.FromResult(Ask(what, details, action)));
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
+    var allowed = await CivilExecution.OnMainThreadAsync(() =>
+    {
+      // The caller may have hung up while Civil 3D was busy: don't ask for nobody.
+      cancellation.ThrowIfCancellationRequested();
+      return Task.FromResult(Ask(what, details, action));
+    });
     if (!allowed)
     {
       _lastDeclinedUtc = DateTime.UtcNow;

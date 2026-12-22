@@ -24,9 +24,8 @@ export const NOT_LISTENING_NOTE = "Civil 3D isn't listening: it is closed, or it
   "Civil 3D and turn the AI connection on (Civil 3D MCP ribbon tab, or the C3DMCPSTART command); don't keep retrying until they have.";
 
 /** Whether a failure means no Civil 3D is listening (as opposed to one that is busy). */
-export function isNotListening(code: string, message: string): boolean {
-  return code === "CIVIL3D.CONNECTION_FAILED"
-    || /failed to connect|connection to civil 3d plugin .*(timed out|closed before it was made)/i.test(message);
+export function isNotListening(message: string): boolean {
+  return /failed to connect|connection to civil 3d plugin .*(timed out|closed before it was made)/i.test(message);
 }
 
 const failures = new Map<string, { count: number; last: number }>();
@@ -74,7 +73,8 @@ export interface FailureAdvice {
 
 /**
  * The advice for one failure: matching lessons (at most three) and the repeat note. Never throws: advice is extra,
- * and a failure to give it must not hide the real error.
+ * and a failure to give it must not hide the real error. `mayChange`: whether the action can change the drawing or
+ * files; a read that got no answer is safe to send again.
  */
 export async function adviseOnFailure(
   tool: string,
@@ -82,16 +82,16 @@ export async function adviseOnFailure(
   args: unknown,
   code: string,
   message: string,
-  pluginMethods: string[] = [],
   outcome?: string,
+  mayChange = true,
 ): Promise<FailureAdvice> {
   if (NO_ADVICE.has(code)) return {};
-  if (outcome === "unknown") {
+  if (outcome === "unknown" && mayChange) {
     // A timed-out or cancelled call may still have run in Civil 3D: "try again" here could apply a change twice
     // (it used to say exactly that, next to the outcome advice saying never to resend).
     return { note: "This call may still have run in Civil 3D: check the drawing before sending it again." };
   }
-  if (isNotListening(code, message)) {
+  if (isNotListening(message)) {
     return { note: NOT_LISTENING_NOTE };
   }
   if (TRANSIENT.has(code)) {
@@ -111,7 +111,6 @@ export async function adviseOnFailure(
   const advice: FailureAdvice = {};
   try {
     // The message only: tool, action and method names ("addLabel") matched every lesson about labels (seen live).
-    void pluginMethods;
     // Two topics at least: one plain word of a message ("surface", "pipe") matched lessons about something else.
     const lessons = lessonsRelevantTo(message, cachedRelease(), 3, 2);
     if (lessons.length > 0) advice.relatedLessons = lessons;

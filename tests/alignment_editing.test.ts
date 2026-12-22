@@ -386,7 +386,7 @@ describe("civil3d_profile_add_curve input schema", () => {
     expect(result.curveType).toBe("symmetric_parabola");
   });
 
-  it("accepts asymmetric_parabola", () => {
+  it("refuses asymmetric_parabola, which the plugin can't add", () => {
     expect(
       ProfileAddCurveSchema.safeParse({
         alignmentName: "Road",
@@ -395,7 +395,7 @@ describe("civil3d_profile_add_curve input schema", () => {
         length: 100,
         curveType: "asymmetric_parabola",
       }).success,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("rejects zero curve length", () => {

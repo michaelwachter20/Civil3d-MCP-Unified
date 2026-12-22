@@ -91,7 +91,7 @@ public static class SurfaceCommands
           ["dependentAlignments"] = dependents.Alignments,
           ["dependentCorridors"] = dependents.Corridors,
           ["dependentSurfaces"] = dependents.Surfaces,
-          ["dependentSampleLineGroups"] = dependents.SampleLineGroups,
+          ["dependentSampleLineGroups"] = null,
           ["note"] = "This surface has no points yet.",
         };
       }
@@ -127,11 +127,12 @@ public static class SurfaceCommands
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["isReference"] = surface.IsReferenceObject,
         // 2026-12-03 review: one Dependents pass (it walked every alignment, corridor and network twice), and the
-        // surfaces and sample line groups that use this one are listed too.
+        // surfaces that paste this one in are listed too.
         ["dependentAlignments"] = dependents.Alignments,
         ["dependentCorridors"] = dependents.Corridors,
         ["dependentSurfaces"] = dependents.Surfaces,
-        ["dependentSampleLineGroups"] = dependents.SampleLineGroups,
+        // Null, not an empty list: these aren't looked at (see Dependents), and [] read as "none use it".
+        ["dependentSampleLineGroups"] = null,
       };
     });
   }
@@ -140,7 +141,7 @@ public static class SurfaceCommands
   /// What uses a surface: alignments with a profile sampled from it, corridors with a target on it, pipe networks with
   /// it as their reference, and surfaces with a paste-surface operation of it. TIN volume surfaces and sample line groups
   /// aren't checked: reading what they use needs them open for write, which crashed Civil 3D in this read (live 2026-12-04). Each list
-  /// holds names; a surface listed as "volume surface X" or "surface X (paste)" says how it depends.
+  /// holds names; a surface is listed as "surface X (paste)".
   /// </summary>
   private static SurfaceDependents Dependents(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId surfaceId)
@@ -180,7 +181,7 @@ public static class SurfaceCommands
       var other = CivilObjectUtils.GetRequiredObject<CivilSurface>(transaction, otherId, OpenMode.ForRead);
       // A volume surface's base and comparison can only be read with GetVolumeProperties, which needs the volume surface
       // open for write (it crashed Civil 3D with eNotOpenForWrite here, live 2026-12-04), so volume surfaces aren't checked.
-      if (other is TinVolumeSurface) continue;
+      if (other is TinVolumeSurface or GridVolumeSurface) continue;
 
       try
       {
@@ -205,14 +206,28 @@ public static class SurfaceCommands
     // Sample line groups aren't checked: their section sources can only be read with SampleLineGroup.GetSectionSources(),
     // which updates the group and crashed Civil 3D (eNotOpenForWrite) on a group opened for read in this read-only
     // request (live 2026-12-04; ScriptSandbox blocks the same call in scripts).
-    var sampleLineGroups = new List<string>();
+    return new SurfaceDependents(alignments, corridors, networks, surfaces);
+  }
 
-    return new SurfaceDependents(alignments, corridors, networks, surfaces, sampleLineGroups);
+  /// <summary>What <see cref="Dependents"/> can't check, as words ("2 volume surface(s) and 1 sample line group(s)"), or
+  /// null when the drawing has none.</summary>
+  private static string? UncheckedUsers(
+    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, ObjectId surfaceId)
+  {
+    var volumeSurfaces = civilDoc.GetSurfaceIds().Cast<ObjectId>()
+      .Count(id => id != surfaceId && !id.IsErased
+        && transaction.GetObject(id, OpenMode.ForRead) is TinVolumeSurface or GridVolumeSurface);
+    var groups = civilDoc.GetAlignmentIds().Cast<ObjectId>()
+      .Sum(id => CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).GetSampleLineGroupIds().Count);
+    var parts = new List<string>();
+    if (volumeSurfaces > 0) parts.Add($"{volumeSurfaces} volume surface(s)");
+    if (groups > 0) parts.Add($"{groups} sample line group(s)");
+    return parts.Count == 0 ? null : string.Join(" and ", parts);
   }
 
   /// <summary>The names of what uses a surface (see <see cref="Dependents"/>).</summary>
   private sealed record SurfaceDependents(
-    List<string> Alignments, List<string> Corridors, List<string> Networks, List<string> Surfaces, List<string> SampleLineGroups);
+    List<string> Alignments, List<string> Corridors, List<string> Networks, List<string> Surfaces);
 
   /// <summary>Whether a surface has no points: its statistics and extents throw then ("no point or triangle").</summary>
   internal static bool IsEmpty(CivilSurface surface)
@@ -358,15 +373,7 @@ public static class SurfaceCommands
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      // Civil 3D would quietly make "EG (1)" and leave the caller adding points to the wrong surface.
-      foreach (ObjectId existingId in civilDoc.GetSurfaceIds())
-      {
-        var existing = CivilObjectUtils.GetRequiredObject<CivilSurface>(transaction, existingId, OpenMode.ForRead);
-        if (string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase))
-        {
-          throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A surface named '{existing.Name}' is already in this drawing.");
-        }
-      }
+      RequireNewSurfaceName(civilDoc, transaction, name);
 
       var styleId = LookupUtils.GetSurfaceStyleId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "style"));
       var layerName = PluginRuntime.GetOptionalString(parameters, "layer");
@@ -395,10 +402,25 @@ public static class SurfaceCommands
     });
   }
 
+  /// <summary>CIVIL3D.CONFLICT when a surface already has this name: Civil 3D would quietly make "EG (1)" and leave the
+  /// caller adding points to the wrong surface.</summary>
+  private static void RequireNewSurfaceName(
+    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string name)
+  {
+    foreach (ObjectId existingId in civilDoc.GetSurfaceIds())
+    {
+      var existing = CivilObjectUtils.GetRequiredObject<CivilSurface>(transaction, existingId, OpenMode.ForRead);
+      if (string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"A surface named '{existing.Name}' is already in this drawing.");
+      }
+    }
+  }
+
   /// <summary>Erases surface <c>name</c> (one undo step). Approval-gated on the TypeScript side. Refuses with
-  /// CIVIL3D.CONFLICT, naming them, when alignments (EG profiles), corridors (targets), pipe networks, other surfaces
-  /// (volume base/comparison, paste) or sample line groups (section sources) use it; CIVIL3D.OBJECT_NOT_FOUND for an
-  /// unknown name.</summary>
+  /// CIVIL3D.CONFLICT, naming them, when alignments (EG profiles), corridors (targets), pipe networks or surfaces that
+  /// paste it in use it; CIVIL3D.OBJECT_NOT_FOUND for an unknown name. Volume surfaces and sample line groups can't be
+  /// checked (see <see cref="Dependents"/>), so the answer's <c>note</c> says when the drawing has any.</summary>
   public static Task<object?> DeleteSurfaceAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
@@ -410,18 +432,19 @@ public static class SurfaceCommands
         .Concat(dependents.Corridors.Select(item => $"corridor {item}"))
         .Concat(dependents.Networks.Select(item => $"pipe network {item}"))
         .Concat(dependents.Surfaces)
-        .Concat(dependents.SampleLineGroups.Select(item => $"sample line group {item}"))
         .ToList();
       if (users.Count > 0)
       {
         throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Surface '{surface.Name}' is used by {string.Join(", ", users)}. Change those first.");
       }
 
+      var unchecked_ = UncheckedUsers(civilDoc, transaction, surface.ObjectId);
       surface.Erase();
       return new Dictionary<string, object?>
       {
         ["name"] = name,
         ["deleted"] = true,
+        ["note"] = unchecked_ == null ? null : $"Not checked whether these used it: {unchecked_}. Look at them, and undo if one did.",
       };
     });
   }
@@ -1188,10 +1211,15 @@ public static class SurfaceCommands
             entry["objectType"] = drawingObjects.ObjectType.ToString();
             entry["description"] = drawingObjects.Description;
             break;
+          case SurfaceOperationPasteSurface paste:
+            entry["surface"] = !paste.SurfaceId.IsNull && !paste.SurfaceId.IsErased
+              && transaction.GetObject(paste.SurfaceId, OpenMode.ForRead) is CivilSurface pasted ? pasted.Name : null;
+            break;
         }
 
         // Edits come by the hundred (each swapped edge is one operation): a run of the same kind counts as one entry.
-        if (operations.Count > 0 && entry.Count == 2 && operations[^1]["type"] as string == type && operations[^1].Count <= 3)
+        if (operations.Count > 0 && entry.Count == 2 && operations[^1]["type"] as string == type
+          && Equals(operations[^1]["enabled"], operation.Enabled) && operations[^1].Count <= 3)
         {
           operations[^1]["times"] = (operations[^1].TryGetValue("times", out var times) && times is int n ? n : 1) + 1;
           continue;
@@ -1309,13 +1337,6 @@ public static class SurfaceCommands
         var maxX = extents.Value.MaxPoint.X;
         var minY = extents.Value.MinPoint.Y;
         var maxY = extents.Value.MaxPoint.Y;
-        var gridPoints = (Math.Floor((maxX - minX) / gridSpacing) + 1) * (Math.Floor((maxY - minY) / gridSpacing) + 1);
-        if (gridPoints > MaxGridSamples)
-        {
-          throw new JsonRpcDispatchException(
-            "CIVIL3D.INVALID_INPUT",
-            $"gridSpacing {gridSpacing} gives about {gridPoints:0} grid points over surface '{name}' ({maxX - minX:0.##} x {maxY - minY:0.##} {units}), more than {MaxGridSamples}: use a larger spacing.");
-        }
 
         // Read once, checked (a missing x was a NullReferenceException), and one collection for every grid point (a
         // new one was built per point). 2026-12-03 review.
@@ -1324,6 +1345,24 @@ public static class SurfaceCommands
           ? new Point2dCollection(StationMath.ReadVertices(boundaryNode, "sampleSurfaceElevations boundary", minimumCount: 3)
             .Select(vertex => new Point2d(vertex.X, vertex.Y)).ToArray())
           : null;
+        if (boundaryPoints != null)
+        {
+          // Only the boundary's part of the grid is walked and counted, on the same grid lines: a small boundary on a
+          // large surface was refused for the points outside it (audit 2026-12-22).
+          var corners = boundaryPoints.Cast<Point2d>().ToList();
+          minX += Math.Max(0, Math.Floor((corners.Min(point => point.X) - minX) / gridSpacing)) * gridSpacing;
+          minY += Math.Max(0, Math.Floor((corners.Min(point => point.Y) - minY) / gridSpacing)) * gridSpacing;
+          maxX = Math.Min(maxX, corners.Max(point => point.X));
+          maxY = Math.Min(maxY, corners.Max(point => point.Y));
+        }
+
+        var gridPoints = Math.Max(0, Math.Floor((maxX - minX) / gridSpacing) + 1) * Math.Max(0, Math.Floor((maxY - minY) / gridSpacing) + 1);
+        if (gridPoints > MaxGridSamples)
+        {
+          throw new JsonRpcDispatchException(
+            "CIVIL3D.INVALID_INPUT",
+            $"gridSpacing {gridSpacing} gives about {gridPoints:0} grid points over surface '{name}' ({maxX - minX:0.##} x {maxY - minY:0.##} {units}), more than {MaxGridSamples}: use a larger spacing.");
+        }
 
         for (var x = minX; x <= maxX; x += gridSpacing)
         {
@@ -1466,6 +1505,7 @@ public static class SurfaceCommands
         }
       }
 
+      RequireNewSurfaceName(civilDoc, transaction, name);
       var styleId = LookupUtils.GetSurfaceStyleId(civilDoc, transaction, style);
 
       var surfaceId = CreateTinSurface(name, styleId);
@@ -1524,12 +1564,13 @@ public static class SurfaceCommands
     return inside;
   }
 
-  /// <summary>"TINVolume", "Grid", or "TIN" for anything else.</summary>
+  /// <summary>"TINVolume", "GridVolume", "Grid", or "TIN" for anything else.</summary>
   private static string MapSurfaceType(CivilSurface surface)
   {
     return surface switch
     {
       TinVolumeSurface => "TINVolume",
+      GridVolumeSurface => "GridVolume",
       GridSurface => "Grid",
       _ => "TIN",
     };

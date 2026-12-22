@@ -1,7 +1,7 @@
 ---
 name: change_surface_boundary_type
 category: surfaces
-description: Change a TIN surface boundary's type (e.g. Hide to Outer) - remove the one existing boundary and add the same polyline again with the new type at the end of the definition, rebuild, and count visible triangles inside/outside the polyline.
+description: Change a TIN surface boundary to an Outer boundary (e.g. from Hide) - remove the one existing boundary and add the same polyline again as Outer at the end of the definition, rebuild, and count visible triangles inside/outside the polyline.
 requires_write: true
 civil3d_versions: 2027
 parameters:
@@ -20,7 +20,8 @@ parameters:
 ## Notes
 - Destructive boundary (whole triangles), no triangles split, no points added.
 - Added at the end of the definition, so earlier edge swaps and line deletions are covered by it.
-- Expects exactly one boundary on the surface; adjust the script if there are more.
+- Expects exactly one boundary on the surface; adjust the script if there are more. For another type, change
+  `SurfaceBoundaryType.Outer` in the script.
 - Hide vs outer matters per deliverable: hiding a feature from a surface for one sheet set can blank that feature's
   sections in another drawing made from it.
 

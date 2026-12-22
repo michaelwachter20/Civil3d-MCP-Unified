@@ -1,7 +1,7 @@
 ---
 name: earthwork_report
 category: workflows
-description: Generate a complete earthwork report - iterates alignments, creates profiles from a surface, and computes cut/fill volumes
+description: Gather the starting data for an earthwork report - a surface's elevations and point count, and every alignment with its existing profiles. Reads only; it computes no volumes and creates no profiles (use surface_volume for cut and fill)
 requires_write: false
 parameters:
   - name: surfaceName
@@ -68,6 +68,6 @@ return new {
 ```
 
 ## Usage Notes
-- This is a complex workflow skill - the AI should adapt it to the specific use case
+- A starting point: adapt it to what the report needs
 - For actual volume computation between surfaces, use the surface_volume skill
 - Combine with station_offset skill for detailed station-by-station analysis

@@ -92,12 +92,14 @@ public static class DataShortcutCommands
         RestoreProject(workingFolder, current);
       }
 
-      // Whether each of the drawing's own objects is published: by name in the current project's list, as publishing
-      // itself checks (line ~697). It was read from property names Civil 3D 2027 doesn't have, so always false (ADN
+      // Whether each of the drawing's own objects is published: by name and kind in the current project's list (a
+      // published surface EG doesn't make a profile EG published). It was read from property names Civil 3D 2027 doesn't have, so always false (ADN
       // review and plugin audit 2026-12-10).
       foreach (var item in exportable)
       {
-        item["isExported"] = published.Any(entry => string.Equals((string?)entry["name"], (string?)item["objectName"], StringComparison.OrdinalIgnoreCase));
+        item["isExported"] = published.Any(entry =>
+          string.Equals((string?)entry["name"], (string?)item["objectName"], StringComparison.OrdinalIgnoreCase)
+          && IsType(entry["type"] ?? string.Empty, (string)item["objectType"]!));
       }
 
       return new Dictionary<string, object?>
@@ -596,8 +598,9 @@ public static class DataShortcutCommands
   /// <summary>
   /// Lists the references that look out of date and, unless <c>dryRun</c>, runs SynchronizeReferences. The command
   /// runs inside the host gate in command context (Editor.CommandAsync, like acad_command) and this request waits for
-  /// it, so its drawing changes are one undo step of this request (status "synchronized"). It covers every reference
-  /// in the drawing: <c>shortcutNames</c> and <c>projectFolder</c> only filter what is reported. Nothing stale answers
+  /// it, so its drawing changes are one undo step of this request. The references are then read again: status
+  /// "synchronized" when none of those reported is out of date any more, else "not_confirmed" with the ones that still
+  /// are in <c>stillOutOfDate</c>. It covers every reference in the drawing: <c>shortcutNames</c> and <c>projectFolder</c> only filter what is reported. Nothing stale answers
   /// "up_to_date" without running anything. CIVIL3D.COMMAND_FAILED when the command fails.
   /// </summary>
   public static async Task<object?> SyncDataShortcutsAsync(JsonObject? parameters)
@@ -640,39 +643,64 @@ public static class DataShortcutCommands
     // The command changes the drawing, so it runs inside the host gate, in command context, and this request waits for
     // it (as acad_command does): one undo step, on the verified drawing, with nothing else running at the same time.
     AiPermissions.RequireDrawingWrite();
-    return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
+    await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
       await RunCommandAsync(doc, "SynchronizeReferences");
-
-      var notes = new List<string>
-      {
-        "Civil 3D's SynchronizeReferences command ran and finished in this request.",
-      };
-
-      if (!string.IsNullOrWhiteSpace(projectFolder))
-      {
-        notes.Add($"The requested project folder was '{projectFolder}'. Civil 3D sync scope still depends on the active Data Shortcuts project.");
-      }
-
-      if (shortcutNames.Count > 0)
-      {
-        notes.Add("Civil 3D's manual synchronize command applies to the active drawing's references; shortcutNames were treated as a filter for reporting, not as a guaranteed command-line scope.");
-      }
-
-      return new Dictionary<string, object?>
-      {
-        ["projectFolder"] = projectFolder,
-        ["shortcutNames"] = shortcutNames,
-        ["dryRun"] = false,
-        ["staleReferenceCount"] = staleReferences.Count,
-        ["targetReferences"] = staleReferences,
-        ["status"] = "synchronized",
-        ["dialogRequired"] = false,
-        ["command"] = "SynchronizeReferences",
-        ["notes"] = notes,
-      };
+      return null;
     });
+
+    var notes = new List<string>
+    {
+      "Civil 3D's SynchronizeReferences command ran and finished in this request.",
+    };
+
+    if (!string.IsNullOrWhiteSpace(projectFolder))
+    {
+      notes.Add($"The requested project folder was '{projectFolder}'. Civil 3D sync scope still depends on the active Data Shortcuts project.");
+    }
+
+    if (shortcutNames.Count > 0)
+    {
+      notes.Add("Civil 3D's manual synchronize command applies to the active drawing's references; shortcutNames were treated as a filter for reporting, not as a guaranteed command-line scope.");
+    }
+
+    // The command says nothing when a source drawing is missing or locked, and "synchronized" was answered whatever it
+    // did (audit 2026-12-22). A failure here must not read as a failed sync: the command has already run.
+    List<Dictionary<string, object?>>? stillOutOfDate = null;
+    try
+    {
+      var after = await RequireDictionary(ListDataShortcutsAsync(), "listDataShortcuts");
+      stillOutOfDate = (after["incoming"] as List<Dictionary<string, object?>> ?? new List<Dictionary<string, object?>>())
+        .Where(item => !(item["isSynced"] as bool? ?? false))
+        .Where(item => shortcutNames.Count == 0 || shortcutNames.Contains(item["objectName"]?.ToString() ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        .ToList();
+    }
+    catch (Exception exception)
+    {
+      PluginLog.Warn("DataShortcuts", $"The references couldn't be read again after synchronizing: {exception.Message}");
+      notes.Add("The references couldn't be read again afterwards, so whether they are up to date isn't known: check with data_shortcut_list.");
+    }
+
+    if (stillOutOfDate is { Count: > 0 })
+    {
+      notes.Add($"{stillOutOfDate.Count} reference(s) are still out of date: their source drawing may be missing, moved or open elsewhere.");
+    }
+
+    return new Dictionary<string, object?>
+    {
+      ["projectFolder"] = projectFolder,
+      ["shortcutNames"] = shortcutNames,
+      ["dryRun"] = false,
+      ["staleReferenceCount"] = staleReferences.Count,
+      ["targetReferences"] = staleReferences,
+      ["stillOutOfDate"] = stillOutOfDate,
+      ["status"] = stillOutOfDate is { Count: 0 } ? "synchronized" : "not_confirmed",
+      ["dialogRequired"] = false,
+      ["command"] = "SynchronizeReferences",
+      ["notes"] = notes,
+    };
   }
 
   /// <summary>
@@ -702,9 +730,10 @@ public static class DataShortcutCommands
       }
 
       RequireShortcutFolder();
-      if (!PublishedItems().Any(item => string.Equals((string?)item["name"], objectName, StringComparison.OrdinalIgnoreCase)))
+      if (!PublishedItems().Any(item => string.Equals((string?)item["name"], objectName, StringComparison.OrdinalIgnoreCase)
+            && IsType(item["type"] ?? string.Empty, objectType)))
       {
-        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{objectName}' isn't published to project '{Projects().Current}': publish it from its drawing with data_shortcut_create first.");
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No {objectType} '{objectName}' is published to project '{Projects().Current}': publish it from its drawing with data_shortcut_create first.");
       }
 
       var made = Shortcuts.CreateReference(database, sourceFilePath, objectName, types[0]);
@@ -849,21 +878,6 @@ public static class DataShortcutCommands
       if (propertyValue.HasValue)
       {
         return propertyValue.Value;
-      }
-    }
-
-    return null;
-  }
-
-  /// <summary>The first of <paramref name="propertyNames"/> that reads as non-empty text (late-bound), else null.</summary>
-  private static string? GetAnyString(object value, params string[] propertyNames)
-  {
-    foreach (var propertyName in propertyNames)
-    {
-      var propertyValue = CivilObjectUtils.GetStringProperty(value, propertyName);
-      if (!string.IsNullOrWhiteSpace(propertyValue))
-      {
-        return propertyValue;
       }
     }
 

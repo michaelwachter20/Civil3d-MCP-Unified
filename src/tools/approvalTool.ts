@@ -13,7 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { approvalPolicy, isApprovalRequired } from "./approvalPolicy.js";
 import { captureToolHandler } from "./toolHandlerRegistry.js";
-import { approvalTargetFor } from "./domainRuntime.js";
+import { approvalTargetFor, asInvalidInput } from "./domainRuntime.js";
 import { findManifestAction, findManifestActionByCall } from "./toolManifest.js";
 
 type JsonObject = Record<string, unknown>;
@@ -69,6 +69,14 @@ function resolveApprovalTarget(args: { toolName: string; action: string; paramet
   return { ...target, approvalTarget: approvalTargetFor(args.toolName, target.actionDefinition, parsedArgs) };
 }
 
+/**
+ * The tools' arguments, checked here too: the MCP library checks an MCP client's, but the HTTP bridge hands them over as
+ * sent, so a missing toolName was a crash and a ttlSeconds over the 600 s limit was taken.
+ */
+function parseArguments(rawArgs: JsonObject) {
+  return asInvalidInput(() => z.object(approvalInputShape).parse(rawArgs));
+}
+
 /** An MCP result carrying `structuredContent` both as pretty JSON text and as structured content. */
 function successResult(structuredContent: JsonObject) {
   return {
@@ -105,7 +113,7 @@ function errorResult(toolName: string, error: unknown) {
 export function registerApprovalTool(server: McpServer) {
   const previewHandler = async (rawArgs: JsonObject) => {
     try {
-      const args = rawArgs as { toolName: string; action: string; parameters: JsonObject };
+      const args = parseArguments(rawArgs);
       const target = resolveApprovalTarget(args);
       const unsupported = target.actionDefinition.unsupported;
       const requiresApproval = isApprovalRequired(target.approvalTarget);
@@ -128,12 +136,7 @@ export function registerApprovalTool(server: McpServer) {
 
   const requestHandler = async (rawArgs: JsonObject) => {
     try {
-      const args = rawArgs as {
-        toolName: string;
-        action: string;
-        parameters: JsonObject;
-        ttlSeconds?: number;
-      };
+      const args = parseArguments(rawArgs);
       const target = resolveApprovalTarget(args);
       const receipt = await approvalPolicy.requestApproval(
         target.approvalTarget,

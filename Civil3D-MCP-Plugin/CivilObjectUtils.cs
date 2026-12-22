@@ -392,34 +392,6 @@ public static class CivilObjectUtils
     Civil3DCompatibility.TrySetProperty(obj, "Name", name);
   }
 
-  /// <summary>A static method call late-bound (Civil3DCompatibility); null when there is no matching method.</summary>
-  public static object? InvokeStaticMethod(Type type, string methodName, params object?[] arguments)
-  {
-    return Civil3DCompatibility.InvokeStaticMethod(type, methodName, arguments);
-  }
-
-  /// <summary>
-  /// Puts <paramref name="obj"/> on <paramref name="layer"/>, creating the layer (default properties) when the drawing
-  /// doesn't have it. Use only inside a write. Every error is swallowed: the object simply keeps its layer.
-  /// </summary>
-  public static void TrySetLayer(AcDbObject obj, string layer, Database database, Transaction transaction)
-  {
-    try
-    {
-      var layerTable = transaction.GetObject(database.LayerTableId, OpenMode.ForRead) as LayerTable;
-      if (layerTable == null) return;
-      if (!layerTable.Has(layer))
-      {
-        var lt = transaction.GetObject(database.LayerTableId, OpenMode.ForWrite) as LayerTable;
-        var ltr = new LayerTableRecord { Name = layer };
-        lt!.Add(ltr);
-        transaction.AddNewlyCreatedDBObject(ltr, true);
-      }
-      Civil3DCompatibility.TrySetProperty(obj, "Layer", layer);
-    }
-    catch { /* ignore layer errors */ }
-  }
-
   /// <summary>A COGO point as the answer shape: number, name, x/y/z, raw and full description.</summary>
   public static Dictionary<string, object?> ToPointData(CogoPoint point)
   {

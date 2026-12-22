@@ -15,7 +15,9 @@
  *     guesses in inferDerivedRequiredFields.
  * An explicit route replaces the derived one for the same tool and action.
  */
+import type { ZodTypeAny } from "zod";
 import { TOOL_CATALOG as TOOL_METADATA_CATALOG } from "../tools/tool_catalog.js";
+import { findManifestAction } from "../tools/toolManifest.js";
 import type {
   ToolCatalogEntry as ToolMetadataCatalogEntry,
   ToolDomain,
@@ -181,7 +183,7 @@ const EXPLICIT_TOOL_CATALOG: ToolCatalogEntry[] = [
     domain: "surface",
     toolName: "civil3d_surface_volume_calculate",
     action: "calculate",
-    keywords: ["surface volume", "cut fill", "cut/fill", "compare surfaces", "surface volume between"],
+    keywords: ["surface volume", "cut fill", "cut/fill", "compare surfaces", "surface volume between", "volume between surfaces"],
     requiredFields: ["baseSurface", "comparisonSurface"],
     description: "Calculates cut/fill volume between two named Civil 3D surfaces.",
     buildToolArgs: buildPassthroughArgs(
@@ -697,6 +699,18 @@ function inferDerivedRequiredFields(
   return [];
 }
 
+/**
+ * The guessed fields when the action takes them all, else the ones its own schema requires. The guesses go by the
+ * operation's name, so "get" and "delete" asked for `name` on tools without one (a profile, a parcel, points), and the
+ * orchestrator then refused calls that had everything.
+ */
+function fieldsTheActionTakes(toolName: string, operation: string | undefined, guessed: string[]): string[] {
+  const schema = operation ? findManifestAction(toolName, operation)?.actionDefinition.inputSchema : undefined;
+  const shape = (schema as { shape?: Record<string, ZodTypeAny> } | undefined)?.shape;
+  if (!shape || guessed.every((field) => field in shape)) return guessed;
+  return Object.keys(shape).filter((field) => field !== "action" && !shape[field].safeParse(undefined).success);
+}
+
 /** "Civil 3D Surface" + "volume_report" -> "Civil 3D Surface Volume Report" (unless the name already says it). */
 function buildDerivedTitle(tool: ToolMetadataCatalogEntry, operation?: string): string {
   if (!operation) {
@@ -791,7 +805,7 @@ function buildDerivedRouteEntries(): ToolCatalogEntry[] {
         toolName: tool.toolName,
         action,
         keywords: buildDerivedKeywords(tool, operation),
-        requiredFields: inferDerivedRequiredFields(tool, operation),
+        requiredFields: fieldsTheActionTakes(tool.toolName, operation, inferDerivedRequiredFields(tool, operation)),
         description: tool.description,
         buildToolArgs: buildDerivedToolArgs(operation),
         source: "derived",

@@ -251,7 +251,7 @@ public static class GeometricDesignChecks
 
       // K is the curve's length per percent of grade change.
       var gradeChangePercent = Math.Abs(piece.GradeOut - piece.GradeIn) * 100;
-      if (criteria.MinKValue is { } minK && gradeChangePercent > 0 && piece.Length / gradeChangePercent < minK)
+      if (criteria.MinKValue is { } minK && gradeChangePercent > 0 && !SightMath.MeetsK(piece.Length / gradeChangePercent, minK))
       {
         var kValue = piece.Length / gradeChangePercent;
         findings.Add(new Dictionary<string, object?>

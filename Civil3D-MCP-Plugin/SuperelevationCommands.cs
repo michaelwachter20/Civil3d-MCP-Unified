@@ -290,8 +290,9 @@ public static class SuperelevationCommands
               $"No lane cross-slope is defined at station {station} on alignment '{alignmentName}'.");
           }
 
-          if ((leftSlope.HasValue && Math.Abs(leftSlope.Value) > maximum)
-            || (rightSlope.HasValue && Math.Abs(rightSlope.Value) > maximum))
+          // 0.07 x 100 is 7.000000000000001, so a plain > flagged 7 % against a 7 % maximum (audit 2026-12-22).
+          if ((leftSlope.HasValue && Math.Abs(leftSlope.Value) > maximum + 1e-6)
+            || (rightSlope.HasValue && Math.Abs(rightSlope.Value) > maximum + 1e-6))
           {
             violations.Add(new Dictionary<string, object?>
             {
@@ -469,7 +470,7 @@ public static class SuperelevationCommands
       {
         sb.AppendLine();
         sb.AppendLine("SUPERELEVATION TABLE");
-        sb.AppendLine($"{"Station",-14} {"Left Slope %",-14} {"Right Slope %",-14} {"Notes",-20}");
+        sb.AppendLine($"{"Station",-14} {"Left Slope %",-14} {"Right Slope %",-14} {"Station Type",-20}");
         sb.AppendLine(new string('-', 62));
         foreach (var row in rawTable)
         {
@@ -478,8 +479,7 @@ public static class SuperelevationCommands
           var station = row.TryGetValue("station", out var st) && st != null ? $"{Convert.ToDouble(st):F3}" : "—";
           var left = row.TryGetValue("leftSlope", out var ls) && ls != null ? $"{Convert.ToDouble(ls):F2}" : "—";
           var right = row.TryGetValue("rightSlope", out var rs) && rs != null ? $"{Convert.ToDouble(rs):F2}" : "—";
-          var notes = row.TryGetValue("notes", out var n) ? n?.ToString() ?? "" : "";
-          sb.AppendLine($"{station,-14} {left,-14} {right,-14} {notes,-20}");
+          sb.AppendLine($"{station,-14} {left,-14} {right,-14} {row["stationType"],-20}");
         }
       }
 

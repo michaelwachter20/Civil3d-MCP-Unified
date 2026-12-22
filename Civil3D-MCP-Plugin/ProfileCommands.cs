@@ -28,7 +28,7 @@ public static class ProfileCommands
 {
   /// <summary>
   /// The profiles of <c>alignmentName</c>: name, handle, type (surface, layout or superimposed), station range and
-  /// elevation range. <c>style</c> is always empty here (getProfile reads it). Read only.
+  /// elevation range, and the style's name. Read only.
   /// <c>alignmentName</c> is required; CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment.
   /// </summary>
   public static Task<object?> ListProfilesAsync(JsonObject? parameters)

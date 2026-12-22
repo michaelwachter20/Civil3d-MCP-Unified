@@ -60,8 +60,8 @@ const PointGroupsResponseSchema = z.object({
 });
 
 /**
- * Which points `transform` moves: the listed numbers, else the members of the point group. With neither, the plugin
- * moves every point in the drawing, so the action asks for allPoints: true then.
+ * Which points `transform` moves: the listed numbers and the members of the point group (both when both are given). With
+ * neither, the plugin moves every point in the drawing, so the action asks for allPoints: true then.
  */
 const PointTransformSelectionShape = {
   pointNumbers: z.array(z.number().int().positive()).optional(),
@@ -249,7 +249,8 @@ const PointTransformArgsSchema = z.object({
  * The point domain: `civil3d_point` (COGO points: list, get, create, import, delete, export, transform) and point
  * groups, with their aliases. Points are survey data: the server instructions tell the AI never to move or edit
  * them unless the user asks. Every action is one call to PointCommands.cs or PointGroupCommands.cs; import, export
- * and delete are approval-gated. Import takes the point data as text (`data`, with its `format`), not a file path.
+ * and delete are approval-gated. `import` takes the point data as text (`data`, with its `format`); `import_file` takes a
+ * file.
  * Listed in toolManifest.ts; exposures[0] is the canonical tool.
  */
 export const POINT_DOMAIN_DEFINITION: DomainToolDefinition = {

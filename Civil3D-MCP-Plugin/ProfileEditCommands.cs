@@ -200,10 +200,12 @@ public static class ProfileEditCommands
         curves.Add(new Dictionary<string, object?> { ["station"] = station, ["length"] = length });
       }
 
+      // The saved profile's PVIs are read once for all the rows, not once per row.
+      List<(double Station, double Elevation)>? saved = null;
       foreach (var (station, elevation, _) in rows)
       {
         PostCommitVerification.ExpectFact<Profile>(profile.ObjectId, $"PVI at station {station}, elevation {elevation}",
-          p => PviPoints(p).Any(point => Math.Abs(point.Station - station) < 0.001 && Math.Abs(point.Elevation - elevation) < 0.001));
+          p => (saved ??= PviPoints(p)).Any(point => Math.Abs(point.Station - station) < 0.001 && Math.Abs(point.Elevation - elevation) < 0.001));
       }
 
       return new Dictionary<string, object?>
@@ -485,7 +487,7 @@ public static class ProfileEditCommands
 
         var isSag = gradeOut > gradeIn;
         var requiredK = isSag ? kSagMin : kCrestMin;
-        var passes = kValue >= requiredK || double.IsPositiveInfinity(kValue);
+        var passes = SightMath.MeetsK(kValue, requiredK);
 
         results.Add(new Dictionary<string, object?>
         {
@@ -502,7 +504,8 @@ public static class ProfileEditCommands
         index++;
       }
 
-      var allPass = results.All(r => (bool)(r["passes"] ?? false));
+      // Null with no curves: there was nothing to pass or fail (it read "All 0 vertical curve(s) meet minimum K").
+      bool? allPass = results.Count == 0 ? null : results.All(r => (bool)(r["passes"] ?? false));
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
@@ -517,7 +520,9 @@ public static class ProfileEditCommands
         ["kCrestMinimum"] = kCrestMin,
         ["curves"] = results,
         ["allPass"] = allPass,
-        ["summary"] = allPass
+        ["summary"] = allPass == null
+          ? "This profile has no vertical curves, so there was no K to check."
+          : allPass == true
           ? $"All {results.Count} vertical curve(s) meet minimum K values for {designSpeed} design speed."
           : $"{results.Count(r => !(bool)(r["passes"] ?? false))} of {results.Count} curve(s) fail minimum K value requirements.",
       };

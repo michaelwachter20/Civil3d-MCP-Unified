@@ -29,7 +29,7 @@ Requires **Autodesk Civil 3D 2027** on Windows. Everything below runs locally on
 The AI connection is **off** every time Civil 3D starts. AI assistants can only work in a session after you turn it on.
 
 - **Ribbon:** on the **Civil 3D MCP** tab, click **AI Connection** to switch it on or off. Under the button,
-  a green dot means **Running** and a red dot means **Off**. **Details** shows what it's doing.
+  a green dot with the session number and port means it is on, and a red dot means **Off**. **Details** shows what it's doing.
 - **Commands:** `C3DMCPSTART` (on), `C3DMCPSTOP` (off), `C3DMCPSTATUS` (show state), `C3DMCPFOLLOW` (turn
   "the view follows the AI's changes" on or off), `C3DMCPABOUT` (version, maintainer, credits and licence; also the
   ribbon's **About** button).
@@ -89,7 +89,7 @@ With a drawing open in Civil 3D, ask your AI app to run `civil3d_health`, or som
 - Risky changes (deleting, writing files, C# and AutoCAD commands) ask for approval first, and each change the AI
   makes is a single `UNDO` step.
 - The assistant learns as you work. With your OK it saves, under `Documents\Project Knowledge\civil3d`: your
-  preferences and rules (`preferences.json`, loaded into every new chat), lessons about the Civil 3D API
+  preferences and rules (`preferences.json`, read by the AI at the start of every chat), lessons about the Civil 3D API
   (`memory\lessons.jsonl`), skills (`skills\`) and scripts (`scripts\`, runnable in Civil 3D with `MCPRUN`). Nothing
   is thrown away: older versions of skills and scripts go to an `_archive` folder. These are plain files you can open and edit, and updates never
   overwrite them.

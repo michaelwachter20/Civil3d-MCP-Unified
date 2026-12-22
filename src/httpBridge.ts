@@ -166,7 +166,9 @@ async function readJsonBody(request: IncomingMessage, maxBodyBytes: number): Pro
   const chunks: Buffer[] = [];
   let total = 0;
 
-  for await (const chunk of request) {
+  // destroyOnReturn: false keeps the connection when the loop stops early, so the 413 reaches a client that is still
+  // sending; the default closed it and the client saw a reset connection.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBodyBytes) {
@@ -340,7 +342,6 @@ const LEGACY_TOOL_NAMES = new Set([
   "civil3d_list_profiles",
   "civil3d_list_assemblies",
   "civil3d_list_corridors",
-  "civil3d_alignment_report",
   "civil3d_surface_report",
 ]);
 
@@ -360,10 +361,6 @@ async function executeLegacyTool(toolName: string, parameters: Record<string, un
       return await executeToolCallViaOrchestrator("civil3d_assembly", { action: "list" });
     case "civil3d_list_corridors":
       return await executeToolCallViaOrchestrator("civil3d_corridor", { action: "list" });
-    case "civil3d_alignment_report":
-      return await executeToolCallViaOrchestrator("civil3d_alignment_report", {
-        alignmentName: parameters.alignmentName,
-      });
     case "civil3d_surface_report":
       return await executeToolCallViaOrchestrator("civil3d_surface", {
         action: "get",

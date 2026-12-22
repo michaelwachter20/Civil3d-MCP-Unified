@@ -87,7 +87,13 @@ foreach (ObjectId id in ms) {
   foreach (int li in ml.GetLeaderIndexes()) foreach (int ll in ml.GetLeaderLineIndexes(li)) anchors.Add(ml.GetFirstVertex(ll));
 }
 double colTol = Args.GetDouble("columnToleranceFt", 50);
-var ordered = anchors.GroupBy(a => Math.Round(a.X / colTol)).OrderBy(g => g.Key).SelectMany(g => g.OrderByDescending(a => a.Y)).ToList();
+// Columns start at their leftmost anchor: rounding X into bins split a column that sat on a bin's edge.
+var ordered = new List<Point3d>(); var column = new List<Point3d>();
+foreach (var a in anchors.OrderBy(a => a.X)) {
+  if (column.Count > 0 && a.X - column[0].X > colTol) { ordered.AddRange(column.OrderByDescending(p => p.Y)); column.Clear(); }
+  column.Add(a);
+}
+ordered.AddRange(column.OrderByDescending(p => p.Y));
 
 var lines = group.GetSampleLineIds().Cast<ObjectId>().Select(id => Get<SampleLine>(id)).Where(sl => !skip.Contains(sl.Name)).OrderBy(sl => sl.Station).ToList();
 var plan = new List<(SampleLine sl, Point3d at, bool exists)>();

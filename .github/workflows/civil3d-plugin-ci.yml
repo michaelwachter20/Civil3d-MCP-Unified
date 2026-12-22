@@ -20,7 +20,10 @@ jobs:
         run: dotnet build ./Civil3D-MCP-Plugin/Civil3DMcpPlugin.csproj -c Release /p:Civil3DReferencesPath="$env:CIVIL3D_REFERENCES_PATH"
       - name: Build Node runtime for live smoke
         if: ${{ vars.RUN_CIVIL3D_LIVE_SMOKE == 'true' }}
-        run: npm run build
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
       - name: Validate production MCP client
         if: ${{ vars.RUN_CIVIL3D_LIVE_SMOKE == 'true' }}
         run: node ./scripts/live-mcp-client-smoke.mjs

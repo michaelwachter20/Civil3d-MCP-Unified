@@ -62,6 +62,8 @@ public static class CostEstimationCommands
       var quantityLines = new List<Dictionary<string, object?>>();
       var notes = new List<string>();
       AddAlignmentNote(alignmentName, notes);
+      if (includeEarthwork) AddOneSurfaceNote(baseSurface, designSurface, notes);
+      if (includePipeLengths) AddPressureNetworkNote(civilDoc, notes);
 
       // Earthwork volumes
       if (includeEarthwork && !string.IsNullOrWhiteSpace(baseSurface) && !string.IsNullOrWhiteSpace(designSurface))
@@ -84,7 +86,7 @@ public static class CostEstimationCommands
       if (includePipeLengths)
       {
         var lengthUnit = DesignMath.LengthPayUnit(CivilObjectUtils.LinearUnits(database));
-        var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction);
+        var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction, notes);
         foreach (var (netName, length) in pipeNetworks)
         {
           quantityLines.Add(MakeLine(string.Empty, $"Pipe Network '{netName}' — Total Length", lengthUnit, Math.Round(length, 1), payItems, notes));
@@ -94,7 +96,7 @@ public static class CostEstimationCommands
       // Structure counts
       if (includeStructureCounts)
       {
-        var structureCounts = GetStructureCounts(civilDoc, transaction);
+        var structureCounts = GetStructureCounts(civilDoc, transaction, notes);
         foreach (var (typeName, count) in structureCounts)
         {
           quantityLines.Add(MakeLine(string.Empty, typeName, "EA", count, payItems, notes));
@@ -156,6 +158,8 @@ public static class CostEstimationCommands
       var matched = new HashSet<PayItem>();
       var notes = new List<string>();
       AddAlignmentNote(alignmentName, notes);
+      AddOneSurfaceNote(baseSurface, designSurface, notes);
+      AddPressureNetworkNote(civilDoc, notes);
       double subtotal = 0;
 
       // Earthwork
@@ -177,17 +181,25 @@ public static class CostEstimationCommands
 
       // Pipe lengths
       var lengthUnit = DesignMath.LengthPayUnit(CivilObjectUtils.LinearUnits(database));
-      var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction);
+      var pipeNetworks = GetAllPipeNetworkLengths(civilDoc, transaction, notes);
       foreach (var (netName, length) in pipeNetworks)
       {
         AddCostLine(lineItems, payItems, matched, string.Empty, $"Pipe Network '{netName}'", lengthUnit, Math.Round(length, 1), notes, ref subtotal);
       }
 
       // Structure counts
-      var structs = GetStructureCounts(civilDoc, transaction);
+      var structs = GetStructureCounts(civilDoc, transaction, notes);
       foreach (var (typeName, count) in structs)
       {
         AddCostLine(lineItems, payItems, matched, string.Empty, typeName, "EA", count, notes, ref subtotal);
+      }
+
+      // A quantity no pay item prices adds nothing to the total. It read as unitPrice 0, a real price of nothing, so an
+      // estimate missing half its lines looked complete (audit 2026-12-22).
+      var unpriced = lineItems.Where(line => line["unitPrice"] == null).Select(line => line["description"]).ToList();
+      if (unpriced.Count > 0)
+      {
+        notes.Add($"{unpriced.Count} of {lineItems.Count} quantities have no matching pay item and are NOT in the total (see unpricedLines).");
       }
 
       double mobilizationCost = subtotal * mobilizationPct / 100.0;
@@ -205,6 +217,7 @@ public static class CostEstimationCommands
         ["totalEstimatedCost"] = Math.Round(total, 2),
         // Invariant (2026-12-03 review): on a German PC N2 wrote "$1.234,56".
         ["totalFormatted"] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"${total:N2}"),
+        ["unpricedLines"] = unpriced,
         ["unmatchedPayItems"] = payItems.Where(item => !matched.Contains(item)).Select(item => item.Description).ToList(),
         ["notes"] = notes,
         ["note"] = "Estimate is preliminary. Field verification of quantities required for bid documents. "
@@ -235,7 +248,21 @@ public static class CostEstimationCommands
   private static void AddAlignmentNote(string? alignmentName, List<string> notes)
   {
     if (string.IsNullOrWhiteSpace(alignmentName)) return;
-    notes.Add($"alignmentName '{alignmentName}' was not applied: quantities are earthwork between the two surfaces, the corridor's material lists and every pipe network and structure in the drawing, not limited to one alignment.");
+    notes.Add($"alignmentName '{alignmentName}' was not applied: quantities are earthwork between the two surfaces, the corridor's material lists and every gravity pipe network and structure in the drawing, not limited to one alignment.");
+  }
+
+  /// <summary>Earthwork needs both surfaces; with only one it was left out without a word.</summary>
+  private static void AddOneSurfaceNote(string? baseSurface, string? designSurface, List<string> notes)
+  {
+    if (string.IsNullOrWhiteSpace(baseSurface) == string.IsNullOrWhiteSpace(designSurface)) return;
+    notes.Add($"Earthwork was left out: it needs both baseSurface and designSurface, and only {(string.IsNullOrWhiteSpace(baseSurface) ? "designSurface" : "baseSurface")} was given.");
+  }
+
+  /// <summary>Only gravity networks are measured; pressure networks in the drawing are named as missing.</summary>
+  private static void AddPressureNetworkNote(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, List<string> notes)
+  {
+    var count = PressureNetworkCommands.GetPressureNetworkIds(civilDoc).Count();
+    if (count > 0) notes.Add($"{count} pressure network(s) in the drawing aren't counted here: civil3d_quantity_takeoff action=pressure_network_lengths gives their lengths.");
   }
 
   /// <summary>The caller's pay items; entries without a description are dropped and a bad unitPrice counts as 0.</summary>
@@ -299,8 +326,8 @@ public static class CostEstimationCommands
       ["description"] = description,
       ["unit"] = unit,
       ["quantity"] = quantity,
-      ["unitPrice"] = match?.UnitPrice ?? 0,
-      ["lineTotal"] = Math.Round(lineTotal, 2),
+      ["unitPrice"] = match?.UnitPrice,
+      ["lineTotal"] = match != null ? Math.Round(lineTotal, 2) : (object?)null,
     });
   }
 
@@ -407,75 +434,66 @@ public static class CostEstimationCommands
 
   /// <summary>
   /// Total pipe length (3D, else 2D, else Length) per gravity pipe network, in drawing units, read late-bound; networks
-  /// with no length are left out. Any error yields whatever was collected so far.
+  /// with no length are left out. A network that can't be read, or a pipe with no readable length, is named in
+  /// <paramref name="notes"/>: skipping it silently made the estimate too low.
   /// </summary>
-  private static List<(string NetworkName, double Length)> GetAllPipeNetworkLengths(object civilDoc, Transaction transaction)
+  private static List<(string NetworkName, double Length)> GetAllPipeNetworkLengths(
+    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, List<string> notes)
   {
     var results = new List<(string, double)>();
-    try
+    foreach (ObjectId id in civilDoc.GetPipeNetworkIds())
     {
-      var candidates = new object?[]
+      if (id == ObjectId.Null) continue;
+      var networkName = "Unknown";
+      try
       {
-        CivilObjectUtils.InvokeMethod(civilDoc, "GetPipeNetworkIds"),
-      };
-
-      foreach (var candidate in candidates)
-      {
-        if (candidate is not IEnumerable enumerable) continue;
-        foreach (var item in enumerable)
+        var network = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Network>(transaction, id, OpenMode.ForRead);
+        networkName = network.Name;
+        double totalLength = 0;
+        var unread = 0;
+        foreach (ObjectId pipeId in network.GetPipeIds())
         {
-          if (item is not ObjectId id || id == ObjectId.Null) continue;
-          var network = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, id, OpenMode.ForRead);
-          var networkName = CivilObjectUtils.GetName(network) ?? "Unknown";
-          double totalLength = 0;
-
-          // Sum all pipe lengths
-          var pipeIds = CivilObjectUtils.InvokeMethod(network, "GetPipeIds") as IEnumerable;
-          if (pipeIds != null)
-          {
-            foreach (var pItem in pipeIds)
-            {
-              if (pItem is not ObjectId pId || pId == ObjectId.Null) continue;
-              var pipe = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, pId, OpenMode.ForRead);
-              var length = CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length3D")
-                        ?? CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length2D")
-                        ?? CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length") ?? 0;
-              totalLength += length;
-            }
-          }
-
-          if (totalLength > 0) results.Add((networkName, totalLength));
+          if (pipeId == ObjectId.Null) continue;
+          var pipe = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, pipeId, OpenMode.ForRead);
+          var length = CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length3D")
+                    ?? CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length2D")
+                    ?? CivilObjectUtils.GetPropertyValue<double?>(pipe, "Length");
+          if (length is { } value) totalLength += value;
+          else unread++;
         }
+
+        if (unread > 0) notes.Add($"Pipe network '{networkName}': {unread} pipe(s) have no readable length and aren't in its total.");
+        if (totalLength > 0) results.Add((networkName, totalLength));
+      }
+      catch (Exception exception) when (exception is not OperationCanceledException)
+      {
+        notes.Add($"Pipe network '{networkName}' couldn't be read ({exception.Message}), so its pipes aren't counted.");
       }
     }
-    catch { /* skip */ }
+
     return results;
   }
 
   /// <summary>
-  /// Structure counts across all pipe networks by part family and size (else description), read late-bound; erased or
-  /// unreadable structures are skipped and errors yield what was counted. 2026-12-03 review: grouping by PartType put
+  /// Structure counts across all pipe networks by part family and size (else description), read late-bound. A network
+  /// whose structures can't all be read is named in <paramref name="notes"/>. 2026-12-03 review: grouping by PartType put
   /// every manhole of every size in one line, which a pay item can't price.
   /// </summary>
-  private static List<(string TypeName, double Count)> GetStructureCounts(object civilDoc, Transaction transaction)
+  private static List<(string TypeName, double Count)> GetStructureCounts(
+    Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, List<string> notes)
   {
     var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-    try
+    foreach (ObjectId netId in civilDoc.GetPipeNetworkIds())
     {
-      var networkIds = CivilObjectUtils.InvokeMethod(civilDoc, "GetPipeNetworkIds") as IEnumerable;
-      if (networkIds == null) return [];
-
-      foreach (var netItem in networkIds)
+      if (netId == ObjectId.Null) continue;
+      var networkName = "Unknown";
+      try
       {
-        if (netItem is not ObjectId netId || netId == ObjectId.Null) continue;
-        var network = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, netId, OpenMode.ForRead);
-
-        var structIds = CivilObjectUtils.InvokeMethod(network, "GetStructureIds") as IEnumerable;
-        if (structIds == null) continue;
-
-        foreach (var sItem in structIds)
+        var network = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Network>(transaction, netId, OpenMode.ForRead);
+        networkName = network.Name;
+        foreach (ObjectId sId in network.GetStructureIds())
         {
-          if (sItem is not ObjectId sId || sId.IsNull || sId.IsErased) continue;
+          if (sId.IsNull || sId.IsErased) continue;
           if (transaction.GetObject(sId, OpenMode.ForRead, false) is not DBObject structure) continue;
           var family = CivilObjectUtils.GetStringProperty(structure, "PartFamilyName");
           var size = CivilObjectUtils.GetStringProperty(structure, "PartSizeName");
@@ -487,8 +505,11 @@ public static class CostEstimationCommands
           counts[typeName] = counts.GetValueOrDefault(typeName) + 1;
         }
       }
+      catch (Exception exception) when (exception is not OperationCanceledException)
+      {
+        notes.Add($"Structures of pipe network '{networkName}' couldn't all be read ({exception.Message}), so the structure counts are too low.");
+      }
     }
-    catch { /* skip */ }
 
     return counts.Select(kv => ($"{kv.Key} (Structure)", (double)kv.Value)).ToList();
   }

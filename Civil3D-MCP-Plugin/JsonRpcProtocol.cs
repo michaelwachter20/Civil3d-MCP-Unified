@@ -15,14 +15,15 @@ internal static class JsonRpcProtocol
 {
   /// <summary>
   /// A success response: <c>{jsonrpc, id, result}</c> with the handler's return value serialized in camelCase
-  /// (dictionaries keep their own keys).
+  /// (dictionaries keep their own keys). The id is copied: attached to this answer it couldn't go into the error answer
+  /// when writing the result fails, and the caller got no answer at all (audit 2026-12-22).
   /// </summary>
   public static string SerializeResult(JsonNode? id, object? result)
   {
     var response = new JsonObject
     {
       ["jsonrpc"] = "2.0",
-      ["id"] = id,
+      ["id"] = id?.DeepClone(),
       ["result"] = result == null ? null : JsonSerializer.SerializeToNode(result, SerializerOptions),
     };
 
@@ -35,7 +36,7 @@ internal static class JsonRpcProtocol
     var response = new JsonObject
     {
       ["jsonrpc"] = "2.0",
-      ["id"] = id,
+      ["id"] = id?.DeepClone(),
       ["error"] = new JsonObject
       {
         ["code"] = numericCode,

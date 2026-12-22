@@ -67,11 +67,12 @@ const PipeFlowSchema = z.object({
   designFlow: z.number().positive(),
 });
 
-/** One step of a workflow result: what ran (`action` as "<domain>.<action>"), whether it ran, and its answer. */
+/** One step of a workflow result ("completed", "skipped", or what the plugin answered instead, such as "not_confirmed";
+ * those were refused as a wrong answer shape, after the change had been made): what ran (`action` as "<domain>.<action>"), whether it ran, and its answer. */
 const WorkflowStepSchema = z.object({
   name: z.string(),
   action: z.string(),
-  status: z.enum(["completed", "skipped"]),
+  status: z.string(),
   result: z.unknown().optional(),
 });
 
@@ -602,6 +603,12 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
         let hydraulicAnalysisResult: unknown;
 
         if (args.runHydraulicAnalysis ?? true) {
+          // The analysis takes one flow for the whole network; the sizing may have used one per pipe.
+          if (Array.isArray(args.perPipeDesignFlows) && args.perPipeDesignFlows.length > 0) {
+            warnings.push(args.designFlow ?? args.defaultDesignFlow
+              ? "The hydraulic analysis checked every pipe at one flow (designFlow, else defaultDesignFlow), not at perPipeDesignFlows: use the sizing step for those pipes."
+              : "The hydraulic analysis checked every pipe at its own full capacity, because no designFlow or defaultDesignFlow was given; perPipeDesignFlows were used for the sizing only.");
+          }
           hydraulicAnalysisResult = await PIPE_DOMAIN_DEFINITION.actions.hydraulic_analysis.execute({
             action: "hydraulic_analysis",
             networkName: args.networkName,

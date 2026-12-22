@@ -71,7 +71,7 @@ const SectionGetDataArgsSchema = z.object({
 /**
  * A new sample line group `groupName` on the alignment, with one sample line per station: the given `stations`, or
  * every `interval` from the alignment's start station. Each line runs `leftWidth` left and `rightWidth` right of the
- * alignment and is named "SL-<station>". `surfaces` names the sources to sample; an empty list samples every source.
+ * alignment and is named after the group, "SL-" and its station. `surfaces` names the sources to sample; an empty list samples every source.
  * The plugin always creates a new group; it doesn't add lines to an existing one.
  */
 const SectionCreateSampleLinesArgsSchema = z.object({
@@ -512,7 +512,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_section_view_export",
       displayName: "Civil 3D Section View Export",
-      description: "Export Civil 3D section data to a CSV or text file, including station, offset, and surface elevation data per section.",
+      description: "Export Civil 3D section data to a .csv file, including station, offset, and surface elevation data per section.",
       inputShape: {
         alignmentName: z.string(),
         sampleLineGroupName: z.string(),

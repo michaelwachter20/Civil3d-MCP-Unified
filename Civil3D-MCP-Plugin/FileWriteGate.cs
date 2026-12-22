@@ -36,14 +36,18 @@ internal static class FileWriteGate
         $"The user said no to a command that writes a file {sinceNo.TotalSeconds:0} s ago, so Civil 3D didn't ask again ({command}). Nothing ran. Ask the user in the chat; if they want it, try again after {DeclinedPauseSeconds} s from their no.");
     }
 
-    var drawing = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?.Name;
+    var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     var answers = string.Join("\n", tokens.Select(token => "  " + (token as string ?? token?.ToString() ?? "")));
-    var details = (string.IsNullOrWhiteSpace(drawing) ? "" : $"From drawing: {Path.GetFileName(drawing)}\n\n")
-      + "The command and its answers, as the AI sends them (a path among them is where the file goes):\n" + answers;
+    var details = "The command and its answers, as the AI sends them (a path among them is where the file goes):\n" + answers;
     var what = $"The {command} command, which writes a file wherever its answers say: {Summary(tokens)}";
-    var allowed = await CivilExecution.OnMainThreadAsync(() => Task.FromResult(
-      ConsentWindow.Ask($"Civil 3D MCP: write a file with {command}?", "The AI (Civil 3D MCP) wants to run a command that writes a file:",
-        what, details, TimeoutSeconds, "FileWriteGate")));
+    var allowed = await CivilExecution.OnMainThreadAsync(() =>
+    {
+      // The caller may have hung up while Civil 3D was busy: don't ask for nobody.
+      cancellation.ThrowIfCancellationRequested();
+      var drawing = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?.Name;
+      return Task.FromResult(ConsentWindow.Ask($"Civil 3D MCP: write a file with {command}?", "The AI (Civil 3D MCP) wants to run a command that writes a file:",
+        what, (string.IsNullOrWhiteSpace(drawing) ? "" : $"From drawing: {Path.GetFileName(drawing)}\n\n") + details, TimeoutSeconds, "FileWriteGate"));
+    });
     if (!allowed)
     {
       _lastDeclinedUtc = DateTime.UtcNow;

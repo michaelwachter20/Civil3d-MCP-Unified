@@ -23,9 +23,12 @@ internal static class ScriptResultSerializer
 
   private static readonly JsonSerializerOptions Options = CreateOptions();
 
+  /// <summary>For a JsonNode the script built: as deep as the answer around it can carry (64 levels, less its own).</summary>
+  private static readonly JsonSerializerOptions NodeOptions = new(CreateOptions()) { MaxDepth = 56 };
+
   /// <summary>
-  /// The value as JSON: null stays null, a JsonNode is copied, anything else goes through System.Text.Json with the
-  /// converters below (cycles ignored, depth 32, fields included, enums as names, NaN/Infinity allowed). Never throws
+  /// The value as JSON: null stays null, a JsonNode is written out and read back (NaN becomes "NaN"; one that can't be
+  /// written used to fail only after the commit), anything else goes through System.Text.Json with the converters below (cycles ignored, depth 32, fields included, enums as names, NaN/Infinity allowed). Never throws
   /// for an unserializable value (except cancellation): it returns {type, text, serializationWarning}. Over 4 MB of
   /// JSON returns {truncated, originalCharacters, preview (first 100,000 characters), hint}.
   /// </summary>
@@ -36,15 +39,12 @@ internal static class ScriptResultSerializer
       return null;
     }
 
-    if (value is JsonNode node)
-    {
-      return node.DeepClone();
-    }
-
     JsonNode? result;
     try
     {
-      result = JsonSerializer.SerializeToNode(value, value.GetType(), Options);
+      result = value is JsonNode node
+        ? JsonNode.Parse(node.ToJsonString(NodeOptions))
+        : JsonSerializer.SerializeToNode(value, value.GetType(), Options);
     }
     catch (System.Exception exception) when (exception is not OperationCanceledException)
     {

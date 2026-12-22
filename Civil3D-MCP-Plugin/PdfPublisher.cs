@@ -66,6 +66,12 @@ internal static class PdfPublisher
     FileBoundary.RequireExistingFolder(outputPath);
     var (drawingPath, sheets, unsaved, savedAt) = await CivilExecution.ReadAsync((document, _, database, transaction) =>
     {
+      // Before the old PDF is deleted below; RunPublishCommandAsync checks again right before it starts.
+      if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.HOST_BUSY", "Civil 3D is already plotting or publishing. Try again when that finishes. Nothing was published.");
+      }
+
       // Background publishing reads the drawing from disk: a drawing never saved has nothing there to publish.
       if (string.IsNullOrWhiteSpace(document.Name) || !File.Exists(document.Name))
       {
@@ -239,7 +245,8 @@ internal static class PdfPublisher
   /// <summary>
   /// Waits (off AutoCAD's main thread, outside the host gate, so Civil 3D and other requests carry on) until the
   /// background job has written the PDF: a file newer than <paramref name="started"/> that nothing holds open and
-  /// whose page count is the sheets', or whose size stopped changing when its pages can't be counted. Then checks it
+  /// whose page count is the sheets', or whose size stopped changing (for 2 s when its pages can't be counted, for 10 s
+  /// when there are fewer: a sheet that failed used to read as "still publishing" forever). Then checks it
   /// (<see cref="Check"/>). After <see cref="FinishWait"/> it answers with Finished false instead of failing.
   /// </summary>
   private static async Task<Result> WaitForPdfAsync(string outputPath, IReadOnlyList<Sheet> sheets, DateTime started, bool unsaved, DateTime savedAt)
@@ -263,7 +270,7 @@ internal static class PdfPublisher
       var pageCount = ReadPdfPageSizes(outputPath)?.Count;
       stableChecks = file.Length == lastSize ? stableChecks + 1 : 0;
       lastSize = file.Length;
-      if (pageCount == sheets.Count || (pageCount == null && stableChecks >= 4))
+      if (pageCount == sheets.Count || stableChecks >= (pageCount == null ? 4 : 20))
       {
         return Check(outputPath, sheets, warnings);
       }
@@ -320,7 +327,7 @@ internal static class PdfPublisher
     }
     else if (pdfPages.Count != sheets.Count)
     {
-      warnings.Add($"The PDF has {pdfPages.Count} page(s), not the {sheets.Count} sheet(s) published: open it and check.");
+      warnings.Add($"The PDF has {pdfPages.Count} page(s), not the {sheets.Count} sheet(s) asked for: open it and check which are missing (a layout made since the last save isn't in the saved file that was plotted).");
     }
     else
     {

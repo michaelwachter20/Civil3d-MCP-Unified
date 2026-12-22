@@ -104,6 +104,10 @@ describe("Civil 3D offline help", () => {
         arguments: { action: "get_topic", id: topicId, version: "2026", includeImages: true, maxImages: 1 },
       });
       expect(topic.content.map((item) => item.type)).toEqual(["text", "resource_link", "image"]);
+      // relatedTopicIds list Autodesk's own ids: they open a topic too.
+      const byGuid = await client.callTool({ name: "civil3d_help", arguments: { action: "get_topic", id: TOPIC_ID, version: "2026" } });
+      expect(byGuid.isError).not.toBe(true);
+      expect(JSON.stringify(byGuid.content)).toContain("Grading Optimization Workflow");
       const imageUri = (topic.content[1] as { uri: string }).uri;
       const image = await client.readResource({ uri: imageUri });
       expect(image.contents[0]).toMatchObject({ uri: imageUri, mimeType: "image/png" });

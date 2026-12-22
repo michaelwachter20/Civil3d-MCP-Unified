@@ -136,7 +136,7 @@ public static class CorridorCommands
       $"Rebuilding corridor {name}",
       "corridor_rebuild",
       requestId,
-      PluginRuntime.GetActiveDrawingIdentity());
+      await CivilExecution.OnMainThreadAsync(() => Task.FromResult(PluginRuntime.GetActiveDrawingIdentity())));
     job.CancellationSource = new CancellationTokenSource();
     var cancellationToken = job.CancellationSource.Token;
 
@@ -258,7 +258,8 @@ public static class CorridorCommands
   /// <summary>
   /// Cut, fill and net volume between one of corridor <c>name</c>'s surfaces (<c>corridorSurface</c>, which must be
   /// built) and a drawing surface (<c>referenceSurface</c>), in the drawing's volume units, from a temporary TIN
-  /// volume surface (see <see cref="ComputeVolumeBetweenSurfaces"/>). CIVIL3D.OBJECT_NOT_FOUND for an unknown
+  /// volume surface (see <see cref="ComputeVolumeBetweenSurfaces"/>), with a <c>warning</c> when the corridor is out of
+  /// date. CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// corridor surface, CIVIL3D.API_ERROR for one that isn't built.
   /// </summary>
   public static Task<object?> ComputeCorridorVolumesAsync(JsonObject? parameters)
@@ -275,7 +276,11 @@ public static class CorridorCommands
       // The reference (existing ground) is the base and the corridor the comparison, so cut is ground above the
       // corridor, as surface volumes and earthwork_summary report it. The two were the other way round, which swapped
       // cut and fill (seen live: 13,569 cut / 121,740 fill where the ground is mostly cut).
-      return ComputeVolumeBetweenSurfaces(database, transaction, referenceSurface, corridorSurface);
+      var volumes = ComputeVolumeBetweenSurfaces(database, transaction, referenceSurface, corridorSurface);
+      volumes["warning"] = corridor.IsOutOfDate
+        ? $"Corridor '{corridor.Name}' is out of date, so these volumes are of the design as last built: rebuild it (civil3d_corridor action=rebuild) and measure again."
+        : null;
+      return volumes;
     });
   }
 

@@ -149,15 +149,6 @@ public static class JobRegistry
     return record;
   }
 
-  /// <summary>Drops finished jobs that ended before <paramref name="cutoff"/>; returns how many. Running jobs are never dropped.</summary>
-  public static int PurgeTerminalJobsOlderThan(DateTimeOffset cutoff)
-  {
-    lock (RetentionSync)
-    {
-      return PurgeTerminalJobsOlderThanCore(cutoff);
-    }
-  }
-
   /// <summary>A job by id (after dropping expired ones); CIVIL3D.OBJECT_NOT_FOUND when it doesn't exist or has expired.</summary>
   public static JobRecord Get(string jobId)
   {

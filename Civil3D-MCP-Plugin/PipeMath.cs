@@ -183,8 +183,20 @@ public static class PipeMath
   }
 
   /// <summary>One pipe of a network for <see cref="WalkHgl"/>: the node (structure, or a free pipe end) water leaves
-  /// it at downstream and enters it at upstream, its friction loss, and its invert at the downstream end.</summary>
-  public sealed record HglPipe(string Name, string UpstreamNode, string DownstreamNode, double HeadLoss, double DownstreamInvert);
+  /// it at downstream and enters it at upstream, its friction loss, and its invert at the downstream end. With
+  /// <paramref name="UpstreamInvert"/> and <paramref name="WaterDepth"/> (its normal depth at the flow, or its full height
+  /// at capacity and above) the HGL never drops below the water standing in it.</summary>
+  public sealed record HglPipe(string Name, string UpstreamNode, string DownstreamNode, double HeadLoss, double DownstreamInvert,
+    double? UpstreamInvert = null, double? WaterDepth = null)
+  {
+    /// <summary>The HGL at the pipe's two ends when its downstream node stands at <paramref name="nodeHgl"/>.</summary>
+    public (double Downstream, double Upstream) Levels(double nodeHgl)
+    {
+      var downstream = WaterDepth is double depth ? Math.Max(nodeHgl, DownstreamInvert + depth) : nodeHgl;
+      var upstream = downstream + HeadLoss;
+      return (downstream, WaterDepth is double normal && UpstreamInvert is double invert ? Math.Max(upstream, invert + normal) : upstream);
+    }
+  }
 
   /// <summary>A pipe's place on the hydraulic grade line: HGL at its downstream and upstream ends, the outfall node its
   /// controlling path drains to, and its order (the step at which the walk reached its downstream node: outfalls
@@ -195,7 +207,8 @@ public static class PipeMath
   /// The hydraulic grade line of a gravity network by its topology, not as one chain: each outfall (a node no pipe
   /// leaves) starts at <paramref name="tailwater"/>, or without one at the lowest downstream invert of the pipes that
   /// reach it; every pipe adds its own loss to the HGL at its downstream node, and a node takes the highest HGL of the
-  /// pipes leaving it (the controlling path when a network splits). So a branch only carries the losses of the pipes
+  /// pipes leaving it (the controlling path when a network splits). A pipe that says its water depth never starts below
+  /// it: started at the invert, a pipe carrying more than its capacity read as free surface (audit 2026-12-22). So a branch only carries the losses of the pipes
   /// between it and its outfall, never those of an unrelated branch. A loop is broken at the node where it is first
   /// reached; a loop that reaches no outfall starts at its lowest invert. Returns one entry per pipe, outfalls first.
   /// </summary>
@@ -238,7 +251,7 @@ public static class PipeMath
         {
           var upstream = pipe.UpstreamNode;
           if (hgl.ContainsKey(upstream)) continue;
-          var value = hgl[downstream] + pipe.HeadLoss;
+          var value = pipe.Levels(hgl[downstream]).Upstream;
           if (!candidate.TryGetValue(upstream, out var best) || value > best.Hgl)
           {
             candidate[upstream] = (value, outfallOf[downstream]);
@@ -270,8 +283,11 @@ public static class PipeMath
 
     var rank = order.Select((node, index) => (node, index)).ToDictionary(item => item.node, item => item.index);
     return pipes
-      .Select(pipe => new HglNode(pipe.Name, hgl[pipe.DownstreamNode], hgl[pipe.DownstreamNode] + pipe.HeadLoss,
-        outfallOf[pipe.DownstreamNode], rank[pipe.DownstreamNode]))
+      .Select(pipe =>
+      {
+        var (down, up) = pipe.Levels(hgl[pipe.DownstreamNode]);
+        return new HglNode(pipe.Name, down, up, outfallOf[pipe.DownstreamNode], rank[pipe.DownstreamNode]);
+      })
       .OrderBy(node => node.Order)
       .ThenBy(node => node.Name, StringComparer.Ordinal)
       .ToList();

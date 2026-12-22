@@ -54,10 +54,6 @@ public static class CivilExecution
   }
 
   /// <summary>
-  /// Reads use command context only when CIVIL3D_READ_CONTEXT=command (the
-  /// pre-2027-fork behavior, which adds an empty undo step per read).
-  /// </summary>
-  /// <summary>
   /// Set inside a command-context run that is known to keep no change (a measure, opening or switching drawings, a read
   /// in command context), so UndoGuard doesn't count its blank undo step as one of the AI's changes: "undo the AI's last
   /// change" then undid the blank step and left the real change (2026-12-03 review). A box per run, so every await
@@ -72,6 +68,10 @@ public static class CivilExecution
     if (RunKeptNothing.Value is { } box) box.Value = true;
   }
 
+  /// <summary>
+  /// Reads use command context only when CIVIL3D_READ_CONTEXT=command (the
+  /// pre-2027-fork behavior, which adds an empty undo step per read).
+  /// </summary>
   private static readonly bool ReadsUseCommandContext =
     string.Equals(Environment.GetEnvironmentVariable("CIVIL3D_READ_CONTEXT"), "command", StringComparison.OrdinalIgnoreCase);
 
@@ -92,9 +92,7 @@ public static class CivilExecution
     }
     _mainThreadContext = new System.Windows.Threading.DispatcherSynchronizationContext(
       System.Windows.Threading.Dispatcher.CurrentDispatcher);
-    PluginLog.Info("CivilExecution", _mainThreadContext == null
-      ? "No main-thread synchronization context; reads will use command context (adds undo steps)."
-      : $"Read-only requests run outside command context via {_mainThreadContext.GetType().Name}.");
+    PluginLog.Info("CivilExecution", $"Read-only requests run outside command context via {_mainThreadContext.GetType().Name}.");
   }
 
   /// <summary>
@@ -604,6 +602,8 @@ public static class CivilExecution
     AiPermissions.RequireDrawingWrite();
     Task<T> Run()
     {
+      // Again once the work starts, as in ExecuteAsync.
+      AiPermissions.RequireDrawingWrite();
       var (doc, civilDoc) = GetVerifiedActiveDocuments();
       using var documentLock = doc.LockDocument();
       using var changes = ViewFollower.Track(doc.Database);

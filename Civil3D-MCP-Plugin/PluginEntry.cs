@@ -106,9 +106,8 @@ public sealed class PluginEntry : IExtensionApplication
   public void AboutCommand() => AboutWindow.Show();
 
   /// <summary>Turns the AI connection on for this session (used by C3DMCPSTART and the ribbon toggle): starts the
-  /// listener on port 8080 and refreshes the ribbon. When the port is taken (usually another Civil 3D window with the
-  /// connection on) it logs the error and tells the user on the command line, or in an alert when no drawing is
-  /// open; it doesn't throw.</summary>
+  /// listener on the first free port from 8080 to 8089 and refreshes the ribbon. When none is free it logs the error and
+  /// tells the user on the command line, or in an alert when no drawing is open; it doesn't throw.</summary>
   internal static void TurnOn()
   {
     try

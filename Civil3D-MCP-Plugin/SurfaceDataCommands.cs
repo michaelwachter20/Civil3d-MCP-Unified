@@ -93,12 +93,13 @@ public static class SurfaceDataCommands
   /// <c>weedingAngle</c> (default 0 = keep every vertex); maxDistance must exceed weedingDistance, or Civil 3D throws.
   /// Objects at elevation 0 are left out and listed (almost always contours never given an elevation) unless
   /// <c>includeZero</c>. Rebuilds the surface. Warns when the surface already has a boundary. Refuses an unknown handle
-  /// or another kind of object (CIVIL3D.INVALID_INPUT), an unknown surface, a data-shortcut reference.
+  /// or another kind of object (CIVIL3D.INVALID_INPUT), an unknown surface, a data-shortcut reference. Up to 5,000
+  /// handles, as the tool's schema says (the plugin stopped at 1,000).
   /// </summary>
   public static Task<object?> SurfaceAddContoursFromObjectsAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
-    var handles = ReadHandles(parameters, "handles");
+    var handles = ReadHandles(parameters, "handles", 5000);
     var midOrdinate = PluginRuntime.GetOptionalDouble(parameters, "midOrdinate") ?? 0.1;
     var maxDistance = PluginRuntime.GetOptionalDouble(parameters, "maxDistance") ?? 50;
     var weedingDistance = PluginRuntime.GetOptionalDouble(parameters, "weedingDistance") ?? 0;
@@ -436,13 +437,13 @@ public static class SurfaceDataCommands
     return ramp[count <= 1 ? 0 : (int)Math.Round(index * (ramp.Length - 1) / (double)(count - 1))];
   }
 
-  private static List<string> ReadHandles(JsonObject? parameters, string key)
+  private static List<string> ReadHandles(JsonObject? parameters, string key, int maximum = 1000)
   {
     var array = PluginRuntime.GetParameter(parameters, key) as JsonArray;
     var handles = array?.Select(node => node?.GetValue<string>()).Where(text => !string.IsNullOrWhiteSpace(text)).Cast<string>().ToList();
-    if (handles == null || handles.Count == 0 || handles.Count > 1000)
+    if (handles == null || handles.Count == 0 || handles.Count > maximum)
     {
-      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{key} must list 1 to 1000 object handles.");
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{key} must list 1 to {maximum} object handles.");
     }
 
     return handles;

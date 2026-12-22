@@ -360,7 +360,7 @@ Status: Complete in automated tests. Reviewed 2026-11-01.
 
 - Scripts compile in Release mode. Debug-mode script code crashed the .NET 10 runtime, the `clrjit.dll` crash this
   phase set out to find.
-- `MCPRUN` no longer blocks on `.GetAwaiter().GetResult()`.
+- `MCPRUN` runs the script and waits for it on the main thread, as any AutoCAD command does.
 - Runaway scripts: every loop checks the cancellation token (`ScriptLoopGuard`), so the timeout stops a tight loop.
   Proven by compiling and running endless scripts outside Civil 3D; to be proven inside it (LIVE-TEST-PLAN 2.30).
 - Skill templates take their values from `Args`. They have never been compiled against Civil 3D's assemblies
@@ -401,10 +401,11 @@ Status: Complete in automated tests. Not live-tested in Civil 3D.
 In order. Reviewed 2026-11-01, after the first live day. Details and every test are in
 [docs/LIVE-TEST-PLAN.md](docs/LIVE-TEST-PLAN.md); part 5 has the results.
 
-1. **Sheet sets:** create, add, read and export use the real library (`SheetSetCom`). `sheet_set_export` only plots the
-   active drawing, so a set across several drawings is refused. `sheet_set_list`, `sheet_get_properties`,
-   `sheet_set_title_block` and `plan_profile_sheet_update_alignment` still look inside the drawing, where there are no
-   sheet sets: rebuild them too, or stop advertising them. Grading groups and `lot_line_adjust` have no route.
+1. **Sheet sets:** list, create, add, read and export use the real library (`SheetSetCom`). `sheet_set_export` only plots
+   the active drawing, so a set across several drawings is refused. `sheet_set_title_block` and
+   `plan_profile_sheet_update_alignment` are always refused, since Civil 3D has no call for them, and so are
+   `lot_line_adjust`, setting superelevation from the wizard, and three pressure network actions (cover, validate,
+   connect): decide whether to stop listing them. Grading groups have no route.
 2. **Phase C:** the Docker path, and the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved
    file's old id stay with the old id; OneDrive placeholders may be refused by `FileBoundary` (suspected).

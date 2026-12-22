@@ -9,8 +9,8 @@
  *   isWindowsDeviceName  CON, PRN, AUX, NUL, COM0-9, LPT0-9: names that must never become a file or folder
  *
  * Used by knowledgeBase.ts (preferences, lessons, and the startup temp-file sweep), practices.ts (the shared
- * practices.json, under lock with a backup), projectDb.ts (backup naming and rotation of job databases) and
- * helpIndex.ts (the help index cache). Only for this tool's own files and the suite's shared knowledge folder: never
+ * practices.json, under lock with a backup), skillsLibrary.ts, jobLessons.ts, projectDb.ts (backup naming and rotation
+ * of job databases) and helpIndex.ts (the help index cache). Only for this tool's own files and the suite's shared knowledge folder: never
  * for drawings or job folders. The lock (pid on the first line, 2 s grace for an empty one) behaves like TBC MCP's, and
  * the backup time stamp matches Project Analyzer's.
  */
@@ -244,7 +244,7 @@ export function rotateBackups(file: string, keep = 3) {
 
 /**
  * Copies `file` (as it is now) to its backups folder before it is rewritten and keeps the newest `keep` copies.
- * Returns the copy, or undefined when there was nothing to copy or the copy failed (a backup never blocks a write).
+ * Returns the copy (the one already made this second, if any), or undefined when there was nothing to copy or the copy failed (a backup never blocks a write).
  */
 export function keepBackup(file: string, keep = 3): string | undefined {
   try {
@@ -252,6 +252,8 @@ export function keepBackup(file: string, keep = 3): string | undefined {
     const { name, ext } = path.parse(file);
     const { date, time } = localStamp();
     const target = path.join(backupFolderOf(file), `${name} ${date} ${time}${ext}`);
+    // A second change within the same second: the copy from before the first one is the one worth keeping.
+    if (existsSync(target)) return target;
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(file, target);
     rotateBackups(file, keep);

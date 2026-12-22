@@ -73,11 +73,6 @@ const parseJson = <T>(text: string | null | undefined, fallback: T): T => {
   try { return text ? (JSON.parse(text) as T) : fallback; } catch { return fallback; }
 };
 
-/** The job's User Knowledge folder <shared folder>\projects\<slug>\User Knowledge (not created here). */
-export function userKnowledgeDirectory(name: string): string {
-  return userKnowledgeDirectoryOf(databaseFileFor(name));
-}
-
 const USE_USER_KNOWLEDGE =
   "When a user-knowledge document applies to the task (a guideline, a requirement), follow it and name the document; " +
   "when it conflicts with a fact, a practice or the drawings, tell the user rather than choose.";
@@ -511,7 +506,8 @@ const cleanTopics = (topics: string[] | undefined) => [...new Set((topics ?? [])
 
 /**
  * action=add: inserts a fact (fact-<next>, tool = 'civil3d') citing the active drawing or the user. When a current
- * fact already says the same (any tool), nothing is added; for this tool's own fact the new source is added to it.
+ * fact already says the same (any tool), nothing is added; for this tool's own fact the new source is added to it. With
+ * `supersedes` the correction is always recorded: on this tool's own matching fact, else as a new one.
  * Throws INVALID_INPUT when empty, OBJECT_NOT_FOUND for an unknown `supersedes` id.
  */
 export async function addProjectNote(note: string, name?: string, options: NoteOptions = {}) {
@@ -522,7 +518,17 @@ export async function addProjectNote(note: string, name?: string, options: NoteO
   return withProjectDb(job.file, ({ db }) => immediate(db, () => {
     // A statement that was superseded isn't "already recorded": saying it again is news.
     const duplicate = (db.prepare(`SELECT ${FACT_COLUMNS} FROM facts f WHERE ${CURRENT} AND ${NOT_SUPERSEDED} AND lower(f.fact) = lower(?) ORDER BY f.tool = ? DESC`).all(text, TOOL) as unknown as FactRow[])[0];
-    if (duplicate) {
+    if (options.supersedes) {
+      const target = db.prepare("SELECT id FROM facts WHERE id = ?").get(options.supersedes);
+      if (!target) throw knowledgeError("CIVIL3D.OBJECT_NOT_FOUND", `No fact '${options.supersedes}' in project '${job.name}' to supersede.`);
+    }
+    // Saying which fact this one corrects is news even when the text is already there; it used to be dropped.
+    const corrects = options.supersedes !== undefined && options.supersedes !== duplicate?.id && options.supersedes !== duplicate?.supersedes;
+    if (duplicate && corrects && duplicate.tool === TOOL && !duplicate.supersedes) {
+      db.prepare("UPDATE facts SET supersedes = ?, updated = ? WHERE id = ?").run(options.supersedes!, nowIso(), duplicate.id);
+      return { success: true, action: "supersedes_added", project: job.name, note: presentFact({ ...duplicate, supersedes: options.supersedes! }) };
+    }
+    if (duplicate && !corrects) {
       const sources = parseJson<Array<{ file?: string; path?: string }>>(duplicate.sources, []);
       if (duplicate.tool === TOOL && !sources.some((existing) => existing.file === source.file && existing.path === source.path)) {
         sources.push(source);
@@ -530,10 +536,6 @@ export async function addProjectNote(note: string, name?: string, options: NoteO
         return { success: true, action: "source_added", project: job.name, note: presentFact({ ...duplicate, sources: JSON.stringify(sources) }) };
       }
       return { success: true, action: "unchanged", project: job.name, note: presentFact(duplicate), hint: "The same fact is already recorded." };
-    }
-    if (options.supersedes) {
-      const target = db.prepare("SELECT id FROM facts WHERE id = ?").get(options.supersedes);
-      if (!target) throw knowledgeError("CIVIL3D.OBJECT_NOT_FOUND", `No fact '${options.supersedes}' in project '${job.name}' to supersede.`);
     }
     const id = nextId(db, "facts", "fact");
     db.prepare("INSERT INTO facts(id, fact, topics, supersedes, sources, tool, added) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
@@ -1140,7 +1142,20 @@ const SERIES_REMOVE = /(?<![a-z0-9])(?:\d{8}|\d{6}|\d{2}[-_ ]\d{2}[-_ ]\d{2,4}|c
 
 /** 'C-101 rev2 (2).dwg' -> 'c 101'; the analyzer's series key of a file name. */
 export function seriesKey(fileName: string): string {
-  const stem = path.win32.parse(fileName.replace(/\//g, "\\")).name;
+  return seriesKeyOfStem(path.win32.parse(fileName.replace(/\//g, "\\")).name);
+}
+
+/**
+ * A name as a person types it, without its extension if it has one: "Grading 2.5 ft" keeps its ".5 ft", which
+ * path.parse takes for the extension.
+ */
+export function typedStem(name: string): string {
+  const { name: stem, ext } = path.win32.parse(name.replace(/\//g, "\\"));
+  return /^\.[a-z][a-z0-9]{1,4}$/i.test(ext) ? stem : stem + ext;
+}
+
+/** The series key of a file name whose extension is already off. */
+export function seriesKeyOfStem(stem: string): string {
   const key = stem.replace(SERIES_REMOVE, " ").replace(/[\s_.-]+/g, " ").trim().toLowerCase();
   return key || stem.toLowerCase();
 }
@@ -1166,7 +1181,7 @@ export async function projectLatest(name: string, project?: string, near?: strin
     if (!hasTable) {
       return { project: job.name, referenceOnly: referenceOnly(db), name, series: [], hint: "This job's database has no version list yet: it is built by Project Analyzer (analyze.py intel, also at the end of every run). Ask the user, or look in the job folder." };
     }
-    const key = seriesKey(wanted.split("\\").pop() ?? wanted);
+    const key = seriesKeyOfStem(typedStem(wanted));
     // Case-insensitive as `= ? COLLATE NOCASE` / LIKE, so intel_series_key_nocase answers the key lookups.
     const tries: Array<[string, string]> = [
       ["SELECT DISTINCT series_id FROM intel_series WHERE path = ? COLLATE NOCASE", wanted],

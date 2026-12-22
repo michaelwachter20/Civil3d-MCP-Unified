@@ -215,9 +215,13 @@ public static class StationMath
         problems.Add($"The {length} curve at station {all[i].Station} needs {backNeed} of the {back} tangent before it{(backNeed > length / 2 + 1e-9 ? " (shared with the curve at " + all[i - 1].Station + ")" : "")}: shorten it or move the PVIs apart.");
       }
 
-      if (i + 1 == all.Count - 1 && length / 2 > ahead + 1e-9)
+      // A curve on the next PVI shares the tangent ahead, and that curve's own check above covers it.
+      var last = i + 1 == all.Count - 1;
+      if (length / 2 > ahead + 1e-9 && (last || all[i + 1].Curve is not > 0))
       {
-        problems.Add($"The {length} curve at station {all[i].Station} runs past the profile's end at {all[i + 1].Station}: shorten it.");
+        problems.Add(last
+          ? $"The {length} curve at station {all[i].Station} runs past the profile's end at {all[i + 1].Station}: shorten it."
+          : $"The {length} curve at station {all[i].Station} runs past the next PVI at {all[i + 1].Station}: shorten it or move the PVIs apart.");
       }
     }
 

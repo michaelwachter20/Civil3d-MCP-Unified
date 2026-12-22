@@ -189,6 +189,11 @@ public static class DesignCheckChecks
     Assert(DesignMath.AzimuthDms(12.5) == "012°30'00.0\"", $"Plain: {DesignMath.AzimuthDms(12.5)}");
     Assert(DesignMath.AzimuthDms(-90) == "270°00'00.0\"", $"Negative wraps: {DesignMath.AzimuthDms(-90)}");
 
+    // K exactly at the minimum passes, whatever the rounding (audit 2026-12-22); clearly below it doesn't.
+    var exact = GeometricDesignChecks.CheckVertical(new[] { new VerticalPiece(false, 0, 6.3, 6.3, 0.07, 0.0) }, new VerticalCriteria(10, null, 0.9, 10, null, false, false));
+    Assert(!exact.Any(f => (string?)f["type"] == "profile_k_value_below_minimum"), "K at exactly the minimum must pass.");
+    Assert(SightMath.MeetsK(79.99999999999999, 80) && !SightMath.MeetsK(79.99, 80) && SightMath.MeetsK(double.PositiveInfinity, 80), "MeetsK allows only rounding.");
+
     // Stopping distance on a grade past what the formula is for is refused, not negative.
     ExpectInvalidInput(() => SightMath.StoppingFeet(40, -40), "A -40 % grade is refused.");
     ExpectInvalidInput(() => SightMath.StoppingMetres(80, 25), "A 25 % grade is refused.");

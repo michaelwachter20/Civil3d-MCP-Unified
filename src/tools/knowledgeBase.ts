@@ -1,7 +1,7 @@
 // Know-how on driving Civil 3D: where the suite's shared folder is, preferences.json and memory\lessons.jsonl
 // (civil3d_preferences, civil3d_memory), the running Civil 3D release, and knowledgeError, the error every knowledge
-// tool throws. Used by scriptingDomain.ts (the tools), serverInstructions.ts (preferences and lessons in every AI's
-// instructions), pluginDomain.ts (civil3d_health), index.ts (temp-file sweep) and the other knowledge modules
+// tool throws. Used by scriptingDomain.ts (the tools), knowledgeBriefing.ts (what comes with the
+// working_safely_in_civil3d skill), pluginDomain.ts (civil3d_health), index.ts (temp-file sweep) and the other knowledge modules
 // (projectDb, practices, skillsLibrary, projectNotes, openDrawing). Writes only under the shared folder on this PC,
 // under a lock with a backup and an atomic rename (utils/atomicFiles.ts); every saved text passes the job-data check
 // (generalKnowledge.ts). Asks the plugin only for the release (getCivil3DHealth). Details in the block below.
@@ -22,7 +22,7 @@ import { checkGeneral } from "./generalKnowledge.js";
  *   practices.json              good practices shared by the suite (practices.ts)
  *   projects\<slug>.db          one database per job (projectDb.ts)
  *   civil3d\                    Civil 3D's own know-how (CIVIL3D_MCP_KNOWLEDGE_DIR overrides it):
- *     preferences.json          standing rules from the user, included in every AI's instructions
+ *     preferences.json          standing rules from the user, given with the working_safely_in_civil3d skill
  *     memory\lessons.jsonl      gotchas and facts, each stamped with the Civil 3D release; shown when relevant
  *     skills\**\*.skill.md      verified step-by-step recipes (see skillsLibrary.ts)
  *     scripts\*.csx             reusable scripts (managed by the Civil 3D plugin)
@@ -274,7 +274,7 @@ function readPreferenceDocument(file: string): { document: Record<string, unknow
   return { document, entries: Array.isArray(document.preferences) ? document.preferences as unknown[] : [] };
 }
 
-/** The user's preferences (civil3d_preferences action=list, and the server instructions). Throws if the file is broken. */
+/** The user's preferences (civil3d_preferences action=list, and knowledgeBriefing.ts). Throws if the file is broken. */
 export function listPreferences(): Preference[] {
   return readPreferences(preferencesFile());
 }

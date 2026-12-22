@@ -162,7 +162,7 @@ internal static class ScriptEngine
     ScriptLoopGuard.ThrowIfAwait(code);
 
     var hash = Sha256(code);
-    if (Cache.Count >= MaxCacheEntries)
+    if (Cache.Count >= MaxCacheEntries && !Cache.ContainsKey(hash))
     {
       Cache.Clear();
       // Roslyn's native copies are freed by finalizers, and the GC can't see their size, so it wouldn't run for them.
@@ -185,9 +185,6 @@ internal static class ScriptEngine
     ScriptSymbolCheck.Validate(compiled.Script.GetCompilation(), mode);
     return compiled;
   }
-
-  /// <summary>Drops every cached compilation.</summary>
-  public static void ClearCache() => Cache.Clear();
 
   /// <summary>
   /// Runs a compiled script against the active drawing from an MCP request, through the serialized host gate: a
@@ -226,10 +223,17 @@ internal static class ScriptEngine
         PluginLog.Info("Script", $"{(preview ? "preview" : write ? "execute" : "query")} ok hash={compiled.Hash[..12]} ms={result.ElapsedMs} desc={Truncate(description, 120)}");
         return result with { UndoGrouped = undoGrouped, Safety = safetyReport, SystemVariablesChanged = watch?.Changed() };
       }
-      catch (JsonRpcDispatchException failure) when (watch?.RestoreDialogSwitches() is { } restored)
+      // Whatever ended it: a caller who hung up or a commit that failed left the user without file dialogs.
+      catch (System.Exception failure) when (watch?.RestoreDialogSwitches() is { } restored)
       {
-        throw new JsonRpcDispatchException(failure.Code,
-          $"{failure.Message} The run changed dialog switches before it failed; put back: {string.Join(", ", restored.Select(pair => $"{pair.Key}={pair.Value ?? "(couldn't)"}"))}.");
+        if (failure is not JsonRpcDispatchException dispatch)
+        {
+          PluginLog.Info("Script", $"The run changed dialog switches before it ended ({failure.GetType().Name}); put back: {string.Join(", ", restored.Keys)}.");
+          throw;
+        }
+
+        throw new JsonRpcDispatchException(dispatch.Code,
+          $"{dispatch.Message} The run changed dialog switches before it failed; put back: {string.Join(", ", restored.Select(pair => $"{pair.Key}={pair.Value ?? "(couldn't)"}"))}.");
       }
       finally
       {
@@ -288,6 +292,13 @@ internal static class ScriptEngine
     {
       PluginRuntime.SetOperationStage("running script");
       return RunAndFinish(await RunScriptAsync(compiled, context, timeout, externalToken, linked.Token, limit));
+    }
+    catch when (markGuard != null)
+    {
+      // A query or preview that fails keeps nothing either, but rolling it back marks the drawing modified just the same.
+      transaction.Dispose();
+      markGuard.RestoreIfNothingKept();
+      throw;
     }
     finally
     {
@@ -549,7 +560,7 @@ internal static class ScriptEngine
     }
     catch (System.Exception exception)
     {
-      PluginLog.Warn("Script", $"UNDO {option} failed; changes will not be grouped: {exception.Message}");
+      PluginLog.Warn("Script", $"UNDO {option} failed; {(option == "_END" ? "the undo group may still be open" : "changes will not be grouped")}: {exception.Message}");
       return false;
     }
   }

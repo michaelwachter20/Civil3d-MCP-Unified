@@ -642,10 +642,11 @@ public static class SectionCommands
           var section = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Section>(transaction, sectionId, OpenMode.ForRead);
           var points = DrawnSectionPoints(section);
           if (points.Count == 0) sectionsWithoutData++;
+          var source = points.Count == 0 ? string.Empty : EscapeCsv(SectionSource(section));
           foreach (var location in points)
           {
             csv.Append(sampleLine.Station.ToString("G17", CultureInfo.InvariantCulture))
-              .Append(',').Append(EscapeCsv(SectionSource(section)))
+              .Append(',').Append(source)
               .Append(',').Append(location.X.ToString("G17", CultureInfo.InvariantCulture));
             if (includeElevations)
               csv.Append(',').Append(location.Y.ToString("G17", CultureInfo.InvariantCulture));

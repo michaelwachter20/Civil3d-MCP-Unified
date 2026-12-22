@@ -58,7 +58,8 @@ for (const file of files) {
   }
   const servers = config.mcpServers ?? {};
   if (action === "add") {
-    servers[SERVER_NAME] = { command: process.execPath, args: [path.resolve(serverEntry)] };
+    // Keep what the user added to the entry (its env settings); only where the server is changes on an update.
+    servers[SERVER_NAME] = { ...servers[SERVER_NAME], command: process.execPath, args: [path.resolve(serverEntry)] };
   } else if (action === "remove") {
     if (!(SERVER_NAME in servers)) continue;
     delete servers[SERVER_NAME];
@@ -76,6 +77,10 @@ for (const file of files) {
   }
   fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   changed++;
+}
+if (action === "add" && changed === 0) {
+  console.error(`"${SERVER_NAME}" was not added: no Claude Desktop settings file could be read.`);
+  process.exit(1);
 }
 console.log(action === "add"
   ? `Added "${SERVER_NAME}" to Claude Desktop (${changed} settings file${changed === 1 ? "" : "s"}).`

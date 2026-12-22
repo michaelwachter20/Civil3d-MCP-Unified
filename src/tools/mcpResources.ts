@@ -25,8 +25,8 @@ MCP or HTTP caller -> schema validation -> approval policy -> host queue -> Civi
 `;
 
 /**
- * Registers the resources. The catalog lists every catalog entry plus `defaultTools`, the tool names MCP clients
- * actually see in this configuration (aliases only with CIVIL3D_ENABLE_TOOL_ALIASES=true). The standards resource
+ * Registers the resources. The catalog lists every catalog entry plus `defaultTools`, the tool names listed
+ * in full mode (aliases only with CIVIL3D_ENABLE_TOOL_ALIASES=true; search mode lists fewer, toolSearch.ts). The standards resource
  * returns the first 20 entries of the framework standards. Report resources are listable and complete their ids;
  * an expired id throws.
  */

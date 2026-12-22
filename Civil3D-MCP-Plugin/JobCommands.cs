@@ -35,7 +35,7 @@ public static class JobCommands
   /// job is then reported completed with a warning saying so. Errors in the work become a failed job, never a thrown
   /// error here; only an unknown operation or a full registry (CIVIL3D.HOST_BUSY) is thrown.
   /// </summary>
-  public static Task<object?> StartJobAsync(JsonObject? parameters)
+  public static async Task<object?> StartJobAsync(JsonObject? parameters)
   {
     var operation = PluginRuntime.GetRequiredString(parameters, "operation");
     if (!LongRunningOperations.TryGetValue(operation, out var pluginMethod))
@@ -52,7 +52,7 @@ public static class JobCommands
       $"Queued {operation}",
       operation,
       requestId,
-      PluginRuntime.GetActiveDrawingIdentity());
+      await CivilExecution.OnMainThreadAsync(() => Task.FromResult(PluginRuntime.GetActiveDrawingIdentity())));
     job.CancellationSource = new CancellationTokenSource();
     var cancellationToken = job.CancellationSource.Token;
 

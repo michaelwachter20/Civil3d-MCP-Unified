@@ -55,7 +55,7 @@ describe("ed-fos/autocad-mcp review fixes", () => {
     expect(commands).toContain('result["systemVariablesChanged"] = run.SystemVariablesChanged;');
     const engine = plugin("ScriptEngine.cs");
     expect(engine).toContain("SystemVariablesChanged = watch?.Changed()");
-    expect(engine).toMatch(/catch \(JsonRpcDispatchException failure\) when \(watch\?\.RestoreDialogSwitches\(\) is \{ \} restored\)/);
+    expect(engine).toMatch(/catch \(System\.Exception failure\) when \(watch\?\.RestoreDialogSwitches\(\) is \{ \} restored\)/);
   });
 
   it("names the Autodesk call that threw in a script error", () => {

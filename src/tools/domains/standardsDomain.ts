@@ -172,7 +172,8 @@ const StandardsLookupArgsSchema = z.object({
 
 const QcLabelsArgsSchema = z.object({
   action: z.literal("check_labels"),
-  objectType: z.enum(["alignment", "profile", "surface", "pipe_network", "all"]).optional(),
+  // The kinds qcCheckLabels looks at; profile and pipe_network were offered and never checked.
+  objectType: z.enum(["alignment", "surface", "corridor", "all"]).optional(),
   checkMissing: z.boolean().optional(),
   checkStyleViolations: z.boolean().optional(),
 });
@@ -509,9 +510,9 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_qc_check_labels",
       displayName: "Civil 3D QC Check Labels",
-      description: "Checks Civil 3D labels for missing labels and style-standard violations.",
+      description: "Finds alignments with no station or geometry labels, and alignments, surfaces and corridors with no style.",
       inputShape: {
-        objectType: z.enum(["alignment", "profile", "surface", "pipe_network", "all"]).optional(),
+        objectType: z.enum(["alignment", "surface", "corridor", "all"]).optional(),
         checkMissing: z.boolean().optional(),
         checkStyleViolations: z.boolean().optional(),
       },

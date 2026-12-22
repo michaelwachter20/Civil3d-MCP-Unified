@@ -62,12 +62,12 @@ describe("contour_interval_set", () => {
 
 describe("a call that can't reach Civil 3D", () => {
   it("tells the AI to ask the user to turn the AI connection on, not to retry", async () => {
-    expect(isNotListening("CIVIL3D.UNKNOWN", "Failed to connect to Civil 3D plugin at localhost:8080.")).toBe(true);
-    expect(isNotListening("CIVIL3D.HOST_BUSY", "Civil 3D is busy")).toBe(false);
-    const advice = await adviseOnFailure("civil3d_drawing", "info", { action: "info" }, "CIVIL3D.UNKNOWN", "Failed to connect to Civil 3D plugin at localhost:8080.", [], "not_started");
+    expect(isNotListening("Failed to connect to Civil 3D plugin at localhost:8080.")).toBe(true);
+    expect(isNotListening("Civil 3D is busy")).toBe(false);
+    const advice = await adviseOnFailure("civil3d_drawing", "info", { action: "info" }, "CIVIL3D.UNKNOWN", "Failed to connect to Civil 3D plugin at localhost:8080.", "not_started");
     expect(advice.note).toBe(NOT_LISTENING_NOTE);
     expect(NOT_LISTENING_NOTE).toMatch(/turn the AI connection on/);
-    const busy = await adviseOnFailure("civil3d_drawing", "info", { action: "info" }, "CIVIL3D.HOST_BUSY", "busy", [], "not_started");
+    const busy = await adviseOnFailure("civil3d_drawing", "info", { action: "info" }, "CIVIL3D.HOST_BUSY", "busy", "not_started");
     expect(busy.note).toMatch(/trying again once Civil 3D is free can work/);
   });
 });

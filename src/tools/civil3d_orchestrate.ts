@@ -5,7 +5,7 @@
  * reads the drawing and selection, SelectionResolver fills names from the selection, WorkflowPlanner writes the plan.
  * This file joins them, decides whether the call can run, and runs the chosen tool through executeRegisteredTool,
  * the same handler an MCP or HTTP call gets, so validation and approval are never skipped (a write still needs its
- * approvalToken in the parameters). It never touches a drawing itself.
+ * approvalToken, given here or in toolParameters). It never touches a drawing itself.
  *
  * executeToolCallViaOrchestrator is also used by the HTTP bridge (httpBridge.ts) for its legacy endpoints.
  */
@@ -13,73 +13,17 @@ import { z } from "zod";
 import { hasRequiredValue, routeIntent, type RouteParams, type RouteResult } from "../orchestration/IntentRouter.js";
 import { findToolCatalogEntry } from "../orchestration/ToolCatalog.js";
 import { getProjectContext, type ProjectContext } from "../orchestration/ProjectContextService.js";
+import { ORCHESTRATE_INPUT_SHAPE } from "../orchestration/orchestrateInput.js";
 import { buildWorkflowPlan } from "../orchestration/WorkflowPlanner.js";
 import { resolveParamsFromSelection } from "../orchestration/SelectionResolver.js";
 import { executeRegisteredTool } from "./toolHandlerRegistry.js";
+import { runAside } from "../utils/requestContext.js";
 import { findManifestAction, MIGRATED_DOMAIN_DEFINITIONS } from "./toolManifest.js";
-import type { DomainToolDefinition, DomainToolExposure } from "./domainRuntime.js";
+import { takeImages, type DomainToolDefinition, type DomainToolExposure } from "./domainRuntime.js";
 import { TOOL_CATALOG } from "./tool_catalog.js";
 
-/** The orchestrator's input: `request` or `toolName` (+ toolAction, toolParameters), plus any route parameter given directly. */
-const Civil3DOrchestrateInputShape = {
-  request: z.string().min(1).optional().describe("Natural-language Civil 3D request."),
-  execute: z.boolean().optional().describe("When true, execute the selected action if enough parameters are available."),
-  toolName: z.string().optional().describe("Exact registered tool name to plan or execute through the orchestrator."),
-  toolAction: z.string().optional().describe("Optional exact action when targeting a multi-action tool directly."),
-  toolParameters: z.record(z.string(), z.unknown()).optional().describe("Optional exact tool parameters when targeting a tool directly."),
-  name: z.string().optional(),
-  alignmentName: z.string().optional(),
-  corridorName: z.string().optional(),
-  profileName: z.string().optional(),
-  surfaceName: z.string().optional(),
-  projectFolder: z.string().optional(),
-  shortcutName: z.string().optional(),
-  shortcutType: z.string().optional(),
-  templatePath: z.string().optional(),
-  saveAs: z.string().optional(),
-  limit: z.number().optional(),
-  layerPrefix: z.string().optional(),
-  networkName: z.string().optional(),
-  pipeName: z.string().optional(),
-  structureName: z.string().optional(),
-  fittingName: z.string().optional(),
-  partName: z.string().optional(),
-  partsList: z.string().optional(),
-  targetType: z.string().optional(),
-  targetName: z.string().optional(),
-  targetNetwork: z.string().optional(),
-  sourceNetwork: z.string().optional(),
-  newPartName: z.string().optional(),
-  startPoint: z.object({ x: z.number(), y: z.number(), z: z.number().optional() }).optional(),
-  endPoint: z.object({ x: z.number(), y: z.number(), z: z.number().optional() }).optional(),
-  position: z.object({ x: z.number(), y: z.number(), z: z.number().optional() }).optional(),
-  baseSurface: z.string().optional(),
-  comparisonSurface: z.string().optional(),
-  style: z.string().optional(),
-  layer: z.string().optional(),
-  labelSet: z.string().optional(),
-  filePath: z.string().optional(),
-  outputPath: z.string().optional(),
-  overwrite: z.boolean().optional(),
-  gridSpacing: z.number().optional(),
-  designSpeed: z.number().optional(),
-  inflow: z.number().optional(),
-  outflow: z.number().optional(),
-  bottomElevation: z.number().optional(),
-  topElevation: z.number().optional(),
-  minCoverDepth: z.number().optional(),
-  maxCoverDepth: z.number().optional(),
-  payItems: z.array(
-    z.object({
-      code: z.string(),
-      description: z.string(),
-      unit: z.string(),
-      unitPrice: z.number().nonnegative(),
-    })
-  ).optional(),
-};
 
-const Civil3DOrchestrateInputSchema = z.object(Civil3DOrchestrateInputShape);
+const Civil3DOrchestrateInputSchema = z.object({ ...ORCHESTRATE_INPUT_SHAPE, approvalToken: z.string().min(1).optional() });
 
 /** Parsed civil3d_orchestrate arguments (also built by executeToolCallViaOrchestrator for HTTP calls). */
 export type OrchestrateArgs = z.infer<typeof Civil3DOrchestrateInputSchema>;
@@ -374,7 +318,7 @@ function routeNeedsDrawingContext(routed: RouteResult): boolean {
   return TOOL_CATALOG.find((entry) => entry.toolName === routed.match.toolName)?.requiresActiveDrawing ?? true;
 }
 
-/** The answer for the corridor_prerequisites intent: there is no corridor-creation tool, so it explains the sequence. */
+/** The answer for the corridor_prerequisites intent (a plain request to build a corridor): what has to exist first, in order. */
 function buildCorridorAdvice() {
   return {
     recommendedSequence: [
@@ -480,13 +424,6 @@ function buildContextAwareAdvice(intent: ReturnType<typeof routeIntent>, project
     };
   }
 
-  if (intent.match.intent === "export_pay_items" || intent.match.intent === "estimate_material_cost") {
-    return {
-      prerequisitesSatisfied: true,
-      suggestions: [],
-    };
-  }
-
   return {
     prerequisitesSatisfied: true,
     suggestions: [],
@@ -494,21 +431,18 @@ function buildContextAwareAdvice(intent: ReturnType<typeof routeIntent>, project
 }
 
 /** Runs a routed intent: builds the tool's arguments with the route's buildToolArgs and calls the registered tool. */
-async function executeIntent(intent: ReturnType<typeof routeIntent>, params: RouteParams) {
+async function executeIntent(intent: ReturnType<typeof routeIntent>, params: RouteParams, approvalToken?: string) {
   if (intent.match.intent === "corridor_prerequisites") {
     return buildCorridorAdvice();
   }
 
   const toolArgs = intent.match.buildToolArgs(params as unknown as Record<string, unknown>);
-  return await executeRegisteredToolDirectly(intent.match.toolName, toolArgs);
+  return await executeRegisteredTool(intent.match.toolName, withApprovalToken(toolArgs, approvalToken));
 }
 
-/** Calls the registered handler by name (validation, approval and idempotency included); throws on an error result. */
-async function executeRegisteredToolDirectly(
-  toolName: string,
-  parameters: Record<string, unknown>,
-) {
-  return await executeRegisteredTool(toolName, parameters);
+/** The tool's arguments with the approval token given to civil3d_orchestrate itself; one already in them wins. */
+function withApprovalToken(toolArgs: Record<string, unknown>, approvalToken: string | undefined): Record<string, unknown> {
+  return approvalToken === undefined || toolArgs.approvalToken !== undefined ? toolArgs : { ...toolArgs, approvalToken };
 }
 
 /**
@@ -535,7 +469,7 @@ export async function executeToolCallViaOrchestrator(
     );
   }
 
-  return await executeRegisteredToolDirectly(
+  return await executeRegisteredTool(
     directExecution.routed.match.toolName,
     directExecution.exactParameters,
   );
@@ -563,7 +497,7 @@ export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
   let projectContextNote: string | undefined;
   if (routeNeedsDrawingContext(routed)) {
     try {
-      projectContext = await getProjectContext();
+      projectContext = await runAside(getProjectContext);
       projectContextRead = true;
     } catch (error) {
       if (args.execute === true) throw error;
@@ -578,12 +512,13 @@ export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
   const selectionResolution = resolveParamsFromSelection(mergedParams, projectContext, routed.match.domain);
   const params = selectionResolution.resolvedParams;
   const contextAdvice = buildContextAwareAdvice(routed, projectContext);
-  const workflowPlan = buildWorkflowPlan(routed, params, projectContext);
   // A direct call sends its exact arguments, rebuilt here so names filled from the selection are sent too
   // (toolParameters still win over them).
   const toolArguments = directExecution
     ? buildExactToolParameters(args, params, routed.match.action)
     : undefined;
+  // Planned on what will be sent: a field given only in toolParameters was listed as missing.
+  const workflowPlan = buildWorkflowPlan(routed, { ...params, ...toolArguments } as RouteParams, projectContext);
   const missingFields = findMissingRequiredFields(
     routed.match.requiredFields,
     toolArguments ?? params,
@@ -614,9 +549,13 @@ export async function executeCivil3DOrchestrate(rawArgs: OrchestrateArgs) {
       response.clarificationQuestions = workflowPlan.clarificationQuestions;
     } else {
       response.status = "executed";
-      response.result = toolArguments
-        ? await executeRegisteredToolDirectly(routed.match.toolName, toolArguments)
-        : await executeIntent(routed, params);
+      const result = toolArguments
+        ? await executeRegisteredTool(routed.match.toolName, withApprovalToken(toolArguments, args.approvalToken))
+        : await executeIntent(routed, params, args.approvalToken);
+      // Pictures go to the top of the answer, where domainRuntime's takeImages turns them into image blocks.
+      const { result: imageless, images } = takeImages(result);
+      response.result = imageless;
+      if (images.length > 0) response.mcpImages = images;
     }
   } else {
     response.status = missingFields.length > 0 ? "planned_needs_input" : "planned";

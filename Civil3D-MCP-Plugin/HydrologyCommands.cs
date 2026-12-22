@@ -149,19 +149,19 @@ public static class HydrologyCommands
         {
           ["name"] = "export_stm",
           ["status"] = "implemented",
-          ["description"] = "Exports Storm and Sanitary Analysis data to an STM file.",
+          ["description"] = "Exports a pipe network to a Hydraflow Storm Sewers .STM file, through Civil 3D's own dialog.",
         },
         new()
         {
           ["name"] = "import_stm",
           ["status"] = "implemented",
-          ["description"] = "Imports Storm and Sanitary Analysis data from an STM file.",
+          ["description"] = "Imports Hydraflow Storm Sewers results from an .STM file, through Civil 3D's own dialog.",
         },
         new()
         {
           ["name"] = "open_storm_sanitary_analysis",
           ["status"] = "implemented",
-          ["description"] = "Launches Storm and Sanitary Analysis from the active Civil 3D session.",
+          ["description"] = "Runs Analyze Gravity Network, Civil 3D's own hydraulic analysis window (it can resize pipes and change inverts).",
         },
         new()
         {

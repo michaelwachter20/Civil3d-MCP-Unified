@@ -96,7 +96,8 @@ async function scan(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) { await scan(full); continue; }
     const buf = await readFile(full);
-    const text = buf.toString("latin1") + "\n" + buf.toString("utf16le");
+    // UTF-16 from both alignments: a .NET string can start at an odd byte.
+    const text = [buf.toString("latin1"), buf.toString("utf16le"), buf.subarray(1).toString("utf16le")].join("\n");
     if (forbidden.some((re) => re.test(text))) offenders.push(path.relative(stage, full));
   }
 }

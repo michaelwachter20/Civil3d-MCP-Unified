@@ -15,7 +15,7 @@ parameters:
     description: Main alignment for stations
   - name: eqAlignment
     type: string
-    required: false
+    required: true
     description: Alignment whose stations carry an "EQ" prefix in the table
   - name: dryRun
     type: boolean

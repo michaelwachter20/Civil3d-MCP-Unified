@@ -27,6 +27,7 @@ const AssemblySummarySchema = z.object({
   name: z.string(),
   handle: z.string(),
   subassemblyCount: z.number(),
+  type: z.string().optional(),
   usedByCorridors: z.array(z.string()),
 });
 
@@ -36,6 +37,7 @@ const AssemblyListResponseSchema = z.object({
 
 const SubassemblySchema = z.object({
   name: z.string(),
+  handle: z.string().optional(),
   side: z.enum(["left", "right", "none"]),
   className: z.string(),
   parameters: z.record(z.string(), AssemblyParameterValueSchema),
@@ -45,6 +47,8 @@ const AssemblyDetailResponseSchema = z.object({
   name: z.string(),
   handle: z.string(),
   style: z.string(),
+  type: z.string().optional(),
+  subassemblyCount: z.number().optional(),
   subassemblies: z.array(SubassemblySchema),
   usedByCorridors: z.array(z.string()),
 });

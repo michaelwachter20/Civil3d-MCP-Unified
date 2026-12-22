@@ -43,10 +43,15 @@ const BREAKLINE_TYPE_NOTE = "add_breakline: only standard; for proximity or non-
 /** For actions whose answer isn't checked field by field: any object passes. */
 const GenericSurfaceResponseSchema = z.object({}).passthrough();
 
+/** `a - b`, or null when either is unknown: a missing figure counted as 0 read as a huge difference. */
+function differenceOrNull(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : a - b;
+}
+
 const SurfaceSummarySchema = z.object({
   name: z.string(),
   handle: z.string(),
-  type: z.enum(["TIN", "Grid", "TINVolume"]),
+  type: z.enum(["TIN", "Grid", "TINVolume", "GridVolume"]),
   isReference: z.boolean(),
   sourcePath: z.string().nullable(),
 });
@@ -58,7 +63,7 @@ const SurfaceListResponseSchema = z.object({
 const SurfaceDetailResponseSchema = z.object({
   name: z.string(),
   handle: z.string(),
-  type: z.enum(["TIN", "Grid", "TINVolume"]),
+  type: z.enum(["TIN", "Grid", "TINVolume", "GridVolume"]),
   style: z.string(),
   layer: z.string(),
   statistics: z.object({
@@ -84,7 +89,7 @@ const SurfaceDetailResponseSchema = z.object({
   // Surfaces that paste this one in (getSurface sends them; they were dropped here). Volume surfaces and sample line
   // groups aren't checked: reading what they use needs them open for write, which crashed Civil 3D in a read.
   dependentSurfaces: z.array(z.string()).optional(),
-  dependentSampleLineGroups: z.array(z.string()).optional(),
+  dependentSampleLineGroups: z.array(z.string()).nullable().optional(),
   // The plugin's "This surface has no points yet." next to zero statistics and a 0,0 box. 2026-12-10, from the server
   // audit: dropped here, an empty surface read as a real one at elevation 0 at the origin.
   note: z.string().optional(),
@@ -219,10 +224,11 @@ const SurfaceComparisonWorkflowResponseSchema = z.object({
     elevationDeltaMean: z.number(),
     elevationDeltaMin: z.number(),
     elevationDeltaMax: z.number(),
-    area2dDelta: z.number(),
-    area3dDelta: z.number(),
-    pointCountDelta: z.number(),
-    triangleCountDelta: z.number(),
+    // Null when either surface has no such figure (grid and volume surfaces).
+    area2dDelta: z.number().nullable(),
+    area3dDelta: z.number().nullable(),
+    pointCountDelta: z.number().nullable(),
+    triangleCountDelta: z.number().nullable(),
     netVolumeDirection: z.enum(["cut", "fill", "balanced"]),
   }),
 });
@@ -841,7 +847,8 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // Inside a boundary polygon the plugin estimates cut and fill by sampling both surfaces on a grid (approximate).
+    // Exact cut and fill inside a boundary polygon, from a temporary volume surface; the areas, and the volumes when Civil
+    // 3D can't bound that surface, are a grid estimate, and the answer says so.
     volume_by_region: {
       action: "volume_by_region",
       inputSchema: SurfaceVolumeByRegionArgsSchema,
@@ -1155,10 +1162,10 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
             elevationDeltaMean: comparisonSurface.statistics.meanElevation - baseSurface.statistics.meanElevation,
             elevationDeltaMin: comparisonSurface.statistics.minimumElevation - baseSurface.statistics.minimumElevation,
             elevationDeltaMax: comparisonSurface.statistics.maximumElevation - baseSurface.statistics.maximumElevation,
-            area2dDelta: (comparisonSurface.statistics.area2d ?? 0) - (baseSurface.statistics.area2d ?? 0),
-            area3dDelta: (comparisonSurface.statistics.area3d ?? 0) - (baseSurface.statistics.area3d ?? 0),
-            pointCountDelta: (comparisonSurface.statistics.numberOfPoints ?? 0) - (baseSurface.statistics.numberOfPoints ?? 0),
-            triangleCountDelta: (comparisonSurface.statistics.numberOfTriangles ?? 0) - (baseSurface.statistics.numberOfTriangles ?? 0),
+            area2dDelta: differenceOrNull(comparisonSurface.statistics.area2d, baseSurface.statistics.area2d),
+            area3dDelta: differenceOrNull(comparisonSurface.statistics.area3d, baseSurface.statistics.area3d),
+            pointCountDelta: differenceOrNull(comparisonSurface.statistics.numberOfPoints, baseSurface.statistics.numberOfPoints),
+            triangleCountDelta: differenceOrNull(comparisonSurface.statistics.numberOfTriangles, baseSurface.statistics.numberOfTriangles),
             netVolumeDirection,
           },
         };

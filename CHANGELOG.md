@@ -1,5 +1,60 @@
 # Changelog
 
+## Unreleased
+
+A full audit of the code, documentation and performance (2026-12-22). No new tools. Checked offline only: the changes
+that need a drawing haven't been run in Civil 3D yet.
+
+**Wrong answers fixed**
+
+- **Vertical curves:** a curve designed exactly at the minimum K no longer fails by a rounding error. A profile or range
+  with no vertical curves answers "nothing to check" (`compliant: null`) instead of a pass, and a stopping distance
+  check over a range that is reversed or off the alignment is refused instead of passing.
+- **Storm pipes:** the hydraulic grade line never sits below the water in the pipe, so a pipe carrying more than its
+  capacity now reads as surcharged. `size_network` picks only from pipe sizes (it could pick a structure), and a pipe
+  no size can carry is `undersized` and left alone. Pressure pipes, fittings and appurtenances need their elevations: a
+  missing `z` was taken as 0.
+- **Surfaces:** grid volume surfaces are listed (they were refused as a wrong answer), and a figure a surface doesn't
+  have is null, not 0, in a comparison.
+- **Profile report:** its totals cover the reported stations, not the whole profile. `add_curve` no longer offers
+  asymmetric curves, which Civil 3D's API can't add.
+- **Cost estimate and quantities:** what isn't counted or priced is said (`unpricedLines`, notes) instead of counting
+  as 0.
+- **Quality checks:** interference and clearance say what couldn't be checked or measured; layers of referenced drawings
+  are left out of the layer check and fix; the shortcut sync checks its result again.
+
+**Safety**
+
+- **Short command names ask too:** `acad_command` asked before commands that write files, but not for their acad.pgp
+  aliases (`W` for WBLOCK, `EXP` for EXPORT).
+- A permission lowered on the ribbon while a request waited in the queue now applies to that request.
+- A misspelled `project` in `civil3d_drawing action=open` is an error; it was ignored, and another job's open drawing of
+  the same name could be made active.
+- A correction (`supersedes`) added to the job notes is recorded even when its text is already there, and two changes in
+  one second no longer overwrite the backup from before the first.
+
+**Server**
+
+- `civil3d_orchestrate` passes the `approvalToken` and pictures through, never waits for a field the action doesn't take
+  (13 did), and picks the action the words ask for when a tool is named ("civil3d_surface statistics").
+- `civil3d_tools action=search` lists the action names a tool accepts. A request over the plugin's 1 MB limit is refused
+  before it is sent, with what to do. A call that failed its own argument check no longer reads "outcome unknown".
+- Lessons and skills may cite web addresses (they were refused as network paths). Drawing names with a dot ("Grading
+  2.5 ft") are found. The topics listed as related to a help topic can be opened.
+
+**Speed**
+
+- Large answers are parsed once instead of after every chunk, the help index is built once when several calls ask for
+  it together, profile checks read the saved PVIs once, and the job-data check no longer slows down on long text.
+
+**Documentation and skills**
+
+- README, architecture, deployment, installation and live test documents, tool descriptions and code comments corrected
+  against the code; `docs/tools.md` is marked as historical.
+- Skills: `declutter_point_labels` records where every dragged label was before it moves it, `list_cogo_points` uses its point group,
+  `section_views_from_template` keeps a column of anchors together, `clear_annotation_clashes` runs without a leader
+  pair, and four descriptions now say what the script does.
+
 ## v3.4.3 — 2026-12-21
 
 - **Claude Desktop loads `civil3d_section`, `civil3d_parcel` and their aliases again** (GitHub issue 5): their

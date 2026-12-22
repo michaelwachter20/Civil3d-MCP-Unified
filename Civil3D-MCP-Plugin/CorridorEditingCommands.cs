@@ -27,7 +27,7 @@ namespace Civil3DMcpPlugin;
 /// Civil 3D API notes:
 ///   Corridor.Baselines  → Baseline collection
 ///   Baseline.BaselineRegions → BaselineRegion collection
-///   BaselineRegion.AppliedAssemblyId, StartStation, EndStation
+///   BaselineRegion.AssemblyId, StartStation, EndStation
 ///   Target mappings are on SubassemblyTargetInfo objects attached to each region.
 /// </summary>
 public static class CorridorEditingCommands
@@ -559,8 +559,7 @@ public static class CorridorEditingCommands
       }
 
       // Add region via baseline API
-      var newRegionIndex = baseline.BaselineRegions.Count;
-      var regionNumber = newRegionIndex + 1;
+      var regionNumber = baseline.BaselineRegions.Count + 1;
       while (existingNames.Contains($"Region {regionNumber}")) regionNumber++;
       var added = baseline.BaselineRegions.Add($"Region {regionNumber}", assemblyId, startStation, endStation);
       added.AppliedAssemblySetting.FrequencyAlongTangents = frequency;
@@ -578,7 +577,8 @@ public static class CorridorEditingCommands
       {
         ["corridorName"] = corridorName,
         ["baselineIndex"] = baselineIndex,
-        ["regionIndex"] = newRegionIndex,
+        // Where it is now: regions are kept by station, so a new one isn't always the last.
+        ["regionIndex"] = baseline.BaselineRegions.Cast<BaselineRegion>().ToList().FindIndex(region => region.Name == added.Name),
         ["regionName"] = added.Name,
         ["assemblyName"] = assemblyName,
         ["startStation"] = startStation,

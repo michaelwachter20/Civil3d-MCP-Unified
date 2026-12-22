@@ -41,6 +41,16 @@ export function requestSent(): boolean | undefined {
   return requestContext.getStore()?.progress.sent;
 }
 
+/**
+ * Runs a read-only lookup that goes with a call but isn't the call (the drawing's fingerprint for an approval, the
+ * orchestrator's drawing context), without counting it as sent: it did, so an argument check that failed in this server
+ * after an approved write's fingerprint was read came back "Outcome unknown" though nothing had run.
+ */
+export function runAside<T>(action: () => T): T {
+  const store = requestContext.getStore();
+  return store ? requestContext.run({ ...store, progress: { sent: false } }, action) : action();
+}
+
 /** Reuses the current request id (so nested tool calls share one id), else makes a new UUID. */
 export function createRequestId(): string {
   return currentRequestId() ?? randomUUID();

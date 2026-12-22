@@ -97,7 +97,7 @@ sheet, see `declutter_point_labels`.
 - A leader through text, or crossing another point label's leader.
 
 ## Gotchas
-- Civil labels and COGO points only explode in the write context: run through `civil3d_execute` or a saved-script
+- Civil labels and COGO point labels only explode (into throwaway copies; the point is untouched) in the write context: run through `civil3d_execute` or a saved-script
   run, never `civil3d_query`. `dryRun` throws at the end with the report so everything rolls back.
 - Measure in the sheet's own viewport: MSPACE in that viewport so CANNOSCALE is the sheet scale (1"=1' in paper
   space makes every label the wrong size). After looking at the sheet in paper space, go back to MSPACE first.

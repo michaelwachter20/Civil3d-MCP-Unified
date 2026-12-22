@@ -589,7 +589,7 @@ public static class SurveyCommands
             return null;
           });
         }
-        catch (JsonRpcDispatchException exception) when (databaseName == null && exception.Code == "CIVIL3D.CONFLICT")
+        catch (Exception exception) when (databaseName == null && CannotOpen(exception))
         {
           // Searching every database: one Civil 3D won't open next to the one the user has open is skipped and named,
           // instead of failing the whole list (plugin audit 2026-12-10).
@@ -602,7 +602,7 @@ public static class SurveyCommands
         ["figureCount"] = figures.Count,
         ["figures"] = figures,
         ["skippedDatabases"] = skipped.Count > 0 ? skipped : null,
-        ["note"] = skipped.Count > 0 ? "Some survey databases couldn't be opened while another one is open in Civil 3D; their figures aren't listed." : null,
+        ["note"] = skipped.Count > 0 ? "Some survey databases couldn't be opened (another one is open in Civil 3D, or someone else has them open), so their figures may be missing here." : null,
       };
     });
   }
@@ -634,7 +634,7 @@ public static class SurveyCommands
             return figure == null ? null : (object?)DescribeFigure(figure, candidate, (Units)Units.Of(project), true);
           });
         }
-        catch (JsonRpcDispatchException exception) when (databaseName == null && exception.Code == "CIVIL3D.CONFLICT")
+        catch (Exception exception) when (databaseName == null && CannotOpen(exception))
         {
           // Searching every database: go on to the next (it failed even when the figure was in the open one).
           continue;
@@ -646,6 +646,11 @@ public static class SurveyCommands
       throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Survey figure '{name}' not found.");
     });
   }
+
+  /// <summary>Whether a survey database just couldn't be opened: another one is open here (CONFLICT), or Civil 3D's COM
+  /// refused it, as it does one locked by someone else. That failed the whole search (audit 2026-12-22).</summary>
+  private static bool CannotOpen(Exception exception) =>
+    exception is System.Runtime.InteropServices.COMException or JsonRpcDispatchException { Code: "CIVIL3D.CONFLICT" };
 
   /// <summary>A figure's summary (name, counts, closed/breakline/lot-line flags, layer, style); with
   /// <paramref name="withNodes"/> also its vertices (database units) and point numbers.</summary>

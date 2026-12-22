@@ -59,6 +59,9 @@ const USER_DIALOG_METHODS = new Set([
  */
 export const SCRIPT_REPLY_MARGIN_MS = 45_000;
 
+/** The most the plugin reads for one request (RpcTcpServer.MaxRequestBytes); past it, it drops the connection. */
+const MAX_REQUEST_BYTES = 1024 * 1024;
+
 /** The idle wait SCRIPT_REPLY_MARGIN_MS already allows for (the plugin's default CIVIL3D_IDLE_WAIT_SECONDS). */
 const DEFAULT_IDLE_WAIT_MS = 30_000;
 
@@ -98,7 +101,7 @@ const MAX_RESPONSE_BYTES = positiveIntFromEnv("CIVIL3D_MAX_RESPONSE_BYTES", 8_38
 
 /** A request waiting for its answer: settled by the answer, the timeout, or the connection failing. */
 interface PendingRequest {
-  resolve: (response: string) => void;
+  resolve: (response: any) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
 }
@@ -199,18 +202,24 @@ export class ApplicationClientConnection {
   }
 
   /**
-   * The plugin sends one JSON object and no delimiter, so the answer is complete once the buffer parses. Each chunk
-   * re-parses the whole buffer, which is fine for the sizes MAX_RESPONSE_BYTES allows.
+   * The plugin sends one JSON object and no delimiter, so the answer is complete once the buffer parses. It is parsed
+   * only when what has arrived ends in "}": parsing after every chunk went over a large answer once per 64 KB.
    */
   private processBuffer(): void {
+    let end = this.buffer.length - 1;
+    while (end >= 0 && this.buffer.charCodeAt(end) <= 32) end--;
+    if (this.buffer[end] !== "}") return;
+
+    let answer: any;
     try {
-      JSON.parse(this.buffer);
-      this.handleResponse(this.buffer);
-      this.buffer = "";
-      this.receivedBytes = 0;
+      answer = JSON.parse(this.buffer);
     } catch {
-      // Incomplete JSON — wait for more data
+      return;   // a "}" inside the answer: wait for more data
     }
+
+    this.buffer = "";
+    this.receivedBytes = 0;
+    this.handleResponse(answer);
   }
 
   /**
@@ -260,34 +269,27 @@ export class ApplicationClientConnection {
    * Hands a complete answer to the request with the same id. An answer whose id matches nothing (for example one that
    * arrives after its timeout) is dropped; envelope checks happen in sendCommand's resolver.
    */
-  private handleResponse(responseData: string): void {
-    try {
-      const response = JSON.parse(responseData);
-      // The plugin answers id:null when it couldn't read the request at all (invalid JSON, no id). Such an answer
-      // matched nothing, so the caller waited out the whole command timeout; with one request in flight (one request
-      // per connection) it is that request's answer, rejected with the plugin's own error.
-      if ((response.id === null || response.id === undefined) && response.error && this.responseCallbacks.size === 1) {
-        const [onlyId, onlyPending] = [...this.responseCallbacks.entries()][0];
-        clearTimeout(onlyPending.timeout);
-        this.responseCallbacks.delete(onlyId);
-        onlyPending.reject(withOutcome(new Civil3DRpcError(
-          typeof response.error.message === "string" ? response.error.message : "Civil 3D couldn't read the request.",
-          typeof response.error.data?.code === "string" ? response.error.data.code : "CIVIL3D.INVALID_REQUEST",
-          typeof response.error.code === "number" ? response.error.code : -32600,
-        ), "not_started"));
-        return;
-      }
+  private handleResponse(response: any): void {
+    // The plugin answers id:null when it couldn't read the request at all (invalid JSON, no id). Such an answer
+    // matched nothing, so the caller waited out the whole command timeout; with one request in flight (one request
+    // per connection) it is that request's answer, rejected with the plugin's own error.
+    if ((response.id === null || response.id === undefined) && response.error && this.responseCallbacks.size === 1) {
+      const [onlyId, onlyPending] = [...this.responseCallbacks.entries()][0];
+      clearTimeout(onlyPending.timeout);
+      this.responseCallbacks.delete(onlyId);
+      onlyPending.reject(withOutcome(new Civil3DRpcError(
+        typeof response.error.message === "string" ? response.error.message : "Civil 3D couldn't read the request.",
+        typeof response.error.data?.code === "string" ? response.error.data.code : "CIVIL3D.INVALID_REQUEST",
+        typeof response.error.code === "number" ? response.error.code : -32600,
+      ), "not_started"));
+      return;
+    }
 
-      const requestId = response.id || "default";
-
-      const pending = this.responseCallbacks.get(requestId);
-      if (pending) {
-        clearTimeout(pending.timeout);
-        this.responseCallbacks.delete(requestId);
-        pending.resolve(responseData);
-      }
-    } catch (error) {
-      log.error("Error parsing response", { error: String(error) });
+    const pending = this.responseCallbacks.get(response.id);
+    if (pending) {
+      clearTimeout(pending.timeout);
+      this.responseCallbacks.delete(response.id);
+      pending.resolve(response);
     }
   }
 
@@ -295,10 +297,9 @@ export class ApplicationClientConnection {
    * Sends plugin method `command` (a CommandDispatcher.cs name such as "listAlignments") with `params` and resolves
    * with the JSON-RPC `result`. Rejects with Civil3DRpcError for an error answer, and with a plain Error when the
    * connection fails, the answer is not a valid JSON-RPC 2.0 envelope for this request id, or commandTimeoutMs(command)
-   * passes. A timeout only rejects; it doesn't close the socket (the caller's disconnect does).
+   * passes. A request over MAX_REQUEST_BYTES is refused here, unsent, with CIVIL3D.INVALID_INPUT. A timeout only rejects; it doesn't close the socket (the caller's disconnect does).
    */
   public sendCommand(command: string, params: any = {}): Promise<any> {
-    markRequestSent();   // from here an uncoded error may come after Civil 3D started (callOutcome.ts)
     return new Promise((resolve, reject) => {
       if (!this.isConnected && !this.connect()) {
         reject(withOutcome(new Error(`Failed to connect to Civil 3D plugin at ${this.host}:${this.port}.`), "not_started"));
@@ -318,6 +319,18 @@ export class ApplicationClientConnection {
         ...(this.grant ? { grant: this.grant } : {}),
       };
 
+      // The plugin drops a request over its limit without an answer, which read as a broken connection.
+      const commandString = JSON.stringify(commandObj);
+      const requestBytes = Buffer.byteLength(commandString);
+      if (requestBytes > MAX_REQUEST_BYTES) {
+        reject(withOutcome(new Civil3DRpcError(
+          `This request is ${requestBytes} bytes and Civil 3D takes at most ${MAX_REQUEST_BYTES}, so it wasn't sent. Send less at a time (fewer points, rows or lines of code per call), or put the data in a file.`,
+          "CIVIL3D.INVALID_INPUT",
+          -32602,
+        ), "not_started"));
+        return;
+      }
+
       const timeoutMs = commandTimeoutMs(command, params);
       const timeout = setTimeout(() => {
         const pending = this.responseCallbacks.get(requestId);
@@ -331,55 +344,42 @@ export class ApplicationClientConnection {
       this.responseCallbacks.set(requestId, {
         timeout,
         reject,
-        resolve: (responseData) => {
-          try {
-            const response = JSON.parse(responseData);
-            if (response.jsonrpc !== "2.0" || response.id !== requestId) {
-              reject(new Error("Invalid JSON-RPC 2.0 response envelope from Civil 3D plugin."));
-              return;
-            }
-
-            const hasResult = Object.prototype.hasOwnProperty.call(response, "result");
-            const hasError = Object.prototype.hasOwnProperty.call(response, "error");
-            if (hasResult === hasError) {
-              reject(new Error("Invalid JSON-RPC 2.0 response: expected exactly one of result or error."));
-              return;
-            }
-
-            if (response.error) {
-              if (typeof response.error.code !== "number"
-                || typeof response.error.message !== "string"
-                || typeof response.error.data?.code !== "string") {
-                reject(new Error("Invalid JSON-RPC 2.0 error response from Civil 3D plugin."));
-                return;
-              }
-              const domainCode = typeof response.error.data?.code === "string"
-                ? response.error.data.code
-                : "CIVIL3D.UNKNOWN_ERROR";
-              const rpcCode = typeof response.error.code === "number"
-                ? response.error.code
-                : -32000;
-              reject(new Civil3DRpcError(
-                response.error.message || "Unknown error from Civil 3D plugin",
-                domainCode,
-                rpcCode,
-              ));
-            } else {
-              resolve(response.result);
-            }
-          } catch (error) {
-            if (error instanceof Error) {
-              reject(new Error(`Failed to parse response: ${error.message}`));
-            } else {
-              reject(new Error(`Failed to parse response: ${String(error)}`));
-            }
+        resolve: (response) => {
+          if (response.jsonrpc !== "2.0") {
+            reject(new Error("Invalid JSON-RPC 2.0 response envelope from Civil 3D plugin."));
+            return;
           }
+
+          const hasResult = Object.prototype.hasOwnProperty.call(response, "result");
+          const hasError = Object.prototype.hasOwnProperty.call(response, "error");
+          if (hasResult === hasError) {
+            reject(new Error("Invalid JSON-RPC 2.0 response: expected exactly one of result or error."));
+            return;
+          }
+
+          if (!response.error) {
+            resolve(response.result);
+            return;
+          }
+
+          if (typeof response.error.code !== "number"
+            || typeof response.error.message !== "string"
+            || typeof response.error.data?.code !== "string") {
+            reject(new Error("Invalid JSON-RPC 2.0 error response from Civil 3D plugin."));
+            return;
+          }
+
+          reject(new Civil3DRpcError(
+            response.error.message || "Unknown error from Civil 3D plugin",
+            response.error.data.code,
+            response.error.code,
+          ));
         },
       });
 
       try {
-        const commandString = JSON.stringify(commandObj);
         log.debug("Sending command", { method: command, requestId });
+        markRequestSent();   // from here an uncoded error may come after Civil 3D started (callOutcome.ts)
         this.socket.write(commandString);
       } catch (error) {
         clearTimeout(timeout);

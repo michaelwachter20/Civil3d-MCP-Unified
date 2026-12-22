@@ -62,6 +62,15 @@ public static class NetworkMathChecks
     }, tailwater: null).ToDictionary(node => node.Name);
     Assert(split["TS"].HglDownstream == 14 && split["TS"].HglUpstream == 16, $"The higher of two paths controls: {split["TS"].HglDownstream}.");
 
+    // A 1 ft pipe falling 1 ft, free outfall at its invert (90). Over capacity (loss 1.5) it runs full: 91 at the outlet
+    // crown, 92.5 above, over its upper crown (92). It started at 90 and read 91.5: free surface (audit 2026-12-22).
+    var over = PipeMath.WalkHgl(new[] { new PipeMath.HglPipe("OV", "U", "O", 1.5, 90, 91, 1) }, tailwater: null)[0];
+    Assert(over.HglDownstream == 91 && over.HglUpstream == 92.5, $"A pipe over capacity starts at its crown: {over.HglUpstream}.");
+    // Half full (loss 0.3) the HGL is the water surface at both ends; a high tailwater still controls.
+    var half = PipeMath.WalkHgl(new[] { new PipeMath.HglPipe("HF", "U", "O", 0.3, 90, 91, 0.5) }, tailwater: null)[0];
+    Assert(half.HglDownstream == 90.5 && half.HglUpstream == 91.5, $"A part-full pipe reads its water surface: {half.HglUpstream}.");
+    Assert(PipeMath.WalkHgl(new[] { new PipeMath.HglPipe("TW", "U", "O", 0.3, 90, 91, 0.5) }, tailwater: 95)[0].HglUpstream == 95.3, "The tailwater controls when it is higher.");
+
     // A loop with no outfall still ends, with every pipe in the answer.
     var loop = PipeMath.WalkHgl(new[] { P("EF", "E", "F", 1, 5), P("FE", "F", "E", 1, 7) }, tailwater: null);
     Assert(loop.Count == 2 && loop.All(node => !double.IsNaN(node.HglUpstream)), "A loop is walked and ends.");

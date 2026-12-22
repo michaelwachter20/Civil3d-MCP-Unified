@@ -202,13 +202,16 @@ public static class ScriptCommands
 
     // A command that writes a file (SAVEAS, WBLOCK, EXPORT, ...) writes wherever its prompt is told, outside the
     // allowed folders: the user is asked first, seeing the command and the path (FileWriteGate).
-    if (AcadCommandGuard.FileWriteCommand(tokens) is { } fileCommand)
+    var aliases = await CivilExecution.OnMainThreadAsync(() => Task.FromResult(AcadPgpFile.FileWriters()));
+    if (AcadCommandGuard.FileWriteCommand(tokens, aliases) is { } fileCommand)
     {
       await FileWriteGate.RequireAsync(fileCommand, tokens);
     }
 
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
+      // Again once it starts: the user may have lowered the level while it waited (for a window, or in the queue).
+      AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
       var (document, _) = CivilExecution.GetVerifiedActiveDocuments();
       if (ScriptSandbox.HostProtectionEnabled)
       {

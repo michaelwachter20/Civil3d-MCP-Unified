@@ -40,6 +40,9 @@ internal static class LandCom
     throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"{kind} '{name}' was not found through COM.");
   }
 
+  /// <summary>The full COM name that answered for each prefix.</summary>
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Answered = new(StringComparer.OrdinalIgnoreCase);
+
   /// <summary>
   /// One of Civil 3D's COM applications. The name carries a version (13.9 for Civil 3D 2027) that has no published rule, so it
   /// comes from the registry, newest first: with two releases installed, the running one is the one that answers.
@@ -49,6 +52,13 @@ internal static class LandCom
   public static dynamic Application(string progIdPrefix)
   {
     dynamic acad = AcadApplication.AcadApplication;
+    // Listing HKEY_CLASSES_ROOT takes about 50 ms on the main thread, so the name that answered is kept.
+    if (Answered.TryGetValue(progIdPrefix, out var known))
+    {
+      try { return acad.GetInterfaceObject(known); }
+      catch (COMException) { Answered.TryRemove(progIdPrefix, out _); }
+    }
+
     var names = Registry.ClassesRoot.GetSubKeyNames()
       .Where(name => name.StartsWith(progIdPrefix, StringComparison.OrdinalIgnoreCase))
       .OrderByDescending(name => Version.TryParse(name[progIdPrefix.Length..], out var version) ? version : new Version());
@@ -57,7 +67,9 @@ internal static class LandCom
     {
       try
       {
-        return acad.GetInterfaceObject(name);
+        var application = acad.GetInterfaceObject(name);
+        Answered[progIdPrefix] = name;
+        return application;
       }
       catch (COMException)
       {

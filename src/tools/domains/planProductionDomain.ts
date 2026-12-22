@@ -20,14 +20,6 @@ import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
-/** One sheet in a sheet set, as the list and info answers give it. */
-const SheetSummarySchema = z.object({
-  name: z.string(),
-  number: z.string(),
-  handle: z.string(),
-  layoutName: z.string().nullable(),
-});
-
 /** One .dst file: only `path` and `error` when the file couldn't be read. */
 const SheetSetSummarySchema = z.object({
   path: z.string(),
@@ -52,8 +44,6 @@ const SheetDetailSchema = z.object({
  * too small (from medmonie/civil3d-mcp's notes, 2026-12-04).
  */
 const SCALE_NOTE = "The scale as people say it: 40 for 1\" = 40' (a feet drawing on an inch sheet), 500 for 1:500 (any other drawing and sheet, e.g. metres on a millimetre sheet). The answer's scaleMeans says how it was read.";
-
-const GenericPlanProductionResponseSchema = z.object({}).passthrough();
 
 /**
  * Every argument any `civil3d_plan_production` action takes, all optional except `action`: the one input schema MCP
@@ -143,7 +133,7 @@ const SheetGetPropertiesArgsSchema = z.object({
   sheetName: z.string(),
 });
 
-/** `titleBlockPath` is a .dwg or .dwt file; the plugin resolves it through FileBoundary's reference roots. */
+/** Always refused: Civil 3D has no call that changes a sheet's title block. */
 const SheetSetTitleBlockArgsSchema = z.object({
   action: z.literal("sheet_set_title_block"),
   sheetSetName: z.string(),
@@ -172,8 +162,8 @@ const PlanProfileSheetUpdateAlignmentArgsSchema = z.object({
 
 /**
  * A new paper-space viewport on a layout. Center, width and height are in paper units (the plugin defaults to a
- * viewport 8 by 6 centered at 0,0); `scale` is the drawing units per paper unit (40 for 1" = 40'), stored as a custom
- * scale of 1/scale. `viewName` applies a named model view to the viewport when one exists. With `alignmentName` the
+ * viewport 8 by 6 in the middle of the sheet); `scale` is said as in SCALE_NOTE. `viewName` applies a named model view
+ * to the viewport (a warning says when there is none). With `alignmentName` the
  * view is centred on `station` of that alignment (default the middle) and twisted so the alignment runs left to right,
  * unless `rotateToAlignment` is false.
  */
@@ -494,7 +484,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_sheet_set_list",
       displayName: "Civil 3D Sheet Set List",
-      description: "Lists all Plan Production sheet sets in the active drawing.",
+      description: "Lists the sheet set files (.dst) beside the active drawing and one folder up, with their sheet counts.",
       inputShape: {},
       supportedActions: ["sheet_set_list"],
       resolveAction: () => ({ action: "sheet_set_list", args: { action: "sheet_set_list" } }),
@@ -567,7 +557,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_sheet_set_title_block",
       displayName: "Civil 3D Sheet Set Title Block",
-      description: "Sets or updates the title block template on a sheet within a Plan Production sheet set.",
+      description: "Always refused: Civil 3D has no call that changes the title block of a sheet. Change it by hand on the layout.",
       inputShape: { sheetSetName: z.string(), sheetName: z.string(), titleBlockPath: z.string() },
       supportedActions: ["sheet_set_title_block"],
       resolveAction: (rawArgs) => ({
@@ -583,7 +573,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_profile_sheet_update_alignment",
       displayName: "Civil 3D Plan Profile Sheet Update Alignment",
-      description: "Updates the alignment and optionally the profile on an existing Plan/Profile sheet.",
+      description: "Always refused: Civil 3D has no call that changes the alignment of an existing plan/profile sheet. Make the sheets again with Create Sheets.",
       inputShape: {
         sheetSetName: z.string(),
         sheetName: z.string(),

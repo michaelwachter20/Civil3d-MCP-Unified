@@ -6,7 +6,7 @@
 // which fingerprints the drawing with getDrawingInfo.
 // Reads use CivilExecution.ReadAsync; saveDrawing is a WriteAsync without view follow; new/open run in command context
 // and list/switch on the main thread (they act on the document manager). Undo/redo only queue UNDO/MREDO on the command
-// line; the undo guard (CommandLineMonitor) refuses when the user has worked since the AI's last change. Health
+// line; the undo guard (UndoGuard) refuses when the user has worked since the AI's last change. Health
 // bypasses the host queue (tests/long_call_guard.test.ts checks it). Paths go through FileBoundary; the QNEW template
 // is read with Civil3DCompatibility's COM access.
 using Autodesk.AutoCAD.ApplicationServices;
@@ -28,7 +28,7 @@ namespace Civil3DMcpPlugin;
 /// <c>getDrawingInfo</c>, so that answer must stay stable for an unchanged drawing.
 /// <para>
 /// Most methods read through <c>CivilExecution.ReadAsync</c>. Opening, creating and switching drawings run through
-/// <c>ExecuteInCommandContextAsync</c> / <c>ExecuteReadOnlyAsync</c> because they act on the document manager, not on
+/// <c>ExecuteDocumentOperationAsync</c> because they act on the document manager, not on
 /// one drawing's database. Paths go through <c>FileBoundary</c>.
 /// </para>
 /// </summary>
@@ -378,6 +378,7 @@ public static class DrawingCommands
     AiPermissions.RequireDrawingWrite();
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
       var database = doc.Database;
       // A drawing never saved reports its template as its file name: saving there would overwrite the template.
@@ -445,7 +446,7 @@ public static class DrawingCommands
       else
       {
         checks.Add(VerificationCheck.Fact("no unsaved changes after the save",
-          (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & ~16) == 0, "Civil 3D still shows unsaved changes"));
+          (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) == 0, "Civil 3D still shows unsaved changes"));
       }
 
       var answer = new Dictionary<string, object?>
@@ -515,6 +516,7 @@ public static class DrawingCommands
     AiPermissions.RequireDrawingWrite();
     return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var template = string.IsNullOrWhiteSpace(templatePath) ? DefaultTemplate() : templatePath;
       var createdDocument = WithProxyNoticeOff(() => App.DocumentManager.Add(template ?? string.Empty));
 
@@ -550,6 +552,7 @@ public static class DrawingCommands
 
     return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
+      if (!readOnly) AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var manager = App.DocumentManager;
       foreach (Document open in manager)
       {
@@ -750,6 +753,7 @@ public static class DrawingCommands
     var force = parameters?["force"]?.GetValue<bool>() ?? false;
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       if (force)
       {
         UndoGuard.ForcedUndo(doc, steps);
@@ -805,6 +809,7 @@ public static class DrawingCommands
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
     return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       doc.SendStringToExecute($"_.MREDO {steps} ", true, false, false);
       return new Dictionary<string, object?>
       {
@@ -855,7 +860,9 @@ public static class DrawingCommands
     Database database,
     Transaction transaction)
   {
-    var unsavedChanges = Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) != 0;
+    // Content only: a zoom or pan sets DBMOD's view bits, which made a saved drawing read as unsaved and, as this is in
+    // the approval's fingerprint, cancelled approvals (audit 2026-12-22).
+    var unsavedChanges = (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) != 0;
     var angularUnits = CivilObjectUtils.AngularUnits(Convert.ToInt16(App.GetSystemVariable("AUNITS") ?? 0));
     var coordinateSystemCode = ReadCoordinateSystemCode(civilDoc);
 

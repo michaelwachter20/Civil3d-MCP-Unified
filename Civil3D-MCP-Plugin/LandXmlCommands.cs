@@ -31,9 +31,11 @@ public static class LandXmlCommands
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var unit = LandXml.Unit(database.Insunits.ToString())
+      // Civil 3D's own drawing unit, as every other answer: by INSUNITS alone a feet drawing left Unitless was refused, and
+      // one set to inches was written as inches (audit 2026-12-22).
+      var unit = LandXml.Unit(CivilObjectUtils.UnitsName(database))
         ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-          $"The drawing's units ({database.Insunits}) have no LandXML name; set the drawing's units (UNITS) to feet, US survey feet or meters first.");
+          $"The drawing's units ({CivilObjectUtils.UnitsName(database)}) have no LandXML name; set the drawing's units (UNITS) to feet, US survey feet or meters first.");
       var alignments = new List<Alignment>();
       if (names is { Count: > 0 })
       {

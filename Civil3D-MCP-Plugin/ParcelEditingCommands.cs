@@ -271,6 +271,10 @@ public static class ParcelEditingCommands
           ["created"] = true,
           ["parcelCount"] = rows.Count,
           ["parcels"] = rows,
+          ["warning"] = string.IsNullOrWhiteSpace(parcelName) ? null
+            : created.Count > 1 ? $"These lines made {created.Count} parcels, so none was named '{parcelName}': name them with action=edit."
+            : string.Equals(rows[0]["name"] as string, parcelName, StringComparison.Ordinal) ? null
+            : $"Civil 3D named the parcel '{rows[0]["name"]}', not '{parcelName}'.",
         };
       }
       catch
@@ -316,8 +320,9 @@ public static class ParcelEditingCommands
 
   /// <summary>editParcel (changes the drawing, one undo step): finds <c>parcelName</c> in <c>siteName</c> (both
   /// required) and sets whichever of <c>newName</c>, <c>style</c>, <c>areaLabelStyle</c>, <c>description</c> are given.
-  /// Returns siteName, name, handle, area and updated. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown site, parcel or
-  /// style. A rename Civil 3D refuses is skipped silently (CivilObjectUtils.TrySetName).</summary>
+  /// Returns siteName, name, handle, area, updated and, when Civil 3D didn't take the new name, a warning. Throws
+  /// CIVIL3D.INVALID_INPUT when none of the four is given and CIVIL3D.OBJECT_NOT_FOUND for an unknown site, parcel or
+  /// style.</summary>
   public static Task<object?> EditParcelAsync(JsonObject? parameters)
   {
     var siteName = PluginRuntime.GetRequiredString(parameters, "siteName");
@@ -326,6 +331,11 @@ public static class ParcelEditingCommands
     var style = PluginRuntime.GetOptionalString(parameters, "style");
     var areaLabelStyle = PluginRuntime.GetOptionalString(parameters, "areaLabelStyle");
     var description = PluginRuntime.GetOptionalString(parameters, "description");
+    if (new[] { newName, style, areaLabelStyle, description }.All(string.IsNullOrWhiteSpace))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "Nothing to change: give newName, style, areaLabelStyle or description.");
+    }
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -347,6 +357,8 @@ public static class ParcelEditingCommands
         ["handle"] = CivilObjectUtils.GetHandle(parcel),
         ["area"] = parcel.Area,
         ["updated"] = true,
+        ["warning"] = string.IsNullOrWhiteSpace(newName) || string.Equals(parcel.Name, newName, StringComparison.Ordinal)
+          ? null : $"Civil 3D didn't take the name '{newName}': the parcel is still '{parcel.Name}'.",
       };
     });
   }
@@ -393,10 +405,7 @@ public static class ParcelEditingCommands
     var requestedUnits = PluginRuntime.GetOptionalString(parameters, "units");
     var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
 
-    var filterNames = parcelNamesNode?
-      .Select(n => n?.GetValue<string>())
-      .Where(n => !string.IsNullOrWhiteSpace(n))
-      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var filterNames = QuantityCommands.RequestedNames(parameters, "parcelNames");
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -408,7 +417,7 @@ public static class ParcelEditingCommands
       foreach (ObjectId pid in EnumerateParcelIds(site, transaction))
       {
         var parcel = CivilObjectUtils.GetRequiredObject<Parcel>(transaction, pid, OpenMode.ForRead);
-        if (filterNames != null && filterNames.Count > 0 && !filterNames.Contains(parcel.Name)) continue;
+        if (filterNames != null && !filterNames.Contains(parcel.Name)) continue;
 
         var areaInUnits = requestedUnits == null ? parcel.Area : DesignMath.ConvertArea(parcel.Area, linearUnits, units);
 
@@ -433,6 +442,9 @@ public static class ParcelEditingCommands
         rows.Add(row);
       }
 
+      // Before the file is written: a misspelt name wrote a CSV with only its header and called it a success.
+      var notFound = QuantityCommands.NamesNotFound(filterNames, rows, $"parcel in site '{siteName}'");
+
       if (!string.IsNullOrWhiteSpace(outputPath))
       {
         outputPath = WriteCsv(outputPath, rows, includeCoordinates, overwrite);
@@ -443,6 +455,7 @@ public static class ParcelEditingCommands
         ["siteName"] = siteName,
         ["parcelCount"] = rows.Count,
         ["parcels"] = rows,
+        ["notFound"] = notFound,
         ["outputPath"] = outputPath,
       };
     });
@@ -530,54 +543,10 @@ public static class ParcelEditingCommands
     }
   }
 
-  /// <summary>The site's parcel ids from Site.GetParcelIds, plus any more found through the late-bound members
-  /// Parcels, ParcelCollection or ParcelIds, without duplicates.</summary>
-  private static IEnumerable<ObjectId> EnumerateParcelIds(Site site, Transaction transaction)
-  {
-    var documentedIds = new HashSet<ObjectId>();
-    foreach (ObjectId objectId in site.GetParcelIds())
-    {
-      if (objectId != ObjectId.Null && documentedIds.Add(objectId))
-        yield return objectId;
-    }
-
-    // Compatibility fallbacks are retained for older host variations, but
-    // de-duplicate anything already returned by the documented API.
-    foreach (var memberName in new[] { "Parcels", "ParcelCollection", "ParcelIds" })
-    {
-      var value = GetNamedMember(site, memberName) ?? CivilObjectUtils.InvokeMethod(site, memberName);
-
-      foreach (var objectId in CivilObjectUtils.ToObjectIds(value))
-      {
-        if (objectId != ObjectId.Null && documentedIds.Add(objectId))
-          yield return objectId;
-      }
-
-      if (value is System.Collections.IEnumerable enumerable)
-      {
-        foreach (var item in enumerable)
-        {
-          if (item is Parcel parcel)
-          {
-            if (documentedIds.Add(parcel.ObjectId)) yield return parcel.ObjectId;
-          }
-          else if (item is Autodesk.AutoCAD.DatabaseServices.DBObject dbObject)
-          {
-            if (documentedIds.Add(dbObject.ObjectId)) yield return dbObject.ObjectId;
-          }
-        }
-      }
-    }
-  }
-
-  /// <summary>A property or field read by name through Civil3DCompatibility; null when there is neither.</summary>
-  private static object? GetNamedMember(object? value, string memberName)
-  {
-    if (value == null) return null;
-
-    return Civil3DCompatibility.GetPropertyValue(value, memberName)
-      ?? Civil3DCompatibility.GetFieldValue(value, memberName);
-  }
+  /// <summary>The site's parcel ids (Site.GetParcelIds). The guesses at other members that followed it are gone: Civil 3D
+  /// 2027, the only version this runs in, has none of them.</summary>
+  private static IEnumerable<ObjectId> EnumerateParcelIds(Site site, Transaction transaction) =>
+    site.GetParcelIds().Cast<ObjectId>().Where(objectId => objectId != ObjectId.Null).Distinct();
 
   /// <summary>The parcel's perimeter: the length of its boundary curve (the parcel itself), arcs included. Civil 3D
   /// 2027 has no Perimeter property, so the old read was always null. Null when the curve can't be measured.</summary>

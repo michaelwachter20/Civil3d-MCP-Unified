@@ -191,7 +191,11 @@ public static class WorkflowCommands
     var publishStatus = publishResult.TryGetValue("status", out var publishValue) ? publishValue as string : null;
     var syncStatus = syncResult.TryGetValue("status", out var syncValue) ? syncValue as string : null;
     var publishStep = dryRun ? "skipped" : publishStatus is "published" or "already_published" ? "completed" : publishStatus ?? "unknown";
-    var syncStep = syncStatus is "synchronized" or "up_to_date" ? "completed" : syncStatus ?? "unknown";
+    // A dry run's sync answers no status, which made every dry run fail on "unknown" (audit 2026-12-22).
+    var syncStep = dryRun ? "skipped" : syncStatus is "synchronized" or "up_to_date" ? "completed" : syncStatus ?? "unknown";
+    var warnings = new List<string>();
+    if (!dryRun && publishStep != "completed") warnings.Add($"Publishing isn't confirmed (status {publishStep}): see that step's result.");
+    if (!dryRun && syncStep != "completed") warnings.Add($"Synchronizing isn't confirmed (status {syncStep}): see that step's result.");
     return WorkflowResult(
       "data_shortcut_publish_sync",
       dryRun
@@ -209,7 +213,8 @@ public static class WorkflowCommands
         ["shortcutName"] = shortcutName,
         // Civil 3D's publish call takes no description; said rather than dropped silently (2026-12-03 review).
         ["note"] = string.IsNullOrWhiteSpace(description) ? null : "description wasn't applied: Civil 3D's publish call takes none. Add it in Prospector's Data Shortcuts if wanted.",
-      });
+      },
+      warnings);
   }
 
   /// <summary>References shortcut <c>shortcutName</c> of <c>shortcutType</c> from <c>projectFolder</c> into this

@@ -9,15 +9,11 @@ user's machine.
 The extension installs the Claude-side MCP server. Autodesk Civil 3D 2027 must
 be open with `Civil3DMcpPlugin.dll` loaded separately:
 
-1. Build or download the native plugin.
-2. In Civil 3D, run `NETLOAD` and select `Civil3DMcpPlugin.dll`.
-3. Add the DLL to the `APPLOAD` Startup Suite if it should load automatically.
-4. Keep the default plugin port at `8080`, or enter the configured port while
-   installing the extension.
+1. Close Civil 3D and run `Install-Civil3DPlugin.cmd` from the release zip.
+2. Start Civil 3D. On the **Civil 3D MCP** ribbon tab, click **AI Connection**
+   (it is off every time Civil 3D starts).
 
-The Node.js server also starts its loopback HTTP bridge on port `3000` by
-default. If another process already owns that port, choose a different HTTP
-bridge port in the extension settings.
+The extension finds the running Civil 3D by itself; there is no port to enter.
 
 ## Local Autodesk help
 
@@ -35,7 +31,7 @@ optional **Civil 3D offline help folder** setting to its `Help` directory.
 2. Open **Advanced settings** and select **Install Extension**.
 3. Select the versioned `.mcpb` file.
 4. Accept the default connection settings for a standard local installation.
-5. Start Civil 3D, load the native plugin, and ask Claude to run
+5. Start Civil 3D, turn on **AI Connection**, and ask Claude to run
    `civil3d_health`.
 
 The `.dxt` file produced beside the `.mcpb` is a byte-for-byte legacy

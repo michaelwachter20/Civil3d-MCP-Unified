@@ -4,8 +4,8 @@
  * %LOCALAPPDATA%\Civil3DMcpPlugin\sessions\<process id>.json, with its session number, port and a random key that every
  * request must carry. ConnectionManager.ts asks `resolveTarget` for the host, port and key of each call.
  *
- * Choosing: CIVIL3D_PORT forces one port (as before; the key is taken from the session on that port when there is
- * one). Otherwise a session chosen with civil3d_session action=use is used; with none chosen, the only running session
+ * Choosing: a session chosen with civil3d_session action=use comes first. With none chosen, CIVIL3D_PORT forces one port
+ * (the key is taken from the session on that port when there is one). Without it, the only running session
  * is used, and with several the call is refused (CIVIL3D.SESSION_REQUIRED, listing them) so the AI asks the user
  * which. With no session file at all the old default, 127.0.0.1:8080 without a key, is tried (an older plugin).
  * Reads files only; never writes. CIVIL3D_SESSIONS_DIR overrides the folder (tests).

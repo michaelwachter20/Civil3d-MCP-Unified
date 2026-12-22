@@ -107,6 +107,8 @@ const CorridorVolumesResponseSchema = z.object({
     volume: z.string(),
     area: z.string().optional(),
   }),
+  // The plugin's word on a result that isn't the whole corridor.
+  warning: z.string().nullish(),
 });
 
 /**
@@ -227,13 +229,8 @@ const CorridorTargetMappingGetArgsSchema = z.object({
 });
 
 /**
- * Sets subassembly targets on one region (`regionIndex` and `baselineIndex` default to 0): each entry names the
- * subassembly target parameter and the surface, alignment, profile or polyline to aim it at. The plugin rebuilds the
- * corridor afterwards.
- */
-/**
  * One target to set: the subassembly target by name (parameterName, narrowed with subassemblyName when the left
- * and right subassemblies share it) or by 	argetIndex (target_mapping_get's order), and the object to aim it at. A
+ * and right subassemblies share it) or by `targetIndex` (target_mapping_get's order), and the object to aim it at. A
  * feature line is given by name, a polyline (2D or 3D) by its handle.
  */
 const CorridorTargetSchema = z.object({
@@ -245,6 +242,11 @@ const CorridorTargetSchema = z.object({
   alignmentName: z.string().optional().describe("For a profile target: the alignment the profile belongs to (a profile name used on two alignments is refused without it)."),
 });
 
+/**
+ * Sets subassembly targets on one region (`regionIndex` and `baselineIndex` default to 0): each entry names the
+ * subassembly target parameter and the surface, alignment, profile or polyline to aim it at. The plugin rebuilds the
+ * corridor afterwards.
+ */
 const CorridorTargetMappingSetArgsSchema = z.object({
   action: z.literal("target_mapping_set"),
   name: z.string(),
@@ -257,8 +259,8 @@ const CorridorTargetMappingSetArgsSchema = z.object({
 
 /**
  * A new region on a baseline (default the first): an assembly by name over a station range. `frequency` is the
- * sampling interval along tangents in drawing units (10 when left out); the curve, profile-curve and spiral frequencies default
- * to the same value. The plugin rebuilds the corridor afterwards.
+ * sampling interval along tangents in drawing units (10 when left out); the curve and profile-curve frequencies default
+ * to the same value, and spirals keep Civil 3D's own setting unless frequencyAlongSpirals is given. The plugin rebuilds the corridor afterwards.
  */
 const CorridorRegionAddArgsSchema = z.object({
   action: z.literal("region_add"),

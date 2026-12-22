@@ -56,7 +56,7 @@ describe("plugin audit 2026-12-10", () => {
   it("sight distance: curves between samples are checked, a misspelt profile fails, metric braking is AASHTO's", () => {
     const sight = plugin("SightDistanceCommands.cs");
     expect(sight).toContain('["note"] = "a curve between two sampled stations",');
-    expect(sight).toContain("kValueCompliant\"] = curve is { } c ? c.K >= (c.Sag ? sagLimit : crestLimit) : null;");
+    expect(sight).toContain("kValueCompliant\"] = curve is { } c ? SightMath.MeetsK(c.K, c.Sag ? sagLimit : crestLimit) : null;");
     expect(plugin("SightMath.cs")).toContain("? 0.039 * kmh * kmh / 3.4");
     expect(harness("Program.cs")).toContain("(90, 160)");
   });

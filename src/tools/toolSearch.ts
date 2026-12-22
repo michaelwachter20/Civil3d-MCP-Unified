@@ -95,7 +95,24 @@ function summary(description: string): string {
   return first.length > 220 ? `${first.slice(0, 217)}...` : first;
 }
 
-/** True when every action of the exposure only reads (no changing capability and no approval risk). */
+/**
+ * The action names the tool takes. Some tools have shorter ones than the domain's (civil3d_style takes "list", not
+ * "style_list"); search listed the domain's, which the tool then refused.
+ */
+function acceptedActions(entry: Entry): string[] {
+  return entry.exposure.operations ?? entry.exposure.supportedActions;
+}
+
+/** The domain's action behind a name the tool takes. */
+function declaredAction(entry: Entry, name: string): string {
+  try {
+    return entry.exposure.resolveAction({ action: name }).action;
+  } catch {
+    return name;
+  }
+}
+
+/** True when the action only reads (no changing capability and no approval risk). */
 function actionIsReadOnly(entry: Entry, actionName: string): boolean {
   const action = entry.definition.actions[actionName];
   if (!action) return false;
@@ -177,8 +194,8 @@ export function registerToolSearch(
             name: entry.exposure.toolName,
             title: entry.exposure.displayName,
             summary: summary(entry.exposure.description),
-            actions: entry.exposure.supportedActions,
-            readOnlyActions: entry.exposure.supportedActions.filter((action) => actionIsReadOnly(entry, action)),
+            actions: acceptedActions(entry),
+            readOnlyActions: acceptedActions(entry).filter((action) => actionIsReadOnly(entry, declaredAction(entry, action))),
           }));
         const answer = found.length > 0
           ? { tools: found, next: "civil3d_tools action=describe name=<tool> for its inputs, then read or civil3d_tools_call." }

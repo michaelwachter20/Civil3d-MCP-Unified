@@ -141,8 +141,8 @@ const QcCorridorArgsSchema = z.object({
 
 /**
  * `check_pipe_network`: each pipe of a gravity network against the limits given: slopes in PERCENT (sent to the
- * plugin as a ratio), cover and velocity in drawing units. Cover and velocity are the values stored on the pipe; a
- * pipe with no stored velocity reads 0 and isn't reported as slow.
+ * plugin as a ratio), cover in drawing units. Cover is the value stored on the pipe. Civil 3D stores no velocity, so a
+ * velocity limit only answers "pipe_velocity_unknown" (hydraulic_analysis works velocities out).
  */
 const QcPipeNetworkArgsSchema = z.object({
   action: z.literal("check_pipe_network"),

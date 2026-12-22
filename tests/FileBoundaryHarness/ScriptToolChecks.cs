@@ -161,6 +161,16 @@ internal static class ScriptToolChecks
     Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.REGEN", "-EXPORT P" }) == "EXPORT", "A later -EXPORT must be found.");
     Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.QSAVE" }) == null && AcadCommandGuard.FileWriteCommand(new object[] { "_.LINE", "0,0", "10,0", "" }) == null,
       "QSAVE and ordinary commands write no file of their own.");
+    // acad.pgp's short names of the same commands ask too; W as ZOOM's or a selection's Window doesn't.
+    var writers = AcadCommandGuard.ParsePgpFileWriters(new[] { "; comment", "W,         *WBLOCK", "-W,        *-WBLOCK", "EPDF,  *EXPORTPDF", "L, *LINE", "DEL, DEL, 8,File to delete: ," });
+    Assert(writers.Count == 2 && writers["W"] == "WBLOCK" && writers["EPDF"] == "EXPORTPDF", "File-writing aliases must be read from acad.pgp.");
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.W", "*", @"C:\Out\A.dwg" }, writers) == "W (WBLOCK)", "W must be found as WBLOCK.");
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.REGEN", "-W", "A" }, writers) == "W (WBLOCK)", "A later -W must be found.");
+    Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.ZOOM", "_W", "0,0", "10.5,-20" }, writers) == null
+      && AcadCommandGuard.FileWriteCommand(new object[] { "_.ERASE _W 0,0 10,10", "" }, writers) == null
+      && AcadCommandGuard.FileWriteCommand(new object[] { "_.ZOOM", "_W", new object(), new object() }, writers) == null, "Window isn't WBLOCK.");
+    Assert(AcadCommandGuard.ParsePgp(new[] { "X, *-SCRIPT" }).Contains("X"), "An alias of -SCRIPT is an alias of a blocked command.");
+
     var pgp = AcadCommandGuard.ParsePgp(new[]
     {
       "; comment line",

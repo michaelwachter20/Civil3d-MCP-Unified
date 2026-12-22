@@ -34,7 +34,11 @@ const DRIVE_PATH = /(?<![A-Za-z0-9])[A-Za-z]:\\/g;
 const UNC_PATH = /(?<![A-Za-z0-9_\\])\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]/;
 // A drawing or survey file named for real ("C-104.dwg", "Elm St.vce"); "<drawing>.dwg", "*.dwg" and ".dwg" are
 // general. The extension is all lower or all upper case, so C# members such as record.Job aren't taken for files.
-const JOB_FILE = /[^\s\\/:*?"'<>|`]*[A-Za-z0-9_\-)]\.(?:dwg|DWG|vce|VCE|jxl|JXL|job|JOB)(?![A-Za-z0-9_])/g;
+// The name's length is bounded: unbounded, a long unbroken run of text (base64) was scanned once per character.
+const JOB_FILE = /[^\s\\/:*?"'<>|`]{0,200}[A-Za-z0-9_\-)]\.(?:dwg|DWG|vce|VCE|jxl|JXL|job|JOB)(?![A-Za-z0-9_])/g;
+
+// A web or MCP address: "https://" turned to backslashes looked like a share, so no lesson could cite a help page.
+const URL_SCHEME = /\b(?:https?|civil3d):\/\//gi;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const lastFolder = (folder: string) => folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
@@ -83,7 +87,7 @@ function pushBounded(problems: string[], items: string[], describeMore: (count: 
 export function jobDataProblems(text: string, names?: string[]): string[] {
   if (!text) return [];
   const problems: string[] = [];
-  const flat = text.replace(/\//g, "\\");
+  const flat = text.replace(URL_SCHEME, "").replace(/\//g, "\\");
   const low = flat.replace(/\\{2,}/g, "\\").toLowerCase();   // escaped backslashes in code or JSON count as one
   const home = os.homedir().replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   if (home.length > 3 && low.includes(`${home}\\`)) {

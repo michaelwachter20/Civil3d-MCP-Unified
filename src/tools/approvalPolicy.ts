@@ -208,7 +208,7 @@ function isNoActiveDrawingError(error: unknown): boolean {
 function isCivil3DUnreachable(error: unknown): boolean {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
   const message = error instanceof Error ? error.message : String(error);
-  return ["CIVIL3D.UNAVAILABLE", "CIVIL3D.SESSION_REQUIRED", "CIVIL3D.CONNECTION_FAILED"].includes(code) ||
+  return ["CIVIL3D.UNAVAILABLE", "CIVIL3D.SESSION_REQUIRED"].includes(code) ||
     /ECONNREFUSED|failed to connect|connection to civil 3d plugin (?:timed out|at .* closed)|not running|no civil 3d session/i.test(message);
 }
 

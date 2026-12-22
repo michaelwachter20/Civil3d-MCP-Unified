@@ -463,7 +463,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_feature_line",
       displayName: "Civil 3D Feature Line",
-      description: "Reads Civil 3D feature lines and supports exporting them as 3D polylines.",
+      description: "Reads Civil 3D feature lines and exports one as a 3D polyline (the feature line stays; an arc in it becomes the straight chord between its ends) on targetLayer, which must exist, or on the feature line's layer.",
       inputShape: {
         action: z.enum(["list", "get", "export_as_polyline"]),
         name: z.string().optional(),

@@ -356,7 +356,7 @@ public static class LabelCommands
 
       throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        $"addLabel currently supports alignment/profile 'label_set', alignment/profile 'station', surface 'spot_elevation', and basic pipe/structure labels. Requested objectType='{objectType}', labelType='{labelType}'."
+        $"addLabel currently supports alignment/profile 'label_set', alignment/profile 'station', surface 'spot_elevation', and pipe/structure labels. Requested objectType='{objectType}', labelType='{labelType}'."
       );
     });
   }

@@ -75,7 +75,15 @@ internal static class AlignmentPiMath
         var ahead = Direction(after);
         var deflection = Deflection(back, ahead);
         var pi = Intersect((run[0].StartX, run[0].StartY), back, (run[^1].EndX, run[^1].EndY), ahead);
-        if (pi is { } point)
+        if (TurnedAngle(run) is { } turned && turned > Math.PI + 1e-9)
+        {
+          // Two directions can't tell a 270-degree left turn from a 90-degree right one, so a loop ramp read as a
+          // right-hand curve with a PI ahead of it (audit 2026-12-22). The curve's own length says which.
+          var real = deflection > 0 ? deflection - 2 * Math.PI : deflection + 2 * Math.PI;
+          rows.Add(new AlignmentPi("PI", curveStart, run[0].StartX, run[0].StartY, Degrees(real), Side(real), radii, null,
+            curveEnd - curveStart, curveStart, curveEnd, "the curve turns more than 180 degrees, so its tangents meet behind it, not ahead: no PI"));
+        }
+        else if (pi is { } point)
         {
           var tangent = Math.Sqrt(Math.Pow(point.X - run[0].StartX, 2) + Math.Pow(point.Y - run[0].StartY, 2));
           rows.Add(new AlignmentPi("PI", curveStart + tangent, point.X, point.Y, Degrees(deflection), Side(deflection), radii, tangent,
@@ -109,6 +117,16 @@ internal static class AlignmentPiMath
   /// <summary>The signed angle from <paramref name="back"/> to <paramref name="ahead"/>, radians, positive to the left.</summary>
   private static double Deflection((double X, double Y) back, (double X, double Y) ahead) =>
     Math.Atan2(back.X * ahead.Y - back.Y * ahead.X, back.X * ahead.X + back.Y * ahead.Y);
+
+  /// <summary>How far a run with one arc (and its spirals) turns, radians: L / R for the arc, L / 2R for a spiral. Null
+  /// for a run with more arcs, which may turn both ways.</summary>
+  private static double? TurnedAngle(List<AlignmentPiece> run)
+  {
+    var arcs = run.Where(item => string.Equals(item.Kind, "arc", StringComparison.OrdinalIgnoreCase)).ToList();
+    if (arcs.Count != 1 || arcs[0].Radius is not > 0) return null;
+    var radius = arcs[0].Radius!.Value;
+    return run.Sum(item => (item.EndStation - item.StartStation) / (ReferenceEquals(item, arcs[0]) ? radius : 2 * radius));
+  }
 
   private static double Degrees(double radians) => Math.Round(radians * 180 / Math.PI, 6);
 

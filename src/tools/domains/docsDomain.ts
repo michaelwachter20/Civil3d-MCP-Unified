@@ -10,6 +10,7 @@
  * a static import would be a cycle.
  */
 import { z } from "zod";
+import { ORCHESTRATE_INPUT_SHAPE } from "../../orchestration/orchestrateInput.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
 /** The catalog answer: every domain name, and the catalog entries left after the domain and status filters. */
@@ -43,36 +44,9 @@ const ListToolCapabilitiesArgsSchema = z.object({
  */
 const OrchestrateArgsSchema = z.object({
   action: z.literal("orchestrate"),
-  request: z.string().min(1).optional(),
-  execute: z.boolean().optional(),
-  toolName: z.string().optional(),
-  toolAction: z.string().optional(),
-  toolParameters: z.record(z.string(), z.unknown()).optional(),
-  name: z.string().optional(),
-  alignmentName: z.string().optional(),
-  corridorName: z.string().optional(),
-  profileName: z.string().optional(),
-  surfaceName: z.string().optional(),
-  baseSurface: z.string().optional(),
-  comparisonSurface: z.string().optional(),
-  style: z.string().optional(),
-  layer: z.string().optional(),
-  labelSet: z.string().optional(),
-  filePath: z.string().optional(),
-  outputPath: z.string().optional(),
-  overwrite: z.boolean().optional(),
-  gridSpacing: z.number().optional(),
-  designSpeed: z.number().optional(),
-  inflow: z.number().optional(),
-  outflow: z.number().optional(),
-  bottomElevation: z.number().optional(),
-  topElevation: z.number().optional(),
-  payItems: z.array(z.object({
-    code: z.string(),
-    description: z.string(),
-    unit: z.string(),
-    unitPrice: z.number().nonnegative(),
-  })).optional(),
+  ...ORCHESTRATE_INPUT_SHAPE,
+  // Handed on to the tool it runs (civil3d_orchestrate.ts).
+  approvalToken: z.string().min(1).optional(),
 });
 
 /** Every argument either `civil3d_docs` action takes, all optional except `action`: what MCP clients see. */
@@ -80,36 +54,7 @@ const canonicalDocsInputShape = {
   action: z.enum(["list_tool_capabilities", "orchestrate"]),
   domain: z.string().optional(),
   status: z.enum(["implemented", "planned"]).optional(),
-  request: z.string().min(1).optional(),
-  execute: z.boolean().optional(),
-  toolName: z.string().optional(),
-  toolAction: z.string().optional(),
-  toolParameters: z.record(z.string(), z.unknown()).optional(),
-  name: z.string().optional(),
-  alignmentName: z.string().optional(),
-  corridorName: z.string().optional(),
-  profileName: z.string().optional(),
-  surfaceName: z.string().optional(),
-  baseSurface: z.string().optional(),
-  comparisonSurface: z.string().optional(),
-  style: z.string().optional(),
-  layer: z.string().optional(),
-  labelSet: z.string().optional(),
-  filePath: z.string().optional(),
-  outputPath: z.string().optional(),
-  overwrite: z.boolean().optional(),
-  gridSpacing: z.number().optional(),
-  designSpeed: z.number().optional(),
-  inflow: z.number().optional(),
-  outflow: z.number().optional(),
-  bottomElevation: z.number().optional(),
-  topElevation: z.number().optional(),
-  payItems: z.array(z.object({
-    code: z.string(),
-    description: z.string(),
-    unit: z.string(),
-    unitPrice: z.number().nonnegative(),
-  })).optional(),
+  ...ORCHESTRATE_INPUT_SHAPE,
 };
 
 /**
@@ -150,35 +95,9 @@ export const DOCS_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: true,
       execute: async (args) => {
-        const parsedArgs = args as z.infer<typeof OrchestrateArgsSchema>;
+        const { action: _action, ...orchestrateArgs } = args as z.infer<typeof OrchestrateArgsSchema>;
         const { executeCivil3DOrchestrate } = await import("../civil3d_orchestrate.js");
-        return await executeCivil3DOrchestrate({
-          request: parsedArgs.request,
-          execute: parsedArgs.execute,
-          toolName: parsedArgs.toolName,
-          toolAction: parsedArgs.toolAction,
-          toolParameters: parsedArgs.toolParameters,
-          name: parsedArgs.name,
-          alignmentName: parsedArgs.alignmentName,
-          corridorName: parsedArgs.corridorName,
-          profileName: parsedArgs.profileName,
-          surfaceName: parsedArgs.surfaceName,
-          baseSurface: parsedArgs.baseSurface,
-          comparisonSurface: parsedArgs.comparisonSurface,
-          style: parsedArgs.style,
-          layer: parsedArgs.layer,
-          labelSet: parsedArgs.labelSet,
-          filePath: parsedArgs.filePath,
-          outputPath: parsedArgs.outputPath,
-          overwrite: parsedArgs.overwrite,
-          gridSpacing: parsedArgs.gridSpacing,
-          designSpeed: parsedArgs.designSpeed,
-          inflow: parsedArgs.inflow,
-          outflow: parsedArgs.outflow,
-          bottomElevation: parsedArgs.bottomElevation,
-          topElevation: parsedArgs.topElevation,
-          payItems: parsedArgs.payItems,
-        });
+        return await executeCivil3DOrchestrate(orchestrateArgs);
       },
     },
   },
@@ -206,38 +125,7 @@ export const DOCS_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_orchestrate",
       displayName: "Civil 3D Orchestrate",
       description: "Routes a natural-language Civil 3D request to the best starting tool or action and executes routed work through the registered MCP tool surface.",
-      inputShape: {
-        request: z.string().min(1).optional(),
-        execute: z.boolean().optional(),
-        toolName: z.string().optional(),
-        toolAction: z.string().optional(),
-        toolParameters: z.record(z.string(), z.unknown()).optional(),
-        name: z.string().optional(),
-        alignmentName: z.string().optional(),
-        corridorName: z.string().optional(),
-        profileName: z.string().optional(),
-        surfaceName: z.string().optional(),
-        baseSurface: z.string().optional(),
-        comparisonSurface: z.string().optional(),
-        style: z.string().optional(),
-        layer: z.string().optional(),
-        labelSet: z.string().optional(),
-        filePath: z.string().optional(),
-        outputPath: z.string().optional(),
-        overwrite: z.boolean().optional(),
-        gridSpacing: z.number().optional(),
-        designSpeed: z.number().optional(),
-        inflow: z.number().optional(),
-        outflow: z.number().optional(),
-        bottomElevation: z.number().optional(),
-        topElevation: z.number().optional(),
-        payItems: z.array(z.object({
-          code: z.string(),
-          description: z.string(),
-          unit: z.string(),
-          unitPrice: z.number().nonnegative(),
-        })).optional(),
-      },
+      inputShape: ORCHESTRATE_INPUT_SHAPE,
       supportedActions: ["orchestrate"],
       resolveAction: (rawArgs) => ({ action: "orchestrate", args: { action: "orchestrate", ...rawArgs } }),
     },

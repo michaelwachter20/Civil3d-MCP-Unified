@@ -112,6 +112,20 @@ describe("civil3d_orchestrate execution", () => {
     });
   });
 
+  it("passes the approval token on to the tool, and lifts its pictures to the top of the answer", async () => {
+    executeRegisteredToolMock.mockResolvedValue({ deleted: true, mcpImages: [{ data: "AAAA", mimeType: "image/png" }] });
+    const response = await executeCivil3DOrchestrate({
+      toolName: "civil3d_surface",
+      toolAction: "delete",
+      toolParameters: { action: "delete", name: "EG" },
+      approvalToken: "token-1",
+      execute: true,
+    });
+    expect(executeRegisteredToolMock).toHaveBeenCalledWith("civil3d_surface", expect.objectContaining({ action: "delete", name: "EG", approvalToken: "token-1" }));
+    expect(response.mcpImages).toEqual([{ data: "AAAA", mimeType: "image/png" }]);
+    expect(JSON.stringify(response.result)).not.toContain("AAAA");
+  });
+
   it("exposes a shared dispatch helper for non-natural-language tool execution", async () => {
     const result = await executeToolCallViaOrchestrator("civil3d_alignment", {
       action: "list",

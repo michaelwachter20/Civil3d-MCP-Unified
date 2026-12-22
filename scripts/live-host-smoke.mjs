@@ -14,6 +14,11 @@ const confirmation = "DISPOSABLE_DRAWING";
 if (process.env.CIVIL3D_LIVE_SMOKE_CONFIRM !== confirmation) {
   throw new Error(`Refusing to mutate Civil 3D. Set CIVIL3D_LIVE_SMOKE_CONFIRM=${confirmation} and use a disposable session.`);
 }
+// Checked before anything is changed; the QC jobs at the end write their report there.
+const outputPath = process.env.CIVIL3D_LIVE_SMOKE_QC_PATH;
+if (!outputPath?.toLowerCase().endsWith(".txt")) {
+  throw new Error("Set CIVIL3D_LIVE_SMOKE_QC_PATH to an allowed disposable .txt report path.");
+}
 import { withApplicationConnection as connectForGuard } from "../build/utils/ConnectionManager.js";
 import { requireCurrentPlugin } from "./live-plugin-guard.mjs";
 
@@ -126,10 +131,6 @@ await approved("civil3d_point", "create", {
 });
 await approved("civil3d_point", "delete", { action: "delete", pointNumbers: [pointNumber] });
 
-const outputPath = process.env.CIVIL3D_LIVE_SMOKE_QC_PATH;
-if (!outputPath?.toLowerCase().endsWith(".txt")) {
-  throw new Error("Set CIVIL3D_LIVE_SMOKE_QC_PATH to an allowed disposable .txt report path.");
-}
 const uniqueOutputPath = outputPath.replace(/\.txt$/i, `-${Date.now()}.txt`);
 const job = await approved("civil3d_job", "start", {
   action: "start", operation: "bulk_qc_report", parameters: { outputPath: uniqueOutputPath },

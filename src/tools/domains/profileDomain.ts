@@ -21,7 +21,7 @@ const GenericProfileResponseSchema = z.object({}).passthrough();
 
 // set_grade takes the grade as a fraction, as get shows it (ProfileEditCommands refuses anything above 1), while the QC
 // profile checks take percent: said on every schema that has it, so 2 isn't sent for 2 %.
-const SET_GRADE_NOTE = "set_grade: the new grade as a FRACTION, as get shows it: 0.02 = 2 %, -0.015 = -1.5 % (values above 1 are refused)";
+const SET_GRADE_NOTE = "set_grade: the new grade as a FRACTION, as get shows it: 0.02 = 2 %, -0.015 = -1.5 % (values above 1 are refused). The PVI at the tangent's down-station end moves up or down, so the next tangent's grade changes too";
 
 const ProfileSummarySchema = z.object({
   name: z.string(),
@@ -239,7 +239,8 @@ const ProfileAddCurveArgsSchema = z.object({
   profileName: z.string(),
   pviStation: z.number(),
   length: z.number().positive(),
-  curveType: z.enum(["symmetric_parabola", "asymmetric_parabola"]).optional().default("symmetric_parabola"),
+  // Civil 3D's API adds symmetric curves only; an asymmetric one drawn by hand is still read (ProfileEntitySchema).
+  curveType: z.enum(["symmetric_parabola"]).optional().default("symmetric_parabola"),
 });
 
 const ProfileSetGradeArgsSchema = z.object({
@@ -323,7 +324,7 @@ const canonicalProfileInputShape = {
   labelSet: z.string().optional(),
   pviStation: z.number().optional(),
   length: z.number().positive().optional(),
-  curveType: z.enum(["symmetric_parabola", "asymmetric_parabola"]).optional(),
+  curveType: z.enum(["symmetric_parabola"]).optional(),
   entityIndex: z.number().int().min(0).optional().describe("set_grade: the entity, numbered by station as get shows"),
   grade: z.number().optional().describe(SET_GRADE_NOTE),
   designSpeed: z.number().positive().optional(),
@@ -556,14 +557,18 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           .map((s) => s.grade)
           .filter((g): g is number => g !== null);
 
-        const totalAscendingLength = profile.entities
+        // Only the part of each entity inside the reported range: a report on 500 ft gave the whole profile's lengths.
+        const lengthInRange = (e: { startStation: number; endStation: number }) =>
+          Math.max(0, Math.min(e.endStation, samples.endStation) - Math.max(e.startStation, samples.startStation));
+        const inRange = profile.entities.filter((e) => lengthInRange(e) > 0);
+        const totalAscendingLength = inRange
           .filter((e) => (e.grade ?? 0) > 0)
-          .reduce((sum, e) => sum + e.length, 0);
-        const totalDescendingLength = profile.entities
+          .reduce((sum, e) => sum + lengthInRange(e), 0);
+        const totalDescendingLength = inRange
           .filter((e) => (e.grade ?? 0) < 0)
-          .reduce((sum, e) => sum + e.length, 0);
-        const tangentCount = profile.entities.filter((e) => e.type === "tangent").length;
-        const curveCount = profile.entities.filter((e) => e.type !== "tangent").length;
+          .reduce((sum, e) => sum + lengthInRange(e), 0);
+        const tangentCount = inRange.filter((e) => e.type === "tangent").length;
+        const curveCount = inRange.length - tangentCount;
         const averageGrade = grades.length > 0
           ? grades.reduce((sum, g) => sum + g, 0) / grades.length
           : null;
@@ -809,7 +814,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile_delete_pvi",
       displayName: "Civil 3D Profile Delete PVI",
-      description: "Deletes the PVI nearest to the specified station from a Civil 3D layout profile.",
+      description: "Deletes the PVI within 1 drawing unit of the given station from a Civil 3D layout profile; refused, naming the nearest, when none is that close.",
       inputShape: {
         alignmentName: z.string(),
         profileName: z.string(),
@@ -829,13 +834,13 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile_add_curve",
       displayName: "Civil 3D Profile Add Curve",
-      description: "Adds a symmetric or asymmetric parabolic vertical curve at an existing PVI in a Civil 3D layout profile.",
+      description: "Adds a symmetric parabolic vertical curve at an existing PVI in a Civil 3D layout profile.",
       inputShape: {
         alignmentName: z.string(),
         profileName: z.string(),
         pviStation: z.number(),
         length: z.number().positive(),
-        curveType: z.enum(["symmetric_parabola", "asymmetric_parabola"]).optional().default("symmetric_parabola"),
+        curveType: z.enum(["symmetric_parabola"]).optional().default("symmetric_parabola"),
       },
       supportedActions: ["add_curve"],
       resolveAction: (rawArgs) => ({
@@ -853,7 +858,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile_set_grade",
       displayName: "Civil 3D Profile Set Grade",
-      description: "Sets the grade (slope) of a tangent entity in a Civil 3D layout profile. Grade is expressed as a decimal fraction (0.02 = 2%).",
+      description: "Sets the grade (slope) of a tangent entity in a Civil 3D layout profile. Grade is expressed as a decimal fraction (0.02 = 2%). The PVI at its down-station end moves, so the next tangent's grade changes too.",
       inputShape: {
         alignmentName: z.string(),
         profileName: z.string(),

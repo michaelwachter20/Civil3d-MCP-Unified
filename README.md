@@ -86,8 +86,8 @@ folder (for example `Documents\civil3d-mcp`). Its `INSTALL.md` has the same step
    drawing?".
 
 **Updating:** close Civil 3D and run the new zip's `Install-Civil3DPlugin.cmd`; reinstall the `.mcpb` or point your
-client at the new `mcp-server` folder, then restart your AI app. Update both parts together: a plugin and a server from
-different versions refuse each other. Your preferences, skills, scripts and notes are kept. What changed between
+client at the new `mcp-server` folder, then restart your AI app. Update both parts together: with
+different versions `civil3d_health` shows a warning, and requests the older plugin doesn't know are refused. Your preferences, skills, scripts and notes are kept. What changed between
 versions, including any folder moves, is in [CHANGELOG.md](./CHANGELOG.md); coming from 2.x, read its "Upgrading from
 2.x" list first.
 
@@ -255,7 +255,7 @@ average-end-area earthwork between two surfaces along an alignment, with mass or
 ### Every tool, by job area
 
 The complete list, generated from the code and checked on every build, is
-[docs/tools.generated.md](./docs/tools.generated.md); parameters and workflows are in [docs/tools.md](./docs/tools.md).
+[docs/tools.generated.md](./docs/tools.generated.md). Your AI app gets each tool's parameters from the server itself.
 In each table below the first row is the job-area tool listed by default; the others are its aliases.
 
 <details>
@@ -284,7 +284,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `acad_command` | Runs an AutoCAD command with its prompt answers (approval) |
 | `civil3d_script` | Saves, lists, reads, runs and deletes saved scripts; `compile` checks code, `api` looks up real Autodesk types and members, `status` |
 | `civil3d_skills` | Lists, searches and reads skills; `write`, `append_version_section` and `retire` to learn |
-| `civil3d_preferences` | Your standing rules for working in Civil 3D, sent with every new chat |
+| `civil3d_preferences` | Your standing rules for working in Civil 3D; the AI gets them with the `working_safely_in_civil3d` skill it reads first in every chat |
 | `civil3d_memory` | Lessons about the Civil 3D API, tagged with API topics |
 | `civil3d_project_notes` | What is known about the drawing's job: the suite's project database, User Knowledge and Job Lessons |
 | `civil3d_practices` | Engineering and company practice shared by the suite (`practices.json`) |
@@ -390,9 +390,9 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_superelevation` | Reads, sets and reports superelevation; per-station values; AASHTO 2018 design check |
+| `civil3d_superelevation` | Reads and reports superelevation; sets values station by station; AASHTO 2018 design check |
 | `civil3d_superelevation_get` | Superelevation data for an alignment |
-| `civil3d_superelevation_set` | Applies superelevation with the AASHTO attainment method |
+| `civil3d_superelevation_set` | Always refused: Civil 3D's API can't run the superelevation wizard. Use the wizard, or `civil3d_superelevation action=set_station` |
 | `civil3d_superelevation_design_check` | Checks lane slopes against a maximum, and runoff and tangent runout lengths against AASHTO 2018 (with `laneWidth`) |
 | `civil3d_superelevation_report` | Formatted superelevation report |
 
@@ -501,10 +501,10 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_parcel` | Sites and parcels: list, read, create, edit, lot line adjust, reports |
+| `civil3d_parcel` | Sites and parcels: list, read, create, edit, reports |
 | `civil3d_parcel_create` | Creates parcels from polylines, feature lines or vertices |
 | `civil3d_parcel_edit` | Changes name, style, label style, description |
-| `civil3d_parcel_lot_line_adjust` | Moves a lot line to reach a target area |
+| `civil3d_parcel_lot_line_adjust` | Always refused: Civil 3D has no API for it. Use Parcel Layout Tools (Slide Line) |
 | `civil3d_parcel_report` | Parcel report, or writes it to a file (`export_report`, approval) |
 
 </details>
@@ -536,10 +536,10 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_pressure_network_get_info` | Details of a pressure network |
 | `civil3d_pressure_network_delete` | Deletes a pressure network and its parts |
 | `civil3d_pressure_network_assign_parts_list` | Assigns a parts list |
-| `civil3d_pressure_network_set_cover` | Sets minimum cover |
-| `civil3d_pressure_network_validate` | Checks cover and disconnections |
+| `civil3d_pressure_network_set_cover` | Always refused: Civil 3D has no cover setting for a whole network |
+| `civil3d_pressure_network_validate` | Always refused: read the network with `civil3d_pressure_network_get_info` and check it against your criteria |
 | `civil3d_pressure_network_export` | Exports network data as JSON |
-| `civil3d_pressure_network_connect` | Connects two pressure networks |
+| `civil3d_pressure_network_connect` | Always refused: networks can't be merged through the API. Use Civil 3D's Connect command |
 | `civil3d_pressure_pipe_add` | Adds a pressure pipe |
 | `civil3d_pressure_pipe_get_properties` | Properties of a pressure pipe |
 | `civil3d_pressure_pipe_resize` | Changes a pressure pipe's size |
@@ -582,18 +582,18 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, title blocks, views and scales, plan/profile sheets, PDF publishing, view frames and their coverage (`view_frames_list`) |
+| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, view frames and their coverage (`view_frames_list`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |
 | `civil3d_sheet_set_export` | Exports all sheets to one PDF |
-| `civil3d_sheet_set_title_block` | Sets the title block on a sheet |
+| `civil3d_sheet_set_title_block` | Always refused: the title block is a block on the sheet's layout. Insert or swap it there |
 | `civil3d_sheet_add` | Adds a sheet to a sheet set |
 | `civil3d_sheet_get_properties` | Properties of a sheet |
 | `civil3d_sheet_publish_pdf` | Publishes layouts to PDF, each on the paper of its size; reports each page's paper, plot scale and size read back from the PDF |
 | `civil3d_sheet_view_create` | Creates a locked viewport on a layout (in the middle of the sheet unless placed) |
 | `civil3d_sheet_view_set_scale` | Changes a viewport's scale (and locks it) |
-| `civil3d_plan_profile_sheet_update_alignment` | Changes the alignment or profile of a sheet |
+| `civil3d_plan_profile_sheet_update_alignment` | Always refused: a view frame's alignment can't be changed. Make new view frames |
 
 </details>
 
@@ -602,12 +602,12 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_project` | Data shortcuts: list, create, promote, reference, sync |
+| `civil3d_project` | Data shortcuts: list, create, reference, sync |
 | `civil3d_data_shortcut` | Lists and syncs data shortcuts, creates references |
 | `civil3d_data_shortcut_create` | Creates data shortcuts |
-| `civil3d_data_shortcut_promote` | Promotes references to editable objects |
+| `civil3d_data_shortcut_promote` | Says how to promote a reference in Toolspace; doesn't do it |
 | `civil3d_data_shortcut_reference` | References data shortcuts into the drawing |
-| `civil3d_data_shortcut_sync` | Synchronizes out-of-date references (waits while you work in the dialog) |
+| `civil3d_data_shortcut_sync` | Synchronizes out-of-date references and checks they are up to date |
 
 </details>
 
@@ -620,7 +620,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_standards_lookup` | Standards, template governance, layer and style guidance, labeling conventions |
 | `civil3d_label` | Lists and adds labels, lists label styles |
 | `civil3d_style` | Lists and reads styles |
-| `civil3d_qc_check_labels` | Missing labels and label-style violations |
+| `civil3d_qc_check_labels` | Alignments without labels; alignments, surfaces and corridors without a style |
 | `civil3d_qc_check_drawing_standards` | Layer names, lineweights, colors |
 | `civil3d_qc_fix_drawing_standards` | Fixes what the drawing-standards check found |
 
@@ -923,6 +923,7 @@ that starts Civil 3D (a user environment variable, then restart Civil 3D). A few
 | `CIVIL3D_SCRIPT_SANDBOX` | enforced | `disabled` skips the code guardrails (the read-only rules always apply) |
 | `CIVIL3D_FOLLOW_VIEW` | `true` | `false` keeps the view where it is after writes (`C3DMCPFOLLOW` at runtime) |
 | `CIVIL3D_POINT_CREATION` | `ask` | `off` refuses points made other than by `import_file`; `allow` skips the window (unattended tests only) |
+| `CIVIL3D_FILE_WRITE_COMMANDS` | `ask` | AutoCAD commands that write files (SAVEAS, WBLOCK, EXPORT, ...): `ask` shows a window in Civil 3D that only you can answer, `off` refuses them, `allow` skips the window (unattended tests only) |
 | `CIVIL3D_BACKUP_KEEP` | `5` | DWG backups kept per drawing for `backup: true` |
 | `CIVIL3D_MCP_LOG_DIR` | `%LOCALAPPDATA%\Civil3DMcpPlugin` | Folder of the rotating `plugin.log` |
 | `CIVIL3D_MCP_LOG_LEVEL` | `info` | Plugin log level |
@@ -997,12 +998,15 @@ They need Civil 3D open with a drawing and the AI connection on. An automated se
 | `npm run test:live-all` | The plugin, client and host suites in a row |
 
 `test:live-host` and `test:live-fixture` change drawings only when `CIVIL3D_LIVE_SMOKE_CONFIRM=DISPOSABLE_DRAWING`
-is set; `CIVIL3D_LIVE_SMOKE_QC_PATH` names the QC report file `test:live-host` writes. The day-at-Civil-3D test plan
-is [docs/LIVE-TEST-PLAN.md](./docs/LIVE-TEST-PLAN.md).
+is set. `test:live-host` also needs the MCP server already running with `MCP_HTTP_ENABLED=true`, and
+`CIVIL3D_LIVE_SMOKE_QC_PATH` set to a `.txt` path in an allowed folder (the QC report it writes). The suites stop unless
+the plugin in Civil 3D is the one built from this source (`CIVIL3D_LIVE_ALLOW_OTHER_PLUGIN=1` skips that check). The
+day-at-Civil-3D test plan is [docs/LIVE-TEST-PLAN.md](./docs/LIVE-TEST-PLAN.md).
 
 ### Release
 
-1. `npm version <x.y.z> --no-git-tag-version`, then `npm run version:sync`.
+1. `npm version <x.y.z> --no-git-tag-version`, then `npm run version:sync` and `npm run docs:generate` (the generated
+   docs name the version, and CI checks them).
 2. Add a `## v<x.y.z>` section to `CHANGELOG.md`; it becomes the release notes.
 3. On the PC with Civil 3D, `npm run plugin:prebuild`, and commit `prebuilt/` (GitHub's machines have no Civil 3D;
    Autodesk's DLLs never leave your PC).
@@ -1047,7 +1051,6 @@ reviewed, and the ideas taken from them, are in [docs/OTHER-MCP-SERVERS.md](./do
 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | How it works inside |
 | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | Other ways to deploy the server |
 | [docs/tools.generated.md](./docs/tools.generated.md) | Every tool and action, generated from the code |
-| [docs/tools.md](./docs/tools.md) | Parameters and workflows |
 | [CHANGELOG.md](./CHANGELOG.md) | Release history and upgrade notes |
 | [ROADMAP.md](./ROADMAP.md) | What needs working on |
 

@@ -31,8 +31,8 @@ HTTP client --HTTP 127.0.0.1:3000-> src/httpBridge.ts
 ## The path of one request
 
 1. **Client to server.** `src/index.ts` creates the `McpServer` with the instructions from `serverInstructions.ts`
-   (rules for the AI, plus the user's preferences, the suite's practices and the list of their skills), registers
-   the tools (`src/tools/register.ts`) and connects the stdio transport. It starts the HTTP bridge only when
+   (rules for the AI, plus how many preferences, practices and skills the user has; their text comes when the AI
+   reads the `working_safely_in_civil3d` skill), registers the tools (`src/tools/register.ts`) and connects the stdio transport. It starts the HTTP bridge only when
    `MCP_HTTP_ENABLED=true` (off by default).
 2. **Tool handler.** Every manifest tool's handler is made by `createExposureHandler` in `src/tools/domainRuntime.ts`.
    It gives the call a request id (`src/utils/requestContext.ts`, carried with `AsyncLocalStorage` together with the
@@ -93,7 +93,8 @@ HTTP client --HTTP 127.0.0.1:3000-> src/httpBridge.ts
 
 The HTTP bridge (`src/httpBridge.ts`) doesn't have its own path: `POST /execute` looks the tool up in
 `toolHandlerRegistry.ts`, which captured every handler during registration (aliases too, even when they aren't
-exposed over MCP), and calls the same handler. It binds to loopback unless `MCP_HTTP_TOKEN` is set.
+exposed over MCP), and calls the same handler. It binds to
+`MCP_HTTP_HOST` (default `127.0.0.1`); any other address also needs `MCP_HTTP_TOKEN` and `MCP_HTTP_ALLOWED_HOSTS`.
 
 ## Tool domains (`src/tools/domains/`)
 
@@ -163,7 +164,7 @@ action is refused unless `CIVIL3D_ENABLE_HELP_REINDEX=true`.
 
 | File(s) | Role |
 |---|---|
-| `PluginEntry.cs` | `IExtensionApplication`: captures the main-thread dispatcher, starts the command-line monitor and the ribbon; the commands `C3DMCPSTART` / `STOP` / `STATUS` / `FOLLOW`, `MCPRUN`, `MCPSCRIPTS`. The listener starts only on `C3DMCPSTART` (or `CIVIL3D_MCP_AUTOSTART=true`) |
+| `PluginEntry.cs` | `IExtensionApplication`: captures the main-thread dispatcher, starts the command-line monitor and the ribbon; the commands `C3DMCPSTART` / `STOP` / `STATUS` / `FOLLOW` / `ABOUT`, `MCPRUN`, `MCPSCRIPTS`. The listener starts only on `C3DMCPSTART` (or `CIVIL3D_MCP_AUTOSTART=true`) |
 | `McpRibbon.cs` | The Civil 3D MCP ribbon tab with the AI Connection toggle and status light |
 | `RpcTcpServer.cs`, `JsonRpcProtocol.cs` | Loopback listener; result and error serialization, domain code to numeric code |
 | `PluginRuntime.cs` | Request handling, per-request context (`AsyncLocal` method, id, cancellation, expected drawing), queue counters for health, argument helpers (`GetRequiredString`, `GetOptional*`) |

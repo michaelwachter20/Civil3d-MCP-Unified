@@ -18,7 +18,7 @@ The person at Civil 3D:
 3. Turns on **AI Connection** on the Civil 3D MCP ribbon tab.
 4. Starts a new Code tab session, which has the `civil3d_*` tools.
 
-Ready when `civil3d_health` reports plugin 2.4.1, and `civil3d_project_notes action=overview` on that drawing names the
+Ready when `civil3d_health` reports the plugin version you installed with no `versionWarning`, and `civil3d_project_notes action=overview` on that drawing names the
 job (from `testjob.py`; see part 6 for how to rebuild it). First in any session, read the skill
 `working_safely_in_civil3d`.
 

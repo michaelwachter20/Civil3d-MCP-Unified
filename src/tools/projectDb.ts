@@ -537,6 +537,14 @@ export function isOldNotesFile(data: unknown): data is { name?: string; folders?
     && (candidate.folders === undefined || Array.isArray(candidate.folders));
 }
 
+/** Whether a .json in the projects folder names a job: an old notes file, or one with just the job's name and folders. */
+function isJobJson(data: unknown): data is { name?: string; folders?: unknown[] } {
+  if (isOldNotesFile(data)) return true;
+  if (!data || typeof data !== "object") return false;
+  const { name, folders } = data as { name?: unknown; folders?: unknown };
+  return typeof name === "string" && Array.isArray(folders);
+}
+
 /** The parsed file when it is an old notes file (isOldNotesFile), else undefined; never throws. */
 function readOldNotesFile(jsonFile: string): { name?: string; folders?: unknown[]; notes: unknown[] } | undefined {
   try {
@@ -904,11 +912,15 @@ export function jobIdentities(directory = projectsDirectory()): Identity[] {
           db.close();
         }
       } else {
-        const data = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")) as { name?: unknown; folders?: unknown };
-        const folders = (Array.isArray(data.folders) ? data.folders : [])
+        const data: unknown = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, ""));
+        if (!isJobJson(data)) {
+          identityCache.set(file, { stamp, identity: undefined });   // another program's file: its name isn't a job's
+          continue;
+        }
+        const folders = (data.folders ?? [])
           .map((folder) => (typeof folder === "string" ? folder : (folder as { path?: unknown })?.path))
           .filter((folder): folder is string => typeof folder === "string");
-        identity = { name: typeof data.name === "string" ? data.name : "", slug: entry.replace(/\.json(\.imported)?$/i, ""), folders };
+        identity = { name: data.name ?? "", slug: entry.replace(/\.json(\.imported)?$/i, ""), folders };
       }
     } catch {
       // Not a job file, or in use: nothing to compare against from it (looked at again next time).

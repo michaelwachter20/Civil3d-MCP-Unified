@@ -29,12 +29,6 @@ const Point3DSchema = z.object({
   z: z.number(),
 });
 
-const OptionalPoint3DSchema = z.object({
-  x: z.number(),
-  y: z.number(),
-  z: z.number().optional().default(0),
-});
-
 /**
  * add_structure's sumpDepth is the structure's height from rim to sump (RimToSumpHeight), not Civil 3D's "Sump Depth"
  * (below the lowest pipe): a caller who meant the latter made a 1 ft deep manhole.
@@ -42,10 +36,10 @@ const OptionalPoint3DSchema = z.object({
 const STRUCTURE_DEPTH_NOTE =
   "add_structure: depth from the rim down to the sump (the structure's height, e.g. 8), not Civil 3D's sump depth below the lowest pipe.";
 
-/** size_network's velocity window is in the drawing's units; its default follows them (defaultVelocityWindow). */
 // PressurePipe.ConnectToPipe joins two pipe ends directly (checked live 2026-12-11, straight on and at 90 degrees).
 const CONNECT_ENDS_NOTE = "build_pressure_network: join pipe ends that meet (default true). Two ends at one point are joined and the answer gives the angle between them; a sharp angle may need a bend (add_pressure_fitting). Three or more ends at one point need a tee or cross fitting, so they are listed in notConnected instead.";
-const TARGET_VELOCITY_MIN_NOTE ="slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
+/** size_network's velocity window is in the drawing's units; its default follows them (defaultVelocityWindow). */
+const TARGET_VELOCITY_MIN_NOTE = "slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
 const TARGET_VELOCITY_MAX_NOTE = "fastest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 10 ft/s or 3.05 m/s)";
 
 const PipeFlowSchema = z.object({
@@ -152,7 +146,7 @@ const canonicalPipeInputShape = {
   sourceNetwork: z.string().optional(),
   newPartName: z.string().optional(),
   newDiameter: z.number().optional(),
-  position: OptionalPoint3DSchema.optional(),
+  position: Point3DSchema.optional().describe("add_pressure_fitting, add_pressure_appurtenance: where it goes, with its elevation"),
   rotation: z.number().optional(),
   onPipeName: z.string().optional(),
   pipes: z.array(z.object({
@@ -356,8 +350,9 @@ const PipeAddPressurePipeArgsSchema = z.object({
   action: z.literal("add_pressure_pipe"),
   networkName: z.string(),
   partName: z.string(),
-  startPoint: OptionalPoint3DSchema,
-  endPoint: OptionalPoint3DSchema,
+  // z is required, as for gravity pipes: left out it was 0, a pipe at elevation 0 (audit 2026-12-22).
+  startPoint: Point3DSchema,
+  endPoint: Point3DSchema,
   diameter: z.number().optional(),
 });
 const PipeGetPressurePipePropertiesArgsSchema = z.object({
@@ -376,7 +371,7 @@ const PipeAddPressureFittingArgsSchema = z.object({
   action: z.literal("add_pressure_fitting"),
   networkName: z.string(),
   partName: z.string(),
-  position: OptionalPoint3DSchema,
+  position: Point3DSchema,
   rotation: z.number().optional(),
 });
 const PipeGetPressureFittingPropertiesArgsSchema = z.object({
@@ -388,7 +383,7 @@ const PipeAddPressureAppurtenanceArgsSchema = z.object({
   action: z.literal("add_pressure_appurtenance"),
   networkName: z.string(),
   partName: z.string(),
-  position: OptionalPoint3DSchema,
+  position: Point3DSchema,
   rotation: z.number().optional(),
   onPipeName: z.string().optional(),
 });
@@ -417,7 +412,8 @@ type PipeNetworkDetail = {
 };
 
 type PartsCatalogResponse = {
-  partsLists: Array<{ name: string | null; parts: string[] }>;
+  /** pipeParts: the pipe sizes alone (newer plugins); parts has the structures too. */
+  partsLists: Array<{ name: string | null; parts: string[]; pipeParts?: string[] }>;
 };
 
 /** One drawing unit, in each unit a catalog size may be written in. */
@@ -535,11 +531,13 @@ export function sizePipe(
   if (!selected) {
     return { recommendation: { ...base, status: "skipped", reason: "No catalog part name has a size that could be read." }, swapTo: null };
   }
+  // The largest there is when none is big enough: a pipe set to it would look sized and still be too small.
+  const undersized = selected.diameter < requiredDiameter;
   // The part the pipe has now, by name when the plugin says it; else by size (a thousandth of a drawing unit).
   const alreadyThere = pipe.partSizeName
     ? pipe.partSizeName.trim().toLowerCase() === selected.name.trim().toLowerCase()
     : Math.abs(selected.diameter - pipe.diameter) < 1e-3;
-  const swapTo = options.applyChanges && !alreadyThere ? selected.name : null;
+  const swapTo = options.applyChanges && !alreadyThere && !undersized ? selected.name : null;
   return {
     recommendation: {
       ...base,
@@ -552,7 +550,8 @@ export function sizePipe(
       units: options.drawingUnits,
       changeNeeded: !alreadyThere,
       applied: swapTo != null,
-      status: "ok",
+      status: undersized ? "undersized" : "ok",
+      ...(undersized ? { reason: "No pipe in the parts list is big enough for this flow (selectedPart is the largest), so the pipe was left as it is." } : {}),
     },
     swapTo,
   };
@@ -761,7 +760,8 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         if (!partsListName) throw invalidInput("No parts list was provided and the pipe network does not expose one.");
 
         const catalog = await appClient.sendCommand("listPipePartsCatalog", { partsList: partsListName }) as PartsCatalogResponse;
-        const parts = catalog.partsLists.find((item) => item.name === partsListName)?.parts ?? [];
+        const list = catalog.partsLists.find((item) => item.name?.toLowerCase() === String(partsListName).toLowerCase());
+        const parts = list?.pipeParts ?? list?.parts ?? [];
         if (parts.length === 0) throw invalidInput(`Parts list '${partsListName}' does not contain any pipe parts.`);
 
         const perPipeDesignFlows = (args.perPipeDesignFlows ?? []) as Array<z.infer<typeof PipeFlowSchema>>;
@@ -1134,7 +1134,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe_network_hgl_calculate",
       displayName: "Civil 3D Pipe Network HGL Calculate",
-      description: "Calculates hydraulic grade line and energy grade line values for a gravity pipe network.",
+      description: "Calculates the hydraulic grade line of a gravity pipe network (friction losses only: no structure losses, no energy grade line) and which pipes are surcharged.",
       inputShape: { networkName: z.string(), tailwaterElevation: z.number().optional(), designFlow: z.number().optional(), manningsN: z.number().positive().optional() },
       supportedActions: ["calculate_hgl"],
       resolveAction: (rawArgs) => ({ action: "calculate_hgl", args: { action: "calculate_hgl", networkName: rawArgs.networkName, tailwaterElevation: rawArgs.tailwaterElevation, designFlow: rawArgs.designFlow, manningsN: rawArgs.manningsN } }),
@@ -1247,7 +1247,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_pressure_pipe_add",
       displayName: "Civil 3D Pressure Pipe Add",
       description: "Adds a pressure pipe segment to an existing pressure network.",
-      inputShape: { networkName: z.string(), partName: z.string(), startPoint: OptionalPoint3DSchema, endPoint: OptionalPoint3DSchema, diameter: z.number().optional() },
+      inputShape: { networkName: z.string(), partName: z.string(), startPoint: Point3DSchema, endPoint: Point3DSchema, diameter: z.number().optional() },
       supportedActions: ["add_pressure_pipe"],
       resolveAction: (rawArgs) => ({ action: "add_pressure_pipe", args: { action: "add_pressure_pipe", networkName: rawArgs.networkName, partName: rawArgs.partName, startPoint: rawArgs.startPoint, endPoint: rawArgs.endPoint, diameter: rawArgs.diameter } }),
     },
@@ -1271,7 +1271,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_pressure_fitting_add",
       displayName: "Civil 3D Pressure Fitting Add",
       description: "Adds a pressure fitting such as an elbow, tee, reducer, or cap to a pressure network.",
-      inputShape: { networkName: z.string(), partName: z.string(), position: OptionalPoint3DSchema, rotation: z.number().optional() },
+      inputShape: { networkName: z.string(), partName: z.string(), position: Point3DSchema, rotation: z.number().optional() },
       supportedActions: ["add_pressure_fitting"],
       resolveAction: (rawArgs) => ({ action: "add_pressure_fitting", args: { action: "add_pressure_fitting", networkName: rawArgs.networkName, partName: rawArgs.partName, position: rawArgs.position, rotation: rawArgs.rotation } }),
     },
@@ -1287,7 +1287,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_pressure_appurtenance_add",
       displayName: "Civil 3D Pressure Appurtenance Add",
       description: "Adds a pressure appurtenance such as a valve, hydrant, or meter to a pressure network.",
-      inputShape: { networkName: z.string(), partName: z.string(), position: OptionalPoint3DSchema, rotation: z.number().optional(), onPipeName: z.string().optional() },
+      inputShape: { networkName: z.string(), partName: z.string(), position: Point3DSchema, rotation: z.number().optional(), onPipeName: z.string().optional() },
       supportedActions: ["add_pressure_appurtenance"],
       resolveAction: (rawArgs) => ({ action: "add_pressure_appurtenance", args: { action: "add_pressure_appurtenance", networkName: rawArgs.networkName, partName: rawArgs.partName, position: rawArgs.position, rotation: rawArgs.rotation, onPipeName: rawArgs.onPipeName } }),
     },

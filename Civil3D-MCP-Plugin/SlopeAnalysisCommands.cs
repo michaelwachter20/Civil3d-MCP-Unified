@@ -142,7 +142,7 @@ public static class SlopeAnalysisCommands
           ["designElevation"] = Math.Round(designElev, 3),
           ["groundElevation"] = Math.Round(groundElev, 3),
           ["cutFillDepth"] = Math.Round(cutFill, 3),
-          ["condition"] = isCut ? "CUT" : (Math.Abs(cutFill) < 0.05 ? "MATCH" : "FILL"),
+          ["condition"] = height < 0.05 ? "MATCH" : isCut ? "CUT" : "FILL",
           ["slopeRatio"] = Ratio(slopeRatio),
           ["slopeHeight"] = Math.Round(height, 3),
           ["catchPointOffset"] = Math.Round(catchOffset, 2),

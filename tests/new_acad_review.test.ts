@@ -58,7 +58,7 @@ describe("bugs the review found in our code", () => {
     const execution = plugin("CivilExecution.cs");
     expect(execution).toContain("public static async Task<T> ExecuteDocumentOperationAsync<T>");
     expect(execution).toContain("await RequireOpenDrawingAsync();");
-    expect(plugin("DrawingCommands.cs").match(/ExecuteDocumentOperationAsync/g)?.length).toBe(2);
+    expect(plugin("DrawingCommands.cs").match(/CivilExecution\.ExecuteDocumentOperationAsync/g)?.length).toBe(2);
   });
 
   it("never reflects IsEditable, which crashes Civil 3D on a profile", () => {

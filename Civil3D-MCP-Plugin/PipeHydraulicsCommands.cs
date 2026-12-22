@@ -34,8 +34,9 @@ public static class PipeHydraulicsCommands
   /// runs from each pipe's higher invert to its lower one, each outfall (a structure or free end no pipe leaves)
   /// starts at the tailwater (without one, the lowest invert reaching it), each pipe adds its full-pipe Manning
   /// friction loss to the HGL at its downstream end, and where pipes split the highest HGL controls. So a branch only
-  /// carries the losses between it and its own outfall. A pipe is surcharged when the HGL at its upper end is above
-  /// its crown. Returns one node per pipe (with its structures and outfall), outfalls first, and <c>outfalls</c> with
+  /// carries the losses between it and its own outfall. In a pipe the HGL is never below its own water: normal depth at
+  /// the flow, its crown at capacity or more. A pipe is surcharged when the HGL at its upper end is above its crown,
+  /// which a pipe carrying more than its capacity always is. Returns one node per pipe (with its structures and outfall), outfalls first, and <c>outfalls</c> with
   /// each one's starting HGL. A network with no pipes gives an empty node list with a warning. Read only.
   /// </summary>
   public static Task<object?> CalculatePipeNetworkHglAsync(JsonObject? parameters)
@@ -74,8 +75,11 @@ public static class PipeHydraulicsCommands
         double hydraulicRadius = diameter / 4.0;
         double qFull = PipeMath.FullFlowCapacity(diameter, pipe.Slope, manningsN, units);
         double flow = designFlow ?? qFull;
+        // Over the horizontal length, as the slope is: at exactly full flow the loss is then exactly the pipe's fall.
+        var fall = Math.Abs(pipe.InvertIn - pipe.InvertOut);
+        var run = Math.Sqrt(Math.Max(0, pipe.Length * pipe.Length - fall * fall));
         double headLoss = area > 0
-          ? Math.Max(0, pipe.Length * Math.Pow(manningsN * flow / (PipeMath.ManningsK(units) * area
+          ? Math.Max(0, run * Math.Pow(manningsN * flow / (PipeMath.ManningsK(units) * area
               * Math.Pow(hydraulicRadius, 2.0 / 3.0)), 2.0))
           : 0;
         var key = $"{pipe.Name}#{walk.Count}";
@@ -90,7 +94,9 @@ public static class PipeHydraulicsCommands
           startDown ? pipe.StartNode : pipe.EndNode,
           startDown ? pipe.EndNode : pipe.StartNode,
           headLoss,
-          Math.Min(pipe.InvertIn, pipe.InvertOut)));
+          Math.Min(pipe.InvertIn, pipe.InvertOut),
+          Math.Max(pipe.InvertIn, pipe.InvertOut),
+          flow >= qFull ? pipe.Rise : PipeMath.PartFullFlow(flow, qFull, diameter, units).DepthRatio * pipe.Rise));
       }
 
       // Walked over the network's connections, outfall by outfall, so a branch carries only its own path's losses.
@@ -100,7 +106,8 @@ public static class PipeHydraulicsCommands
       {
         var (pipe, qFull, headLoss) = byName[hglNode.Name];
         var upstreamInvert = Math.Max(pipe.InvertIn, pipe.InvertOut);
-        var isSurcharged = hglNode.HglUpstream > upstreamInvert + pipe.Rise;
+        // A thousandth over: a pipe exactly full isn't surcharged.
+        var isSurcharged = hglNode.HglUpstream > upstreamInvert + pipe.Rise + 0.001;
         var startDown = pipe.InvertIn >= pipe.InvertOut;
         nodes.Add(new Dictionary<string, object?>
         {
@@ -122,7 +129,7 @@ public static class PipeHydraulicsCommands
         });
       }
 
-      // Where each outfall's HGL starts: the tailwater, else the lowest invert reaching it.
+      // Where each outfall's HGL starts: the tailwater or, when higher or without one, the water in the pipe reaching it.
       var downstreamOf = walk.ToDictionary(pipe => pipe.Name, pipe => pipe.DownstreamNode, StringComparer.Ordinal);
       var outfalls = hglNodes
         .Where(node => downstreamOf[node.Name] == node.Outfall)
@@ -275,9 +282,9 @@ public static class PipeHydraulicsCommands
 
   /// <summary>
   /// Structure <c>structureName</c> in network <c>networkName</c> (both required): type, x and y, rim and sump
-  /// elevations, depth (rim less sump, given as both sumpDepth and totalDepth), barrel count, and each connected
-  /// pipe's inverts and inner diameter. Values a release doesn't expose fall back to 0 (rim, x, y), the rim (sump)
-  /// or 1 (barrels). Read only.
+  /// elevations, depth (rim less sump, given as both sumpDepth and totalDepth), and each connected
+  /// pipe's inverts and inner diameter. Values a release doesn't expose fall back to 0 (rim, x, y) or the rim
+  /// (sump). Read only.
   /// </summary>
   public static Task<object?> GetPipeStructurePropertiesAsync(JsonObject? parameters)
   {

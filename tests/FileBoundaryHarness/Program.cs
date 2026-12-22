@@ -293,6 +293,8 @@ try
   var xyz = PointText.Parse("2000.5\t5000.25\t100.1", "xyz").Single();
   Assert(xyz.Number == null && xyz.X == 2000.5 && xyz.Y == 5000.25, "xyz has no point numbers.");
   ExpectCode("CIVIL3D.INVALID_INPUT", () => PointText.Parse("1,5000,2000,abc", "pnezd").ToList());
+  // An empty column keeps its place: closed up, the description's number was read as the elevation.
+  ExpectCode("CIVIL3D.INVALID_INPUT", () => PointText.Parse("1,5000,2000,,12", "pnezd").ToList());
   ExpectCode("CIVIL3D.INVALID_INPUT", () => PointText.Parse("1,5000,2000", "pnezd").ToList());
   var previousCulture = System.Globalization.CultureInfo.CurrentCulture;
   System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");

@@ -194,8 +194,9 @@ public static class GradingCommands
 
   /// <summary>
   /// exportFeatureLineAsPolyline: draws a 3D polyline through feature line <c>name</c>'s vertices (the feature line
-  /// stays), on <c>targetLayer</c> or the feature line's layer; a missing layer is created. Changes the drawing.
-  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown name, CIVIL3D.API_ERROR when it has fewer than two vertices.
+  /// stays; an arc in it becomes the straight chord between its ends), on <c>targetLayer</c> or the feature line's
+  /// layer. Changes the drawing. CIVIL3D.OBJECT_NOT_FOUND for an unknown name or layer (a misspelt layer used to be
+  /// created), CIVIL3D.API_ERROR when it has fewer than two vertices.
   /// </summary>
   public static Task<object?> ExportFeatureLineAsPolylineAsync(JsonObject? parameters)
   {
@@ -225,10 +226,8 @@ public static class GradingCommands
       var polylineId = modelSpace.AppendEntity(polyline3d);
       transaction.AddNewlyCreatedDBObject(polyline3d, true);
 
-      var resolvedLayer = targetLayer
-        ?? CivilObjectUtils.GetStringProperty(featureLine, "Layer")
-        ?? "0";
-      CivilObjectUtils.TrySetLayer(polyline3d, resolvedLayer, database, transaction);
+      if (!string.IsNullOrWhiteSpace(targetLayer)) polyline3d.LayerId = LookupUtils.GetLayerId(database, transaction, targetLayer);
+      else if (featureLine is Autodesk.AutoCAD.DatabaseServices.Entity source) polyline3d.LayerId = source.LayerId;
 
       var createdPolyline = CivilObjectUtils.GetRequiredObject<Polyline3d>(transaction, polylineId, OpenMode.ForRead);
 
@@ -237,7 +236,7 @@ public static class GradingCommands
         ["sourceFeatureLineName"] = CivilObjectUtils.GetName(featureLine) ?? name,
         ["sourceFeatureLineHandle"] = CivilObjectUtils.GetHandle(featureLine),
         ["polylineHandle"] = CivilObjectUtils.GetHandle(createdPolyline),
-        ["targetLayer"] = resolvedLayer,
+        ["targetLayer"] = createdPolyline.Layer,
         ["vertexCount"] = vertices.Count,
         ["exported"] = true,
       };

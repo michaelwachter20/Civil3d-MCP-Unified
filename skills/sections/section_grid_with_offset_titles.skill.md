@@ -94,7 +94,7 @@ for (int i = 0; i < lines.Count; i++) {
   double mst = 0, moff = 0; main.StationOffset(cx, cy, ref mst, ref moff);
   var mt = new MText(); mt.SetDatabaseDefaults(Database);
   mt.Contents = $"OFFSET {moff:0.00}"; mt.TextHeight = Args.GetDouble("titleHeight", 1.5); mt.Attachment = AttachmentPoint.BottomLeft;
-  if (ts.Has(Args.GetString("titleStyle"))) mt.TextStyleId = ts[Args.GetString("titleStyle")];
+  if (Args.Has("titleStyle") && ts.Has(Args.GetString("titleStyle"))) mt.TextStyleId = ts[Args.GetString("titleStyle")];
   mt.Location = new Point3d(origin.X + v.OffsetLeft + 0.99, origin.Y + (elMax - elMin) + 0.63, 0); mt.Layer = Args.GetString("viewLayer");
   ms.AppendEntity(mt); Transaction.AddNewlyCreatedDBObject(mt, true);
   made.Add($"{v.Name} at {origin.X:0.00},{origin.Y:0.00} off {v.OffsetLeft}..{v.OffsetRight} title '{mt.Text}'");

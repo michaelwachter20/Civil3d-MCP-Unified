@@ -224,7 +224,8 @@ return rows;
 //     if blocked, the pair slides along its lines (same distance for both) to the nearest clear spot.
 // Everything is checked against all labels, elevation labels, leaders and MText on the sheet. Labels/leaders only.
 var dryRun = Args.GetBool("dryRun", true); int from = Args.GetInt("fromTab"), to = Args.GetInt("toTab"); var vpLayer = Args.GetString("viewportLayer"); double gap = Args.GetDouble("margin", 1.5);
-var pairTexts = Args.GetStringList("pairTexts"); var offs = Args.Get<List<List<double>>>("offsets"); double ptH = 0, ptX = 0;
+var pairTexts = Args.Has("pairTexts") ? Args.GetStringList("pairTexts").ToList() : new List<string>(); if (pairTexts.Count != 0 && (pairTexts.Count != 2 || !Args.Has("offsets"))) throw new InvalidOperationException("Give both texts of the leader pair in pairTexts, and their offsets.");
+var offs = pairTexts.Count > 0 ? Args.Get<List<List<double>>>("offsets") : null; double ptH = 0, ptX = 0;
 var shown = new HashSet<uint>(Get<PointGroup>(CivilDoc.PointGroups[Args.GetString("shownGroup")]).GetPointNumbers());
 var dict = Get<DBDictionary>(Database.LayoutDictionaryId); var lt = Get<LayerTable>(Database.LayerTableId); bool On(string n) { var r = Get<LayerTableRecord>(lt[n]); return !r.IsFrozen && !r.IsOff; }
 var dragsBySheet = new Dictionary<int, List<Vector2d>>();
@@ -288,7 +289,8 @@ double styleH = 0.0016667, styleX = 0.0020833;
     nextLabel:; }  // ---- 2. mleader pairs: same offsets everywhere, slide along the line if blocked
   var pair = pairTexts.Select(tx => Enumerable.Range(0, it.Count).FirstOrDefault(i => it[i].kind == "mleader" && it[i].name.Contains($"'{tx}'") && Math.Abs(it[i].anchor.X - v.ViewCenter.X) <= hw && Math.Abs(it[i].anchor.Y - v.ViewCenter.Y) <= hh, -1)).ToList();
   var skipTabs = Args.Has("skipLeaderTabs") ? Args.Get<List<int>>("skipLeaderTabs") : new List<int>();
-  if (skipTabs.Contains(lay.TabOrder)) rows.Add($"sheet {lay.LayoutName}: leader pair kept (already uniform)");
+  if (pairTexts.Count == 0) { } // no leader pair asked for
+  else if (skipTabs.Contains(lay.TabOrder)) rows.Add($"sheet {lay.LayoutName}: leader pair kept (already uniform)");
   else if (pair.All(i => i >= 0)) {
     // the line direction at each tip: nearest visible curve/alignment tangent (sheet coords)
     Vector2d Dir(Point2d tip) { var w = new Point3d(tip.X, tip.Y, 0).TransformBy(mi); Vector3d best = Vector3d.XAxis; double bd = 1.0;

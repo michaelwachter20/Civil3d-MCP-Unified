@@ -65,7 +65,7 @@ Proven on live Civil 3D 2027 drawings (twisted and untwisted layout viewports, ~
 or two per run, one undo step.
 
 ## Hard rules
-- Never explode a point (not even in memory), never move a point, never edit point data. Only label positions
+- Never explode a point itself, never move a point, never edit point data. Only label positions
   and the hide group's include list change.
 - Labels of protected codes (default TOP/TOE/PERI) are never hidden.
 - Labels the user placed by hand stay where they are (`keepLabels`); never "improve" them.
@@ -81,7 +81,8 @@ or two per run, one undo step.
 - Civil 3D labels explode only in the write (command) context: in a read-only run they return nothing (MLeaders work in both). Run through `civil3d_execute`; the script stops if a label explodes empty.
 - Exploded geometry follows the ACTIVE viewport's twist and annotation scale (labels are view-oriented and
   annotative), which is why the script runs in the activated viewport of the sheet being cleaned.
-- Points cannot be exploded (`CogoPoint.Explode` returns nothing), so point labels keep their calibrated box.
+- This script gives point labels a calibrated box. In a write run `CogoPoint.Explode` returns throwaway copies of the
+  drawn label (nothing in a read-only run); `annotation-exact-check` in `clear_annotation_clashes` measures with those.
 - Check leader LINES against boxes, not only text against text: a leader running through a label is a clash.
 
 ## Placement rules (learned from a user's hand corrections)
@@ -135,8 +136,8 @@ Debug arguments: `audit: ["*"]` lists every label that conflicts as it sits now 
 - Leader = point -> elbow -> 0.05" horizontal landing; text starts right at the leader end.
 - Ignore points whose own layer, or whose label layer, is frozen, off or frozen in the viewport.
 - Points stacked within a marker width: a leader leaving one unavoidably crosses the other's marker; allow it.
-- `CogoPoint.Bounds` excludes dragged labels, and `CogoPoint.Explode` returns nothing - don't rely on either for
-  points. For every other annotation, in-memory Explode gives the exact drawn geometry (see Exact geometry).
+- `CogoPoint.Bounds` excludes dragged labels, and `CogoPoint.Explode` returns nothing in a read-only run - don't rely on
+  either there. For every other annotation, in-memory Explode gives the exact drawn geometry (see Exact geometry).
 
 ## Script
 ```csharp
@@ -249,6 +250,8 @@ bool PointLayerInvisible(string layer) {
 }
 
 var L = new List<Lbl>();
+// Where every label this run may move was dragged to, for the undo helper ("restore" in the answer).
+var originalAnchors = new Dictionary<Lbl, Point3d>();
 foreach (ObjectId id in CivilDoc.CogoPoints) {
   var p = Get<CogoPoint>(id);
   var d3 = p.Location.TransformBy(wcsToDcs);
@@ -270,6 +273,7 @@ foreach (ObjectId id in CivilDoc.CogoPoints) {
   var firstToken = (p.RawDescription ?? "").Split('/')[0].Trim().ToUpperInvariant();
   lbl.Code = new[] { "TOP", "TOE", "PERI", "GRID" }.Contains(firstToken) ? firstToken : "";
   lbl.Protected = protectedCodes.Contains(lbl.Code);
+  if (p.IsLabelDragged && !lbl.Fixed) originalAnchors[lbl] = p.LabelLocation;
   if (p.IsLabelDragged) { var a3 = p.LabelLocation.TransformBy(wcsToDcs); lbl.SetDragged(new Point2d(a3.X, a3.Y), textH, gap, dog); }
   else lbl.SetDefault(offX, offY, textH);
   L.Add(lbl);
@@ -613,7 +617,6 @@ foreach (var me in StackOrder(p2.OrderByDescending(l => l.Protected).ThenByDesce
   p2Done.Add(me);
 }
 // ---- Pass 3: hand-dragged labels move only if they overlap something (never hidden) ----
-var originalAnchors = new Dictionary<Lbl, Point3d>();
 var p3 = L.Where(l => l.Fixed && l.Active && !keepLabels.Contains(l.Num) && Conflicts(l, l.Box, l.Leader, o => o.Active).Any(h => h != l)).ToList();
 int movedP3 = 0;
 foreach (var me in p3.OrderByDescending(l => l.Date)) {

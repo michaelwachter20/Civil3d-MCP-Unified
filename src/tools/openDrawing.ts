@@ -8,7 +8,7 @@ import path from "node:path";
 import { withApplicationConnection } from "../utils/ConnectionManager.js";
 import { knowledgeError } from "./knowledgeBase.js";
 import { jobByName, jobForPath } from "./projectDb.js";
-import { projectLatest, seriesKey } from "./projectNotes.js";
+import { projectLatest, seriesKey, seriesKeyOfStem, typedStem } from "./projectNotes.js";
 
 /**
  * civil3d_drawing action=open: open a drawing by name the way a person means it. In order:
@@ -55,8 +55,8 @@ function matchesOpen(drawing: OpenDrawing, wanted: string, near: string[]): bool
   const file = path.win32.basename(drawing.path || drawing.name);
   const stem = path.win32.parse(file).name.toLowerCase();
   const asked = path.win32.basename(wanted);
-  const askedStem = path.win32.parse(asked).name.toLowerCase();
-  const sameName = file.toLowerCase() === asked.toLowerCase() || stem === askedStem || seriesKey(file) === seriesKey(asked);
+  const askedStem = typedStem(asked).toLowerCase();
+  const sameName = file.toLowerCase() === asked.toLowerCase() || stem === askedStem || seriesKey(file) === seriesKeyOfStem(typedStem(asked));
   if (!sameName) return false;
   const have = new Set(words(drawing.path || drawing.name));
   return near.every((word) => have.has(word));
@@ -103,6 +103,11 @@ export async function openDrawingByName(args: OpenArgs) {
   const isFullPath = /^[a-z]:\\|^\\\\/i.test(wanted.replace(/\//g, "\\"));
   // A job named by the caller limits the open drawings too: another job's C-104 may be open with the same name.
   const onlyJob = args.project ? jobByName(args.project) : undefined;
+  if (args.project && !onlyJob && !isFullPath) {
+    // It was ignored: a misspelled job name switched to another job's drawing of the same name.
+    throw knowledgeError("CIVIL3D.OBJECT_NOT_FOUND",
+      `No job database is named '${args.project}'. Check the name (civil3d_project_notes action=list), or leave project out to look among the open drawings.`);
+  }
   const openMatches = open.filter((drawing) => isFullPath
     ? (drawing.path || "").toLowerCase() === wanted.replace(/\//g, "\\").toLowerCase()
     : matchesOpen(drawing, wanted, near) && (!onlyJob || jobForPath(drawing.path)?.job.file === onlyJob.file));
@@ -125,7 +130,10 @@ export async function openDrawingByName(args: OpenArgs) {
     const switched = await plugin("activateDrawing", { name: drawing.path || drawing.name });
     const latest = isFullPath ? undefined : await latestFor();
     const series = latest?.series.find((candidate) => candidate.kind === "cad");
-    const newest = series?.latest;
+    // Among the drawings themselves: a .dxf exported from the open .dwg is newer, but isn't a newer version of it.
+    const newest = series && (/\.dwg$/i.test(drawing.path)
+      ? [series.latest, ...series.older].find((member) => /\.dwg$/i.test(member.path))
+      : series.latest);
     // Newer only if it really is: the same drawing elsewhere (a phase's own C-109) isn't a newer version of this one,
     // the database is a snapshot, and a drawing saved since it was made is what's newest.
     const spread = series ? differentAreas([series.latest.path, ...series.older.map((member) => member.path)]) : false;

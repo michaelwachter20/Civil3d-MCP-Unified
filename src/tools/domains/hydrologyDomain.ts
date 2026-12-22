@@ -770,7 +770,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["exportStm"],
-      execute: async (args) => await withApplicationConnection(
+      execute: async () => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("exportStm", {}),
       ),
     },
@@ -782,7 +782,7 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["importStm"],
-      execute: async (args) => await withApplicationConnection(
+      execute: async () => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("importStm", {}),
       ),
     },
@@ -984,8 +984,8 @@ export const HYDROLOGY_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     {
       toolName: "civil3d_stm",
-      displayName: "Civil 3D Storm & Sanitary Analysis (STM)",
-      description: "Launches Civil 3D's interactive STM export/import and Storm and Sanitary Analysis dialogs. File selection remains under direct user control in Civil 3D.",
+      displayName: "Civil 3D Storm Sewers (STM)",
+      description: "Launches Civil 3D's interactive Hydraflow Storm Sewers (.stm) export and import and its Analyze Gravity Network dialogs. File selection remains under direct user control in Civil 3D.",
       inputShape: {
         action: z.enum(["list_ssa_capabilities", "export_stm", "import_stm", "open_storm_sanitary_analysis"]),
       },

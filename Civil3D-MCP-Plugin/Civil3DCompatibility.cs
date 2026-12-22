@@ -21,20 +21,14 @@ internal static class Civil3DCompatibility
   private sealed record CachedProperty(PropertyInfo? Value);
   private sealed record CachedMethods(MethodInfo[] Values);
   private sealed record CachedField(FieldInfo? Value);
-  private sealed record CachedType(Type? Value);
 
   private readonly record struct PropertyKey(Type Type, string Name, bool IsStatic);
   private readonly record struct MethodKey(Type Type, string Name, bool IsStatic, int ArgumentCount);
-  private readonly record struct MethodFamilyKey(Type Type, string Name, bool IsStatic);
-  private readonly record struct LoadedStaticMethodKey(string Name, Type FirstParameterType, int ArgumentCount);
 
   private static readonly ConcurrentDictionary<PropertyKey, CachedProperty> PropertyCache = new();
   private static readonly ConcurrentDictionary<PropertyKey, CachedField> FieldCache = new();
   private static readonly ConcurrentDictionary<Type, PropertyInfo[]> ScalarPropertyCache = new();
   private static readonly ConcurrentDictionary<MethodKey, CachedMethods> MethodCache = new();
-  private static readonly ConcurrentDictionary<MethodFamilyKey, CachedMethods> MethodFamilyCache = new();
-  private static readonly ConcurrentDictionary<LoadedStaticMethodKey, CachedMethods> LoadedStaticMethodCache = new();
-  private static readonly ConcurrentDictionary<string, CachedType> TypeCache = new(StringComparer.Ordinal);
 
   /// <summary>
   /// A public instance property read late-bound and converted to <typeparamref name="T"/> (Convert.ChangeType);
@@ -228,131 +222,9 @@ internal static class Civil3DCompatibility
     return result;
   }
 
-  /// <summary>As <see cref="InvokeMethod"/>, but says whether a matching method was found and called.</summary>
-  public static bool TryInvokeMethod(object? target, string methodName, out object? result, params object?[] arguments)
-  {
-    result = null;
-    return target != null
-      && TryInvokeCandidates(target.GetType(), target, methodName, isStatic: false, arguments, out result);
-  }
-
-  /// <summary>Calls a public static method of <paramref name="type"/> late-bound; null when no overload matches.</summary>
-  public static object? InvokeStaticMethod(Type type, string methodName, params object?[] arguments)
-  {
-    TryInvokeCandidates(type, null, methodName, isStatic: true, arguments, out var result);
-    return result;
-  }
-
-  /// <summary>As <see cref="InvokeStaticMethod"/>, but says whether a matching method was found and called.</summary>
-  public static bool TryInvokeStaticMethod(Type type, string methodName, out object? result, params object?[] arguments)
-  {
-    return TryInvokeCandidates(type, null, methodName, isStatic: true, arguments, out result);
-  }
-
-  /// <summary>
-  /// Finds a public static method named <paramref name="methodName"/> in any loaded assembly whose first parameter
-  /// accepts <paramref name="firstParameterType"/> (an extension method such as Database.GetCivilCatchmentGroups) and
-  /// calls the first that accepts the arguments. The scan of every loaded type runs once per key and is cached.
-  /// </summary>
-  public static bool TryInvokeLoadedStaticMethod(
-    string methodName,
-    Type firstParameterType,
-    out object? result,
-    params object?[] arguments)
-  {
-    result = null;
-    var key = new LoadedStaticMethodKey(methodName, firstParameterType, arguments.Length);
-    var methods = LoadedStaticMethodCache.GetOrAdd(key, static item =>
-    {
-      var matches = new List<MethodInfo>();
-      foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-      {
-        Type[] types;
-        try
-        {
-          types = assembly.GetTypes();
-        }
-        catch (ReflectionTypeLoadException exception)
-        {
-          types = exception.Types.Where(type => type != null).Cast<Type>().ToArray();
-        }
-        catch
-        {
-          continue;
-        }
-
-        foreach (var type in types)
-        {
-          matches.AddRange(type.GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(method => method.Name == item.Name)
-            .Where(method => method.GetParameters().Length == item.ArgumentCount)
-            .Where(method => method.GetParameters().Length > 0
-              && method.GetParameters()[0].ParameterType.IsAssignableFrom(item.FirstParameterType)));
-        }
-      }
-      return new CachedMethods(matches.ToArray());
-    }).Values;
-
-    foreach (var method in methods)
-    {
-      try
-      {
-        result = method.Invoke(null, arguments);
-        return true;
-      }
-      catch (ArgumentException)
-      {
-      }
-      catch (TargetParameterCountException)
-      {
-      }
-    }
-    return false;
-  }
-
   /// <summary>A COM object by its registered name, for libraries with no .NET API (the sheet set library).</summary>
   public static T CreateComObject<T>(string progId) =>
     (T)Activator.CreateInstance(Type.GetTypeFromProgID(progId, throwOnError: true)!)!;
-
-  /// <summary>
-  /// The first of <paramref name="fullNames"/> that resolves to a type, as an assembly-qualified name or by full name
-  /// in any loaded assembly; null when none does. Results (including misses) are cached.
-  /// </summary>
-  public static Type? FindLoadedType(params string[] fullNames)
-  {
-    foreach (var fullName in fullNames)
-    {
-      var cached = TypeCache.GetOrAdd(fullName, static candidateName =>
-      {
-        var assemblyQualifiedType = Type.GetType(candidateName, throwOnError: false, ignoreCase: false);
-        if (assemblyQualifiedType != null)
-        {
-          return new CachedType(assemblyQualifiedType);
-        }
-
-        var commaIndex = candidateName.IndexOf(',');
-        var normalizedName = commaIndex >= 0
-          ? candidateName[..commaIndex].Trim()
-          : candidateName;
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-          var type = assembly.GetType(normalizedName, throwOnError: false, ignoreCase: false);
-          if (type != null)
-          {
-            return new CachedType(type);
-          }
-        }
-
-        return new CachedType(null);
-      });
-      if (cached.Value != null)
-      {
-        return cached.Value;
-      }
-    }
-
-    return null;
-  }
 
   /// <summary>A property of an AutoCAD COM object: those have no .NET properties to find, only named calls.</summary>
   public static object? GetComProperty(object? target, string propertyName)

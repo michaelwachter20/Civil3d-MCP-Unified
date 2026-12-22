@@ -16,7 +16,8 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
  * Every action forwards to one plugin method. Create and reference finish in the plugin, through Civil 3D's
  * DataShortcutManager, with no window: `projectFolder` is a project in the working folder, or a full path, and create
  * makes it if it's new. Create_reference references an object straight from a saved drawing, with no project. Sync
- * runs SynchronizeReferences inside the request and answers status "synchronized" when it has finished. Promote has no call in Civil 3D, so it answers
+ * runs SynchronizeReferences inside the request, reads the references again and answers status "synchronized", or
+ * "not_confirmed" with stillOutOfDate. Promote has no call in Civil 3D, so it answers
  * "manual_step_required" with the Toolspace steps; the AI must pass that on rather than report it as done.
  */
 
@@ -309,7 +310,7 @@ export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_data_shortcut_promote",
       displayName: "Civil 3D Data Shortcut Promote",
-      description: "Promotes a read-only data shortcut reference to a local editable object.",
+      description: "Says how to promote a data shortcut reference to a local object in Toolspace: Civil 3D has no call for it, so nothing is changed (status manual_step_required).",
       inputShape: {
         shortcutName: z.string(),
         shortcutType: z.enum(["surface", "alignment", "profile", "pipe_network", "pressure_network", "corridor"]),

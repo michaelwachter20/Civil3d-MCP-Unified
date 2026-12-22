@@ -28,8 +28,9 @@ public static class ClearanceCommands
   /// (default ["ATR*"], Vehicle Tracking's layers); <c>minClearance</c> lists every path object closer than it;
   /// <c>sampleSpacing</c> (default: each path piece's length / 200) is how far apart the path is measured along.
   /// Plan (XY) distances, so elevations don't matter; a path that crosses an obstacle has clearance 0. Returns per path
-  /// object its least clearance and the nearest obstacle, the overall least, the violations, and what was found on the
-  /// path layers by type. CIVIL3D.INVALID_INPUT for no obstacle layer or nothing on the layers.
+  /// object its least clearance and the nearest obstacle, the overall least, the violations, what was found on the path
+  /// layers by type, and in <c>notMeasured</c> the objects on either set of layers with no linework to measure (text,
+  /// hatches, points, solids). CIVIL3D.INVALID_INPUT for no obstacle layer or nothing on the layers.
   /// </summary>
   public static Task<object?> QcClearanceCheckAsync(JsonObject? parameters)
   {
@@ -48,6 +49,7 @@ public static class ClearanceCommands
       var pathPieces = new List<Piece>();
       var obstaclePieces = new List<Piece>();
       var foundOnPath = new Dictionary<string, int>(StringComparer.Ordinal);
+      var notMeasured = new Dictionary<string, int>(StringComparer.Ordinal);
       var space = (BlockTableRecord)transaction.GetObject(database.CurrentSpaceId, OpenMode.ForRead);
       foreach (ObjectId id in space)
       {
@@ -59,6 +61,8 @@ public static class ClearanceCommands
         var type = id.ObjectClass.DxfName;
         if (onPath) foundOnPath[type] = foundOnPath.GetValueOrDefault(type) + 1;
         var pieces = Pieces(entity, entity.Handle.ToString(), entity.Layer, type, depth: 0);
+        // Said below: a pole drawn as a point or a solid was left out without a word (audit 2026-12-22).
+        if (pieces.Count == 0) notMeasured[type] = notMeasured.GetValueOrDefault(type) + 1;
         if (onPath) pathPieces.AddRange(pieces);
         else obstaclePieces.AddRange(pieces);
         if (pathPieces.Count > MaxPathPieces || obstaclePieces.Count > MaxObstaclePieces)
@@ -80,7 +84,8 @@ public static class ClearanceCommands
       foreach (var piece in pathPieces)
       {
         cancel.ThrowIfCancellationRequested();
-        foreach (var (distance, other, at) in Clearances(piece, obstaclePieces, spacing))
+        var nearestSoFar = best.TryGetValue(piece.Handle, out var known) ? known.Distance : double.MaxValue;
+        foreach (var (distance, other, at) in Clearances(piece, obstaclePieces, spacing, nearestSoFar))
         {
           if (!best.TryGetValue(piece.Handle, out var current) || distance < current.Distance)
             best[piece.Handle] = (distance, piece, other, at);
@@ -114,6 +119,10 @@ public static class ClearanceCommands
         ["minClearance"] = minClearance,
         ["violations"] = violations,
         ["paths"] = rows,
+        ["notMeasured"] = notMeasured.Count > 0 ? notMeasured : null,
+        ["warning"] = notMeasured.Count > 0
+          ? $"{notMeasured.Values.Sum()} object(s) on those layers have no linework to measure ({string.Join(", ", notMeasured.Select(entry => $"{entry.Value} {entry.Key}"))}), so the clearance to them isn't checked: look at them by eye."
+          : null,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = "Plan (XY) distances between what is drawn: the path is measured at points along it, so a figure can be a little more than the true least distance (set sampleSpacing smaller for a closer one); a crossing reads 0. Blocks and custom objects (swept paths) are measured through their exploded linework.",
       };
@@ -145,8 +154,9 @@ public static class ClearanceCommands
   }
 
   /// <summary>For each obstacle piece near enough to matter, the least plan distance from <paramref name="path"/> to it
-  /// and where on the path: 0 at a crossing, otherwise the least over points along the path.</summary>
-  private static IEnumerable<(double Distance, Piece Obstacle, Point3d At)> Clearances(Piece path, List<Piece> obstacles, double? spacing)
+  /// and where on the path: 0 at a crossing, otherwise the least over points along the path. An obstacle whose box is
+  /// farther from the path's than <paramref name="nearest"/> (the least found so far) is skipped: it can't be nearer.</summary>
+  private static IEnumerable<(double Distance, Piece Obstacle, Point3d At)> Clearances(Piece path, List<Piece> obstacles, double? spacing, double nearest)
   {
     var curve = path.Curve;
     double length;
@@ -160,6 +170,7 @@ public static class ClearanceCommands
     var plane = new Plane(Point3d.Origin, Vector3d.ZAxis);
     foreach (var other in obstacles)
     {
+      if (path.Extents is { } pathBox && other.Extents is { } otherBox && BoxGap(pathBox, otherBox) >= nearest) continue;
       // A crossing in plan is clearance 0.
       var crossings = new Point3dCollection();
       try { curve.IntersectWith(other.Curve, Intersect.OnBothOperands, plane, crossings, IntPtr.Zero, IntPtr.Zero); }
@@ -167,7 +178,7 @@ public static class ClearanceCommands
       if (crossings.Count > 0)
       {
         yield return (0, other, crossings[0]);
-        continue;
+        yield break; // nothing is nearer than a crossing
       }
 
       var least = double.MaxValue;
@@ -182,6 +193,7 @@ public static class ClearanceCommands
         if (distance < least) { least = distance; at = point; }
       }
 
+      nearest = Math.Min(nearest, least);
       if (least < double.MaxValue) yield return (least, other, at);
     }
   }
@@ -193,6 +205,14 @@ public static class ClearanceCommands
   {
     var dx = Math.Max(Math.Max(box.MinPoint.X - point.X, 0), point.X - box.MaxPoint.X);
     var dy = Math.Max(Math.Max(box.MinPoint.Y - point.Y, 0), point.Y - box.MaxPoint.Y);
+    return Math.Sqrt(dx * dx + dy * dy);
+  }
+
+  /// <summary>The plan distance between two boxes (0 when they overlap).</summary>
+  private static double BoxGap(Extents3d a, Extents3d b)
+  {
+    var dx = Math.Max(Math.Max(b.MinPoint.X - a.MaxPoint.X, 0), a.MinPoint.X - b.MaxPoint.X);
+    var dy = Math.Max(Math.Max(b.MinPoint.Y - a.MaxPoint.Y, 0), a.MinPoint.Y - b.MaxPoint.Y);
     return Math.Sqrt(dx * dx + dy * dy);
   }
 

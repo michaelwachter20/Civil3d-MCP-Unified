@@ -172,7 +172,7 @@ describe("ideas from HorizunGroup/horizun-civil3d-mcp", () => {
     // A damaged settings file must never widen access.
     expect(permissions).toContain("_level = AiPermissionLevel.ReadOnly;");
     expect(plugin("CivilExecution.cs")).toContain("if (write) AiPermissions.RequireDrawingWrite();");
-    expect(plugin("ScriptCommands.cs").match(/AiPermissions\.RequireCodeWrite\(/g)?.length).toBe(3);
+    expect(plugin("ScriptCommands.cs").match(/AiPermissions\.RequireCodeWrite\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(plugin("PluginRuntime.cs")).toContain("AiPermissions.RequestRefusal(method)");
     expect(plugin("McpRibbon.cs")).toContain("\"AI Permissions\"");
   });

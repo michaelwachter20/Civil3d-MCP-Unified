@@ -111,6 +111,7 @@ public static class PointCommands
     }
 
     var first = pointsNode.OfType<JsonObject>().FirstOrDefault();
+    AiPermissions.RequireDrawingWrite(); // before the window: at Read only its answer couldn't matter
     await PointCreationGate.RequireAsync($"{pointsNode.Count} COGO point{(pointsNode.Count == 1 ? "" : "s")}"
       + (first != null ? $", the first at E {first["x"]}, N {first["y"]}, elevation {first["z"]}" : "")
       + " (civil3d_point create).",
@@ -190,6 +191,7 @@ public static class PointCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "No points in 'data'.");
     }
 
+    AiPermissions.RequireDrawingWrite(); // before the window: at Read only its answer couldn't matter
     await PointCreationGate.RequireAsync($"{points.Count} COGO point{(points.Count == 1 ? "" : "s")} typed in by the AI "
       + $"({format}), the first at E {points[0].X}, N {points[0].Y}, elevation {points[0].Z}"
       + " (civil3d_point import with data, not a file).",
@@ -461,28 +463,17 @@ public static class PointCommands
     }
   }
 
-  /// <summary>The point with <paramref name="pointNumber"/>, opened in <paramref name="openMode"/> (a linear scan of
-  /// all points, each opened for read; only the match is upgraded to write). Throws CIVIL3D.OBJECT_NOT_FOUND when
-  /// there is none.</summary>
+  /// <summary>The point with <paramref name="pointNumber"/>, opened in <paramref name="openMode"/>, looked up by Civil 3D
+  /// itself (this walked every point for each number: 1,000 numbers in a 50,000-point drawing took minutes). Throws
+  /// CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
   private static CogoPoint FindPointByNumber(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Autodesk.AutoCAD.DatabaseServices.Transaction transaction, uint pointNumber, Autodesk.AutoCAD.DatabaseServices.OpenMode openMode)
   {
-    foreach (Autodesk.AutoCAD.DatabaseServices.ObjectId objectId in civilDoc.CogoPoints)
+    if (!civilDoc.CogoPoints.Contains(pointNumber))
     {
-      // 2026-12-03 review: every point used to be opened for write while searching, which marks each one modified
-      // (undo records, locks on xref'd or locked-layer points) though only one changes.
-      var point = CivilObjectUtils.GetRequiredObject<CogoPoint>(transaction, objectId, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead);
-      if (point.PointNumber == pointNumber)
-      {
-        if (openMode == Autodesk.AutoCAD.DatabaseServices.OpenMode.ForWrite)
-        {
-          point.UpgradeOpen();
-        }
-
-        return point;
-      }
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"COGO point '{pointNumber}' was not found.");
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"COGO point '{pointNumber}' was not found.");
+    return CivilObjectUtils.GetRequiredObject<CogoPoint>(transaction, civilDoc.CogoPoints.GetPointByPointNumber(pointNumber), openMode);
   }
 
   /// <summary>The point numbers in the group named <paramref name="groupName"/> (ignoring case); never null: an

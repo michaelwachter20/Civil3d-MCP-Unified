@@ -713,8 +713,8 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       toolName: "civil3d_preferences",
       displayName: "Civil 3D Preferences",
       description:
-        "The user's standing rules (e.g. 'we plot at 1\" = 30\''; 'never move COGO points'; 'hide group is HIDDEN POINTS'). They are " +
-        "included in the instructions every chat receives. action=list; add (rule) when the user states a standing rule or standard for " +
+        "The user's standing rules (e.g. 'we plot at 1\" = 30\''; 'never move COGO points'; 'hide group is HIDDEN POINTS'). They come " +
+        "with the 'working_safely_in_civil3d' skill, which every chat reads first. action=list; add (rule) when the user states a standing rule or standard for " +
         "working in Civil 3D; update (id, rule); remove (id) when the user retracts one. Ask before adding or changing. Engineering practice " +
         "that holds in any program (minimum slopes, structure naming, the survey datum) goes in civil3d_practices; facts about one job in " +
         "civil3d_project_notes.",
@@ -841,7 +841,7 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
       description:
         "Good practices: engineering and company practice that holds on every job and in every program (e.g. 'storm pipe minimum slope is " +
         "0.5%', 'label structures MH-n, CB-n', 'survey in NAD83 Illinois East'), shared with Project Analyzer and TBC MCP in " +
-        "<shared folder>\\practices.json and shown in the instructions every chat receives. action=list (optional includeRetired); search " +
+        "<shared folder>\\practices.json and given with the 'working_safely_in_civil3d' skill, which every chat reads first. action=list (optional includeRetired); search " +
         "(query); add (practice: one line; optional topics) when the user states one; update (id, practice, optional topics) and remove (id; " +
         "retires it, kept) only for practices Civil 3D MCP added (source civil3d); the other tools' entries are read-only. Ask the user " +
         "before adding or changing. Not for facts about one job (civil3d_project_notes) or how to drive Civil 3D (civil3d_preferences, " +

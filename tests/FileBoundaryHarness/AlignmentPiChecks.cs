@@ -56,6 +56,16 @@ public static class AlignmentPiChecks
       new("line", 50, 100, 50, 0, 100, 0, null),
     }).Count == 2, "Two collinear lines make no PI.");
 
+    // A loop: east, 270 degrees to the left (R 60), then south across its own start. Not a 90-degree right turn.
+    var loop = AlignmentPiMath.Table(new List<AlignmentPiece>
+    {
+      new("line", 0, 100, 0, 0, 100, 0, null),
+      new("arc", 100, 100 + 3 * quarter60, 100, 0, 40, 60, 60),
+      new("line", 100 + 3 * quarter60, 200 + 3 * quarter60, 40, 60, 40, -40, null),
+    });
+    Assert(loop.Count == 3 && Near(loop[1].Deflection, 270) && loop[1].Side == "left" && loop[1].Tangent == null && loop[1].Note!.Contains("more than 180"),
+      "A 270-degree left loop turns 270 degrees left and has no PI ahead.");
+
     // A curve at the end has no ahead tangent: listed with a note, not a made-up PI.
     var end = AlignmentPiMath.Table(new List<AlignmentPiece>
     {

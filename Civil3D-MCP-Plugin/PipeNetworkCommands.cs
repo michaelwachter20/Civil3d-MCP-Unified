@@ -104,7 +104,7 @@ public static class PipeNetworkCommands
   /// height), sampled along it
   /// every <c>sampleSpacing</c> drawing units (default 5; PipeMath.SampleParameters). A pipe with less cover than
   /// <c>minClearance</c> anywhere (default 0: out of the ground) is a conflict, at its worst sample. Points off the
-  /// surface are skipped and counted.</item>
+  /// surface are skipped and counted; a pipe wholly off it isn't checked at all and is named in <c>notChecked</c>.</item>
   /// </list>
   /// Pipes only; structures aren't checked. The answer lists each conflict with where it is, the first
   /// <see cref="MaxConflictsListed"/> of them (<c>totalConflicts</c> counts all, <c>conflictsOmitted</c> the rest).
@@ -128,6 +128,7 @@ public static class PipeNetworkCommands
       var conflicts = new List<Dictionary<string, object?>>();
       var checkedCount = 0;
       var offSurface = 0;
+      var notChecked = new List<string>();
       var totalConflicts = 0;
 
       if (string.Equals(targetType, "pipe_network", StringComparison.OrdinalIgnoreCase))
@@ -172,7 +173,6 @@ public static class PipeNetworkCommands
         var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, targetName, OpenMode.ForRead);
         foreach (var pipe in pipes)
         {
-          checkedCount++;
           var start = pipe.StartPoint;
           var end = pipe.EndPoint;
           var horizontal = Math.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Y - start.Y) * (end.Y - start.Y));
@@ -200,6 +200,14 @@ public static class PipeNetworkCommands
             }
           }
 
+          // Counted as checked before, so a network beside the surface read as clear (audit 2026-12-22).
+          if (worst == null)
+          {
+            notChecked.Add(pipe.Name);
+            continue;
+          }
+
+          checkedCount++;
           if (worst is double least && least < minClearance)
           {
             totalConflicts++;
@@ -229,11 +237,14 @@ public static class PipeNetworkCommands
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["checked"] = checkedCount,
         ["samplesOffSurface"] = offSurface,
+        ["notCheckedCount"] = notChecked.Count,
+        ["notChecked"] = notChecked.Take(100).ToList(),
         ["interferences"] = conflicts,
         ["totalConflicts"] = totalConflicts,
         ["conflictsOmitted"] = totalConflicts - conflicts.Count,
         ["note"] = "Pipes only (outside sizes: a box or elliptical pipe's outside height for cover, the larger of its height and width for clearance); structures aren't checked."
-          + (totalConflicts > conflicts.Count ? $" Only the first {MaxConflictsListed} conflicts are listed." : string.Empty),
+          + (totalConflicts > conflicts.Count ? $" Only the first {MaxConflictsListed} conflicts are listed." : string.Empty)
+          + (notChecked.Count > 0 ? $" {notChecked.Count} pipe(s) lie wholly off the surface and weren't checked." : string.Empty),
       };
     });
   }
@@ -506,7 +517,8 @@ public static class PipeNetworkCommands
 
   /// <summary>Every gravity parts list (or just optional <c>partsList</c>) with its part size names, the names partName
   /// takes, and every pressure parts list (<c>pressurePartsLists</c>: name, and the part descriptions add_pressure_pipe,
-  /// add_pressure_fitting and add_pressure_appurtenance take, by kind). Read only; an unknown <c>partsList</c> gives
+  /// add_pressure_fitting and add_pressure_appurtenance take, by kind). <c>pipeParts</c> are the pipe sizes alone
+  /// (size_network picks from them: from the whole list it could pick a manhole). Read only; an unknown <c>partsList</c> gives
   /// empty lists, not an error.</summary>
   public static Task<object?> ListPipePartsCatalogAsync(JsonObject? parameters)
   {
@@ -523,6 +535,7 @@ public static class PipeNetworkCommands
           ["name"] = CivilObjectUtils.GetName(partsList),
           ["handle"] = partsList is AcDbObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
           ["parts"] = EnumeratePartNames(partsList, transaction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList(),
+          ["pipeParts"] = EnumeratePartNames(partsList, transaction, DomainType.Pipe).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList(),
         })
         .ToList();
 
@@ -932,12 +945,16 @@ public static class PipeNetworkCommands
     }
   }
 
-  /// <summary>Every part size name in a parts list: the names partName takes.</summary>
-  private static IEnumerable<string> EnumeratePartNames(PartsList partsList, Transaction transaction)
+  /// <summary>Every part size name in a parts list (of one <paramref name="domain"/>, pipes or structures, when given):
+  /// the names partName takes.</summary>
+  private static IEnumerable<string> EnumeratePartNames(PartsList partsList, Transaction transaction, DomainType? domain = null)
   {
-    for (var familyIndex = 0; familyIndex < partsList.PartFamilyCount; familyIndex++)
+    var familyIds = domain is DomainType kind
+      ? partsList.GetPartFamilyIdsByDomain(kind).Cast<ObjectId>()
+      : Enumerable.Range(0, partsList.PartFamilyCount).Select(index => partsList[index]);
+    foreach (var familyId in familyIds)
     {
-      var family = CivilObjectUtils.GetRequiredObject<PartFamily>(transaction, partsList[familyIndex], OpenMode.ForRead);
+      var family = CivilObjectUtils.GetRequiredObject<PartFamily>(transaction, familyId, OpenMode.ForRead);
       for (var sizeIndex = 0; sizeIndex < family.PartSizeCount; sizeIndex++)
       {
         yield return CivilObjectUtils.GetRequiredObject<PartSize>(transaction, family[sizeIndex], OpenMode.ForRead).Name;

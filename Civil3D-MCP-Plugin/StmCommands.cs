@@ -138,6 +138,7 @@ public static class StmCommands
     AiPermissions.RequireDrawingWrite();
     return CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
       try
       {
@@ -181,7 +182,7 @@ public static class StmCommands
         },
         new()
         {
-          ["name"] = "open_ssa",
+          ["name"] = "open_storm_sanitary_analysis",
           ["command"] = AnalyzeCommand,
           ["status"] = "implemented",
           ["description"] = "Runs Analyze Gravity Network (Civil 3D's hydraulic analysis, which can resize pipes and change inverts).",
@@ -191,7 +192,6 @@ public static class StmCommands
       ["notes"] = new List<string>
       {
         "STM import/export commands open dialogs that require user interaction for file selection.",
-        "For fully automated STM workflows, consider using UI automation (Playwright/MCPControl) to handle dialog interactions.",
         "Part matching settings should be configured before importing STM data.",
       },
     });

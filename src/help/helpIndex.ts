@@ -72,12 +72,13 @@ interface SearchDocument extends HelpTopicIndexEntry {
  * waits on ensureReady, which loads the cache or rebuilds it.
  */
 export class OfflineHelpIndex {
-  private topics: HelpTopicIndexEntry[] = [];
   private byId = new Map<string, HelpTopicIndexEntry>();
   private byUri = new Map<string, HelpTopicIndexEntry>();
+  private byTopicId = new Map<string, HelpTopicIndexEntry>();
   private images = new Map<string, HelpImageRef>();
   private searchIndex?: MiniSearch<SearchDocument>;
   private status?: HelpIndexStatus;
+  private building?: Promise<HelpIndexStatus>;
 
   readonly cachePath: string;
 
@@ -100,6 +101,17 @@ export class OfflineHelpIndex {
     // Re-scan the corpus once per server process. A fresh process still verifies the
     // cache fingerprint, while repeated search/topic calls stay fast.
     if (!force && this.status) return this.status;
+    // Calls that arrive while it is being built wait for that one build instead of each parsing every page.
+    if (this.building) {
+      const status = await this.building;
+      if (!force) return status;
+    }
+    this.building = this.build(force, progress).finally(() => { this.building = undefined; });
+    return this.building;
+  }
+
+  /** ensureReady's work: load the cache, or parse every page and write it. */
+  private async build(force: boolean, progress?: HelpIndexProgress): Promise<HelpIndexStatus> {
     const files = listHelpTopicFiles(this.installation.root);
     if (files.length === 0) {
       throw new Error(`No Civil 3D help topics were found under '${this.installation.root}'.`);
@@ -184,10 +196,13 @@ export class OfflineHelpIndex {
     };
   }
 
-  /** The full topic (Markdown included) by id or `civil3d://help/topics/...` URI, parsed again from its page. */
+  /**
+   * The full topic (Markdown included) by id, `civil3d://help/topics/...` URI, or the GUID that a topic's
+   * relatedTopicIds list, parsed again from its page.
+   */
   async getTopic(idOrUri: string): Promise<HelpTopic | undefined> {
     await this.ensureReady();
-    const entry = this.byId.get(idOrUri) ?? this.byUri.get(idOrUri);
+    const entry = this.byId.get(idOrUri) ?? this.byUri.get(idOrUri) ?? this.byTopicId.get(idOrUri.toUpperCase());
     if (!entry) return undefined;
     return parseHelpTopic(
       this.installation.root,
@@ -237,9 +252,9 @@ export class OfflineHelpIndex {
 
   /** Replaces the in-memory lookups and builds a new MiniSearch index from `topics`. */
   private loadTopics(topics: HelpTopicIndexEntry[]): void {
-    this.topics = topics;
     this.byId = new Map(topics.map((topic) => [topic.id, topic]));
     this.byUri = new Map(topics.map((topic) => [topic.uri, topic]));
+    this.byTopicId = new Map(topics.map((topic) => [topic.topicId.toUpperCase(), topic]));
     this.images = new Map(
       topics.flatMap((topic) => topic.images).map((image) => [image.id, image]),
     );

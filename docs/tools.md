@@ -1,6 +1,6 @@
 # Civil 3D MCP Server — Tool Catalog Specification
 
-> **IMPORTANT:** This document is an original specification defining 19 foundational tools. The actual implementation has grown significantly and now includes **180+ tools** across all Civil 3D domains. See [README.md](../README.md) for the complete current tool catalog.
+> **HISTORICAL: don't use this as a reference.** This is the design spec from before the tools were built. Many tool names, actions, parameters, result shapes and error codes below don't exist. The current tools are in [tools.generated.md](./tools.generated.md); their parameters come from the server itself (in search mode, `civil3d_tools action=describe`).
 >
 > This document defines every MCP tool, its actions, input parameters, and response schemas for the Civil 3D MCP Server. Tools are consolidated by domain to keep the total count within the LLM's optimal selection range. Implement tools in the phased order specified at the end of this document.
 

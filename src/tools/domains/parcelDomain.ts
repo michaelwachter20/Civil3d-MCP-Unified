@@ -156,8 +156,8 @@ const ParcelLotLineAdjustArgsSchema = z.object({
 
 /**
  * `report`: area, perimeter and (with `includeCoordinates`) vertices of the named parcels, or of every parcel in
- * the site. With `outputPath` the rows are also written to a .csv inside the export roots (FileBoundary.cs; an
- * existing file only with `overwrite`). `units` converts the area from the drawing's square unit: sqft, acres, sqm or
+ * the site. `export_report` also writes the rows to a .csv inside the export roots (FileBoundary.cs; an existing file
+ * only with `overwrite`); `report` only reads and refuses `outputPath`. `units` converts the area from the drawing's square unit: sqft, acres, sqm or
  * ha (left out, the plugin picks one to match the drawing).
  */
 const ParcelExportReportArgsSchema = z.object({
@@ -349,7 +349,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel",
       displayName: "Civil 3D Parcel",
-      description: "Reads, creates, edits, adjusts, and reports Civil 3D parcel and site data through a single domain tool. Parcels need a site: create_site makes one when list_sites shows none.",
+      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust is always refused (Civil 3D's API can't slide a lot line): use Civil 3D's parcel layout tools. Parcels need a site: create_site makes one when list_sites shows none.",
       inputShape: canonicalParcelInputShape,
       supportedActions: ["list_sites", "create_site", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
       resolveAction: (rawArgs) => ({
@@ -412,7 +412,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel_lot_line_adjust",
       displayName: "Civil 3D Parcel Lot Line Adjust",
-      description: "Adjusts a parcel lot line until a target area is reached within tolerance.",
+      description: "Always refused: Civil 3D's API can't adjust a lot line to a target area. Use Civil 3D's parcel layout tools (Slide Line).",
       inputShape: {
         siteName: z.string(),
         parcelName: z.string(),
