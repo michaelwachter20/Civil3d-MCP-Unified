@@ -1,13 +1,27 @@
 # Changelog
 
-## Unreleased
+## v3.4.6 — 2026-12-23
+
+Fixes a freeze when switching sheets, and a rare lost job status. No new tools.
 
 - **Switching sheets no longer freezes Civil 3D.** Changing the layout tab while a sheet viewport was active could hang
   Civil 3D 2027.1.1 for good. Traced live on 2026-12-23: AutoCAD's layout switch loops forever when a Map 3D viewport
   element (seen on sheets with a Map 3D north arrow) asks for a regeneration halfway through. Every switch the plugin
-  makes now steps out to paper space first. Scripts switch with the new `SwitchTab(name)`; setting
-  `LayoutManager.CurrentLayout`, `CTAB` or `TILEMODE` directly is refused. `acad_command` steps out before a tab switch
-  and refuses a call that enters a viewport and then switches.
+  makes now steps out to paper space first. Checked live on the drawing that froze: 120 switches in a row, 119 of them
+  started inside a viewport. Clicking a sheet tab by hand doesn't go through the plugin, so this doesn't cover it.
+- **Scripts switch with the new `SwitchTab(name)`** (`"Model"` or a sheet) in `civil3d_execute`. Setting
+  `LayoutManager.CurrentLayout`, `CTAB` or `TILEMODE` directly is refused, with a message naming `SwitchTab`; a saved
+  script that does it needs that one line changed.
+- **`acad_command`** steps out before a tab switch (`LAYOUT`, `CTAB`, `TILEMODE`) and refuses a call that enters a
+  viewport and then switches.
+- **A background job can't be forgotten the moment it finishes.** Clearing out old jobs could read a finishing job's
+  end time half-written, take it for expired and drop it, so `civil3d_job` answered "not found". Rare, and only the
+  status was lost, not the work.
+- **Security:** `hono` (used by the MCP SDK) is now 4.13.28, which fixes GHSA-fchq-xxfc-3c5m. Advisories published for
+  `domutils` and `css-what`, which `cheerio` uses to read the Autodesk help pages, stay open: no `cheerio` release
+  works with the fixed versions yet. They are about pages built to be extremely deep or wide, and the tool only reads
+  the help files installed with Civil 3D, so the risk is low.
+
 ## v3.4.5 — 2026-12-22
 
 A small security update. No new tools.
