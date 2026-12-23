@@ -296,8 +296,9 @@ public static class JobRegistry
     }
 
     foreach (var terminal in Jobs.Values
-      .Where(job => job.State is "completed" or "failed" or "cancelled")
-      .OrderBy(job => job.CompletedAt ?? job.CreatedAt)
+      .Select(job => (job.JobId, EndedAt: EndedAt(job)))
+      .Where(job => job.EndedAt.HasValue)
+      .OrderBy(job => job.EndedAt)
       .ToArray())
     {
       if (Jobs.Count < MaxJobs)
@@ -314,15 +315,25 @@ public static class JobRegistry
     var removed = 0;
     foreach (var entry in Jobs.ToArray())
     {
-      var isTerminal = entry.Value.State is "completed" or "failed" or "cancelled";
-      if (isTerminal
-        && entry.Value.CompletedAt is { } completedAt
-        && completedAt < cutoff
-        && Jobs.TryRemove(entry.Key, out _))
+      if (EndedAt(entry.Value) is { } endedAt && endedAt < cutoff && Jobs.TryRemove(entry.Key, out _))
       {
         removed++;
       }
     }
     return removed;
+  }
+
+  /// <summary>
+  /// When a finished job ended; null while it runs. Read under the record's SyncRoot, as it is written: a
+  /// DateTimeOffset? is three words, and without the lock the clean-up could read a half-written one as year 1 and
+  /// forget a job the moment it finished (2026-12-23). Safe while holding <c>RetentionSync</c>: nothing takes that lock
+  /// while holding a record's.
+  /// </summary>
+  private static DateTimeOffset? EndedAt(JobRecord record)
+  {
+    lock (record.SyncRoot)
+    {
+      return record.State == "running" ? null : record.CompletedAt;
+    }
   }
 }
