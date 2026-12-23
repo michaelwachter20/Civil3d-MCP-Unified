@@ -59,6 +59,9 @@ public static class ScriptSandbox
   private static readonly (Regex Pattern, string Reason)[] CrashRules = Compile(new[]
   {
     (@"\.\s*GetSectionSources\s*\(", "SampleLineGroup.GetSectionSources() updates the group and crashes Civil 3D on a group opened for read; use the SectionSources(groupId) helper in civil3d_execute"),
+    // Tab switches from inside a sheet viewport (LayoutTabs); LayoutManager's own setters are in ScriptSymbolCheck.
+    (@"(?i)\bSetSystemVariable\s*\(\s*""(CTAB|TILEMODE)""", "switching tabs from inside a sheet viewport can freeze Civil 3D; use SwitchTab(\"name\") in civil3d_execute"),
+    (@"(?i)\b(Command(Async)?|SendStringToExecute)\s*\([^;]*""[^""]*(?<![A-Z])(LAYOUT|CTAB|TILEMODE)\b", "switching tabs from inside a sheet viewport can freeze Civil 3D; use SwitchTab(\"name\") in civil3d_execute"),
   });
 
   /// <summary>False only when CIVIL3D_SCRIPT_SANDBOX=disabled; then the host-protection rules here and in

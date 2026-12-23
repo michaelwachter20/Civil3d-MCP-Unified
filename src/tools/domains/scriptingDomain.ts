@@ -276,6 +276,7 @@ const SCRIPT_GLOBALS_HELP =
   "the change touched, which for surfaces and point groups can be the whole drawing). Always call it in write scripts. " +
   "Delete point groups with RemovePointGroup(name), never PointGroup.Erase() (that leaves an empty slot in the display order). " +
   "Read a sample line group's sources with SectionSources(groupId) and turn sampling on with SetSectionSources(groupId, names, sectionStyleId), both in civil3d_execute; SampleLineGroup.GetSectionSources() is blocked (it updates the group and crashes Civil 3D on a group opened for read). " +
+  "Switch to a sheet or \"Model\" with SwitchTab(name) in civil3d_execute; setting LayoutManager.CurrentLayout, CTAB or TILEMODE is blocked (from inside a sheet viewport it can freeze Civil 3D). " +
   "Auto-imported: System, System.Linq, System.Collections.Generic, System.IO, System.Text, System.Text.Json(.Nodes), System.Globalization, " +
   "Autodesk.AutoCAD.{ApplicationServices,DatabaseServices,EditorInput,Geometry,Colors}, Autodesk.Civil, Autodesk.Civil.{ApplicationServices,DatabaseServices,DatabaseServices.Styles,Settings}. " +
   "Names that exist in both AutoCAD and Civil (Entity, Surface, Section, DBObject) are ambiguous — fully qualify them or use TinSurface etc. " +

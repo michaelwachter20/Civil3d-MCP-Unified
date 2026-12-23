@@ -138,7 +138,7 @@ public static class ScriptCommands
       ["maxTimeoutSeconds"] = ScriptEngine.MaxTimeoutSeconds,
       ["undoGrouping"] = ScriptEngine.UndoGroupingEnabled,
       ["followView"] = ViewFollower.Enabled,
-      ["globals"] = new[] { "Document", "CivilDoc", "Database", "Transaction", "Editor", "Args", "ModelSpace", "IsWriteMode", "CancellationToken", "Print(obj)", "Get<T>(id, mode)", "AddToModelSpace(entity)", "FromHandle(hex)" },
+      ["globals"] = new[] { "Document", "CivilDoc", "Database", "Transaction", "Editor", "Args", "ModelSpace", "IsWriteMode", "CancellationToken", "Print(obj)", "Get<T>(id, mode)", "AddToModelSpace(entity)", "FromHandle(hex)", "SwitchTab(name)" },
       ["imports"] = ScriptEngine.Imports,
     });
   }
@@ -219,6 +219,7 @@ public static class ScriptCommands
       }
 
       var answers = ResolveObjectTokens(tokens, document.Database);
+      if (AcadCommandGuard.SwitchesTab(tokens)) LayoutTabs.LeaveViewport(document);
       var started = DateTime.UtcNow;
       var presser = dialog is { } d ? DialogButtonPresser.Start(d.Title, d.Press, d.Times) : null;
       // What the command changes among the system variables (SystemVariableWatch); the dialog switches go back when it

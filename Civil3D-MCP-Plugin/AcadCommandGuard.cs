@@ -124,6 +124,29 @@ internal static class AcadCommandGuard
     return null;
   }
 
+  /// <summary>
+  /// Whether the command switches the current tab: LAYOUT, CTAB or TILEMODE anywhere in it, or MODEL or an acad.pgp short
+  /// name (LO, TI, TM) as the command itself. acad_command then steps out of the active sheet viewport first, because
+  /// switching from inside one can freeze Civil 3D for good (LayoutTabs). Throws CIVIL3D.INVALID_INPUT when the same call
+  /// enters a viewport before the switch: the step out happens before the whole call, so it couldn't help there.
+  /// </summary>
+  public static bool SwitchesTab(object[] tokens)
+  {
+    var words = tokens.OfType<string>()
+      .SelectMany(token => token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+      .Select(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant())
+      .ToList();
+    var at = words.FindIndex(word => word is "LAYOUT" or "CTAB" or "TILEMODE");
+    if (at < 0) return words.Count > 0 && words[0] is "MODEL" or "LO" or "TI" or "TM";
+    if (words.Take(at).Any(word => word is "MSPACE" or "MS" or "CVPORT" or "MVIEW" or "MV"))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        "This call enters a sheet viewport and then switches tabs, which can freeze Civil 3D. Send the tab switch as its own call. Nothing was run.");
+    }
+
+    return true;
+  }
+
   /// <summary>Whether an answer is coordinates ("0,0", "@10,5", "-3.5,2,0", "@10&lt;45").</summary>
   private static bool LooksLikePoint(string text) =>
     System.Text.RegularExpressions.Regex.IsMatch(text, @"^[@#*]?[-+]?(\d+\.?\d*|\.\d+)([,<][-+]?(\d+\.?\d*|\.\d+)){1,2}$");

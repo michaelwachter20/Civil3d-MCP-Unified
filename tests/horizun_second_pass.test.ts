@@ -141,7 +141,7 @@ describe("features worth having", () => {
     const code = plugin("PlanProductionCommands.cs");
     expect(code).toContain("TurnViewportOn(viewport, layout.LayoutName)");
     expect(code).not.toContain("viewport.On = true;\n\n      // A new viewport");
-    expect(code).toContain("manager.CurrentLayout = previous;");
+    expect(code).toContain("LayoutTabs.SwitchTo(document, previous);");
   });
 
   it("reports the georeference factors at a point", () => {

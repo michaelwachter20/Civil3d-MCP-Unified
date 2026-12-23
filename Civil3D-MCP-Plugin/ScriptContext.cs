@@ -305,6 +305,21 @@ public sealed class ScriptContext
     }
   }
 
+  /// <summary>
+  /// Makes "Model" or a sheet the current tab. The only way a script may switch tabs: setting
+  /// LayoutManager.CurrentLayout from inside a sheet viewport can freeze Civil 3D for good, so this steps out to paper
+  /// space first (LayoutTabs.SwitchTo) and the raw setters are refused (ScriptSandbox, ScriptSymbolCheck).
+  /// </summary>
+  public void SwitchTab(string layoutName)
+  {
+    if (!IsWriteMode)
+    {
+      throw new InvalidOperationException("SwitchTab requires write mode (civil3d_execute).");
+    }
+
+    LayoutTabs.SwitchTo(Document, layoutName);
+  }
+
   /// <summary>Drawings open in this Civil 3D window (Name, Path, Active).</summary>
   public IReadOnlyList<OpenDrawingInfo> OpenDrawings => ReferenceDrawing.ListOpen();
 

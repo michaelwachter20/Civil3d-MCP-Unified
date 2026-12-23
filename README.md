@@ -722,6 +722,7 @@ results back as JSON.
 | `FocusOn(min, max)` / `FocusOn(points)` / `FocusOn(ids)` | Names the area a write worked on; the view zooms there afterwards |
 | `RemovePointGroup(name)` | Deletes a point group safely |
 | `SectionSources(groupId)` / `SetSectionSources(groupId, names, styleId)` | Reads and sets a sample line group's sources without the call that crashes Civil 3D |
+| `SwitchTab(name)` | Switches to a sheet or `"Model"` from paper space; switching from inside a sheet viewport can freeze Civil 3D, so the direct ways are refused |
 
 ```csharp
 // civil3d_query with args: { "layer": "C-TOPO*" }

@@ -103,6 +103,7 @@ internal static class ScriptSymbolCheck
     new("Autodesk.AutoCAD.ApplicationServices.DocumentExtension", null, "saving or closing drawings"),
     new("Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension", null, "opening or creating drawings"),
     new("Autodesk.AutoCAD.ApplicationServices.DocumentCollection", new[] { "Add", "Open" }, "opening or creating drawings"),
+    new("Civil3DMcpPlugin.ScriptContext", new[] { "SwitchTab$" }, "switching tabs"),
     new("Autodesk.AutoCAD.EditorInput.Editor", new[] { "Command", "PostCommandPrompt" }, "running AutoCAD commands"),
     new("Autodesk.AutoCAD.ApplicationServices.Application", new[] { "SetSystemVariable" }, "changing system variables"),
     new("Autodesk.AutoCAD.ApplicationServices.Core.Application", new[] { "SetSystemVariable" }, "changing system variables"),
@@ -157,6 +158,7 @@ internal static class ScriptSymbolCheck
         var member = symbol is INamedTypeSymbol ? string.Empty : symbol!.Name;
         RefusePluginInternals(definition, typeName, name);
         Refuse(Always, typeName, member, name, "is blocked because it can freeze Civil 3D");
+        RefuseRawTabSwitch(typeName, member, name);
         // x.GetType().Name only reads a type's name, but the compiler resolves Name to reflection's MemberInfo, so the
         // reflection rule refused it, in four of the shipped skills too (seen live 2026-12-22). Nothing else there is let by.
         var readsTypeName = typeName == "System." + "Reflection.MemberInfo" && member == "Name";
@@ -322,6 +324,19 @@ internal static class ScriptSymbolCheck
       PostfixUnaryExpressionSyntax postfix => postfix.OperatorToken.Text is "++" or "--",
       _ => false,
     };
+  }
+
+  /// <summary>
+  /// Refuses LayoutManager's own ways to switch tabs in every mode (reading CurrentLayout is fine): from inside a sheet
+  /// viewport they can freeze Civil 3D for good, out of reach of the time limit (LayoutTabs). SwitchTab steps out first.
+  /// </summary>
+  private static void RefuseRawTabSwitch(string typeName, string member, SimpleNameSyntax name)
+  {
+    if (typeName != "Autodesk.AutoCAD.DatabaseServices.LayoutManager") return;
+    if (!member.StartsWith("SetCurrentLayout", StringComparison.Ordinal) && !(member == "CurrentLayout" && IsAssignedTo(name))) return;
+    var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+      $"Script line {line}: '{name.Identifier.Text}' switches tabs directly, which can freeze Civil 3D when a sheet viewport is active. Use SwitchTab(\"name\") in civil3d_execute (\"Model\" or a sheet): it steps out to paper space first.");
   }
 
   /// <summary>Refuses any plugin type a script isn't meant to see (see <see cref="ScriptFacingPluginTypes"/>).</summary>

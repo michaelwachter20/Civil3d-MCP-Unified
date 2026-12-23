@@ -194,6 +194,18 @@ internal static class ScriptToolChecks
       Assert(!blocked.Contains("L") && !blocked.Contains("LINE"), "A plain alias (L for LINE) was blocked.");
     }
 
+    // Tab switches, before which acad_command steps out of the active sheet viewport (LayoutTabs).
+    foreach (var tokens in new[] { new object[] { "_.LAYOUT", "_S", "C-101" }, new object[] { "_.-LAYOUT _S C-101" }, new object[] { "CTAB", "Model" },
+      new object[] { "_.SETVAR", "TILEMODE", 1.0 }, new object[] { "_.MODEL" }, new object[] { "TM", 1.0 } })
+    {
+      Assert(AcadCommandGuard.SwitchesTab(tokens), $"{tokens[0]} must count as a tab switch.");
+    }
+
+    Assert(!AcadCommandGuard.SwitchesTab(new object[] { "_.MSPACE" }) && !AcadCommandGuard.SwitchesTab(new object[] { "_.ZOOM", "_E" })
+      && !AcadCommandGuard.SwitchesTab(new object[] { "_.-LAYER", "_M", "MODEL", "" }), "Other commands don't switch tabs.");
+    ExpectCode("CIVIL3D.INVALID_INPUT", () => AcadCommandGuard.SwitchesTab(new object[] { "_.MSPACE", "_.LAYOUT", "_S", "C-101" }),
+      "Entering a viewport and switching tabs in one call was allowed.");
+
     AcadCommandGuard.Check(new object[] { "_.LINE", "0,0", "10,10", "" }, pgpBlocked: null);
     ExpectCode("CIVIL3D.SANDBOX_VIOLATION", () => AcadCommandGuard.Check(new object[] { "_.LINE", "0,0", "10,10", "", "DEL", "x.dwg" }, null),
       "DEL after a command's answers was allowed.");

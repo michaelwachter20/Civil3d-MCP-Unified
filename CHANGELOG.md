@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Switching sheets no longer freezes Civil 3D.** Changing the layout tab while a sheet viewport was active could hang
+  Civil 3D 2027.1.1 for good. Traced live on 2026-12-23: AutoCAD's layout switch loops forever when a Map 3D viewport
+  element (seen on sheets with a Map 3D north arrow) asks for a regeneration halfway through. Every switch the plugin
+  makes now steps out to paper space first. Scripts switch with the new `SwitchTab(name)`; setting
+  `LayoutManager.CurrentLayout`, `CTAB` or `TILEMODE` directly is refused. `acad_command` steps out before a tab switch
+  and refuses a call that enters a viewport and then switches.
 ## v3.4.5 — 2026-12-22
 
 A small security update. No new tools.

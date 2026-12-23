@@ -795,7 +795,8 @@ public static class PlanProductionCommands
     var manager = LayoutManager.Current;
     var previous = manager.CurrentLayout;
     var switched = !string.Equals(previous, layoutName, StringComparison.OrdinalIgnoreCase);
-    if (switched) manager.CurrentLayout = layoutName;
+    var document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+    if (switched) LayoutTabs.SwitchTo(document, layoutName);
     try
     {
       change();
@@ -804,7 +805,7 @@ public static class PlanProductionCommands
     {
       if (switched)
       {
-        try { manager.CurrentLayout = previous; }
+        try { LayoutTabs.SwitchTo(document, previous); }
         catch (Autodesk.AutoCAD.Runtime.Exception) { /* the change is kept; the user's tab just stays on this layout */ }
       }
     }
@@ -828,9 +829,10 @@ public static class PlanProductionCommands
 
     var manager = LayoutManager.Current;
     var previous = manager.CurrentLayout;
+    var document = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
     try
     {
-      manager.CurrentLayout = layoutName;
+      LayoutTabs.SwitchTo(document, layoutName);
       viewport.On = true;
       return true;
     }
@@ -844,7 +846,7 @@ public static class PlanProductionCommands
       {
         try
         {
-          manager.CurrentLayout = previous;
+          LayoutTabs.SwitchTo(document, previous);
         }
         catch (Autodesk.AutoCAD.Runtime.Exception)
         {
