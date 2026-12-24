@@ -1138,7 +1138,10 @@ export async function projectChanges(name?: string, options: ChangesOptions = {}
 // Contract: intel_series (project-analyzer's analyzer/series.py). A series is the files on the drive of one kind whose
 // names are the same once dates, "rev N", "current", "copy" and the like are taken out; the latest is the one modified
 // last. The key below is drawing_history.series_key without the title block, so lookups match the analyzer's.
-const SERIES_REMOVE = /(?<![a-z0-9])(?:\d{8}|\d{6}|\d{2}[-_ ]\d{2}[-_ ]\d{2,4}|current|copy|backup|bak|(?<!^)old|(?<!^)new|test|void|draft|final|rev(?:ision)?[\s_.-]*(?:\d+|[a-z])?|v\d+|to)(?![a-z0-9])|\(\d+\)/gi;
+// Six digits are a date only when they read as one, MMDDYY or YYMMDD ("031226", "260312"): "Parcel 100200" and "Parcel
+// 100300" are two parcels, "330500 Pipe" and "334100 Pipe" two spec sections. YYMMDD stops at 2029 and neither takes
+// the year 00: "321216 Paving" and "033000 Concrete" are sections too.
+const SERIES_REMOVE = /(?<![a-z0-9])(?:\d{8}|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|[1-3]\d|9\d)|(?:0[1-9]|[12]\d|9\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|\d{2}[-_ ]\d{2}[-_ ]\d{2,4}|current|copy|backup|bak|(?<!^)old|(?<!^)new|test|void|draft|final|rev(?:ision)?[\s_.-]*(?:\d+|[a-z])?|v\d+|to)(?![a-z0-9])|\(\d+\)/gi;
 
 /** 'C-101 rev2 (2).dwg' -> 'c 101'; the analyzer's series key of a file name. */
 export function seriesKey(fileName: string): string {

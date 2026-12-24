@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Six digits in a file name are a date only when they read as one** (031226, 260312). "Parcel 100200" and "Parcel
+  100300", or "330500 Pipe" and "334100 Pipe", counted as versions of one drawing when looking for the latest. The same
+  rule as Project Analyzer and TBC MCP; a job's version list follows it once Project Analyzer has read the job again.
+- `project-db.sql` and the test fixture updated from project-analyzer: three indexes more, which a write adds to an
+  older database.
+
 ## v3.4.6 — 2026-12-23
 
 Fixes a freeze when switching sheets, and a rare lost job status. No new tools.

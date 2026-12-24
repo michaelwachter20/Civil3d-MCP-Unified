@@ -397,9 +397,9 @@ describe("shipped copies of the suite contract", () => {
   // (text files read with CRLF as LF). A new contract means new copies and new hashes here, on purpose.
   const COPIES = [
     { copy: join(import.meta.dirname, "..", "src", "tools", "project-db.sql"), original: "project-db.sql", text: true,
-      sha256: "44c31481779f67dc3187f4f66e3a81f48c40b1c1c0452505456550473a218abb" },
+      sha256: "1340168a2e1250d0ac3ca9aa4ab13b985a89fbfa4bbe2aea4820e3ee3028505b" },
     { copy: join(FIXTURES, "fixture.db"), original: "fixture.db", text: false,
-      sha256: "451ee3ea467c7bcdc5ebad3b0866ce0b6597ea5e102582a7831ae2e9cfbf8a0b" },
+      sha256: "f2c7bdbe47e8834bebc10814461498b9bd656b53ad9e2fdf33775c5742ebb16d" },
     { copy: join(FIXTURES, "fixture-practices.json"), original: "fixture-practices.json", text: true,
       sha256: "f2021ce1b963686cec2270567e8050e25bdb814c6cff76412c2f8338dbcdafa6" },
   ];

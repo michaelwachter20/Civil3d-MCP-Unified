@@ -89,6 +89,10 @@ describe("the latest version of a file, and civil3d_drawing open", () => {
     expect(seriesKey("Reverse curve.dwg")).toBe("reverse curve");
     expect(seriesKey("C-101 GRADING rev1.dwg")).toBe("c 101 grading");
     expect(seriesKey("all points 20250301 current (2).dwg")).toBe("all points");
+    // Six digits only when they are a date: parcels and spec sections aren't.
+    expect(["Parcel 100200.dwg", "Parcel 100300.dwg", "330500 Pipe.pdf", "321216 Paving.pdf", "033000 Concrete.pdf"].map(seriesKey))
+      .toEqual(["parcel 100200", "parcel 100300", "330500 pipe", "321216 paving", "033000 concrete"]);
+    expect(new Set(["Base 031226.dwg", "Base 260312.dwg", "Base_122598 rev2.dwg"].map(seriesKey))).toEqual(new Set(["base"]));
   });
 
   it("finds the latest version, its older ones and where it is on this PC", async () => {
