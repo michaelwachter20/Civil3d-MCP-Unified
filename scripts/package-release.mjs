@@ -96,8 +96,9 @@ async function scan(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) { await scan(full); continue; }
     const buf = await readFile(full);
-    // UTF-16 from both alignments: a .NET string can start at an odd byte.
-    const text = [buf.toString("latin1"), buf.toString("utf16le"), buf.subarray(1).toString("utf16le")].join("\n");
+    // UTF-16 from both alignments: a .NET string can start at an odd byte. Buffer.from copies the odd one to an even address:
+    // Node 24.20 on Windows corrupts its heap (exit 0xC0000374) decoding UTF-16 in place at an odd one.
+    const text = [buf.toString("latin1"), buf.toString("utf16le"), Buffer.from(buf.subarray(1)).toString("utf16le")].join("\n");
     if (forbidden.some((re) => re.test(text))) offenders.push(path.relative(stage, full));
   }
 }

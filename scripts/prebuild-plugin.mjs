@@ -34,8 +34,9 @@ const userName = os.userInfo().username;
 const forbidden = [new RegExp(`\\b${userName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"), /[A-Za-z]:[\\/]+Users[\\/]+(?!Public)/i];
 for (const file of files) {
   const buffer = await readFile(path.join(buildDir, file));
-  // UTF-16 from both alignments: a .NET string can start at an odd byte.
-  const text = [buffer.toString("latin1"), buffer.toString("utf16le"), buffer.subarray(1).toString("utf16le")].join("\n");
+  // UTF-16 from both alignments: a .NET string can start at an odd byte. Buffer.from copies the odd one to an even address:
+  // Node 24.20 on Windows corrupts its heap (exit 0xC0000374) decoding UTF-16 in place at an odd one.
+  const text = [buffer.toString("latin1"), buffer.toString("utf16le"), Buffer.from(buffer.subarray(1)).toString("utf16le")].join("\n");
   if (forbidden.some((pattern) => pattern.test(text))) throw new Error(`${file} contains a user name or user-profile path.`);
 }
 

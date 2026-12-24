@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v3.4.7 — 2026-12-24
+
+Finds the latest version of a drawing more reliably. No new tools; the plugin inside Civil 3D does the same as in 3.4.6.
 
 - **Six digits in a file name are a date only when they read as one** (031226, 260312). "Parcel 100200" and "Parcel
   100300", or "330500 Pipe" and "334100 Pipe", counted as versions of one drawing when looking for the latest. The same
