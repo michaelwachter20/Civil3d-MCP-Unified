@@ -1,11 +1,14 @@
-// Parses one Autodesk Offline Help page into a civil3d_help topic. Used by helpIndex.ts (and tests). Uses cheerio for
-// HTML and helpDiscovery.ts's path guard. Read-only: it reads pages and image headers inside the help root, never
+// Parses one Autodesk Offline Help page into a civil3d_help topic. Used by helpIndex.ts (and tests). Uses parse5 and
+// css-select for HTML and helpDiscovery.ts's path guard. Read-only: it reads pages and image headers inside the help root, never
 // runs the wrapped pages' JavaScript, and writes nothing. Details in the block below.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import * as cheerio from "cheerio";
-import type { AnyNode } from "domhandler";
+import { selectAll, selectOne } from "css-select";
+import { isTag, type AnyNode, type Document, type Element } from "domhandler";
+import { getChildren, nextElementSibling, removeElement, textContent } from "domutils";
+import { parse } from "parse5";
+import { adapter } from "parse5-htmlparser2-tree-adapter";
 import { assertPathInsideHelpRoot } from "./helpDiscovery.js";
 import type {
   HelpImageRef,
@@ -24,6 +27,34 @@ import type {
  * extractWrappedTopicHtml unpacks without running it. Every path read, pages and images alike, is checked to be
  * inside the help root (helpDiscovery.assertPathInsideHelpRoot).
  */
+
+/** The elements under `node` (not itself) matching a CSS selector, in page order. */
+function findAll(node: AnyNode, selector: string): Element[] {
+  return selectAll<AnyNode, Element>(selector, getChildren(node));
+}
+
+/** The first of findAll, or undefined. */
+function findFirst(node: AnyNode, selector: string): Element | undefined {
+  return selectOne<AnyNode, Element>(selector, getChildren(node)) ?? undefined;
+}
+
+/** The text of a node and everything in it ("" for undefined), whitespace collapsed. */
+function textOf(node: AnyNode | undefined): string {
+  return node ? cleanText(textContent(node)) : "";
+}
+
+/** True when the element has the class. */
+function hasClass(element: Element, name: string): boolean {
+  return (element.attribs.class ?? "").split(/\s+/).includes(name);
+}
+
+/** The element itself or its nearest ancestor that passes `test`, or undefined. */
+function closest(element: Element, test: (candidate: Element) => boolean): Element | undefined {
+  for (let node: AnyNode | null = element; node; node = node.parent) {
+    if (isTag(node) && test(node)) return node;
+  }
+  return undefined;
+}
 
 /** Pages whose body text is shorter than this (navigation stubs, empty shells) are skipped. */
 const EMPTY_BODY_MINIMUM = 80;
@@ -132,29 +163,27 @@ export function parseHelpTopic(
     : raw;
   if (!html) return undefined;
 
-  const $ = cheerio.load(html);
-  $("script, style, noscript, .footer-block, .footer-license-block").remove();
-  const title = cleanText($("h1").first().text() || $("title").first().text());
-  const contentRoot = $(".body_content, #body-content").first().length
-    ? $(".body_content, #body-content").first()
-    : $("body").first();
-  const plainBody = cleanText(contentRoot.text());
-  if (!title || plainBody.length < EMPTY_BODY_MINIMUM) return undefined;
+  const page = parse(html, { treeAdapter: adapter });
+  for (const node of findAll(page, "script, style, noscript, .footer-block, .footer-license-block")) removeElement(node);
+  const heading = findFirst(page, "h1");
+  const title = cleanText((heading ? textContent(heading) : "") || textOf(findFirst(page, "title")));
+  const contentRoot = findFirst(page, ".body_content, #body-content") ?? findFirst(page, "body");
+  const plainBody = textOf(contentRoot);
+  if (!contentRoot || !title || plainBody.length < EMPTY_BODY_MINIMUM) return undefined;
 
-  const topicId = meta($, "topicid") ?? guidFromPath(safePath) ?? stableHash(safePath, 20);
-  const version = configuredVersion ?? meta($, "release") ?? detectVersion(html) ?? "unknown";
-  const productCode = meta($, "product") ?? "CIV3D";
-  const headings = $("h1, h2, h3")
-    .toArray()
-    .map((node) => cleanText($(node).text()))
+  const topicId = meta(page, "topicid") ?? guidFromPath(safePath) ?? stableHash(safePath, 20);
+  const version = configuredVersion ?? meta(page, "release") ?? detectVersion(html) ?? "unknown";
+  const productCode = meta(page, "product") ?? "CIV3D";
+  const headings = findAll(page, "h1, h2, h3")
+    .map((node) => textOf(node))
     .filter(Boolean)
     .slice(0, 12);
-  const images = extractImages($, contentRoot, root, safePath, version);
-  const markdown = renderMarkdown($, contentRoot, images, safePath);
-  const summary = meta($, "description") ?? firstSentence(plainBody) ?? title;
+  const images = extractImages(contentRoot, root, safePath, version);
+  const markdown = renderMarkdown(contentRoot, images, safePath);
+  const summary = meta(page, "description") ?? firstSentence(plainBody) ?? title;
   const featureArea = inferFeatureArea(`${title}\n${headings.join("\n")}\n${plainBody}`);
-  const topicType = inferTopicType(meta($, "topic-type") ?? "", title, plainBody);
-  const relatedTopicIds = extractRelatedTopicIds($);
+  const topicType = inferTopicType(meta(page, "topic-type") ?? "", title, plainBody);
+  const relatedTopicIds = extractRelatedTopicIds(page);
   const tags = inferTags(`${title}\n${plainBody}`, featureArea, topicType);
   const contentHash = `sha256:${crypto.createHash("sha256").update(markdown).digest("hex")}`;
   const id = stableHash(`${version}:${topicId}`, 16);
@@ -233,39 +262,37 @@ function decodeJsStringLiteral(literal: string): string | undefined {
  * its dimensions. A caption is taken from a following "Figure ..." paragraph, else the alt text.
  */
 function extractImages(
-  $: cheerio.CheerioAPI,
-  rootElement: cheerio.Cheerio<AnyNode>,
+  rootElement: Element,
   helpRoot: string,
   sourcePath: string,
   version: string,
 ): HelpImageRef[] {
   const images = new Map<string, HelpImageRef>();
-  rootElement.find("img[src]").each((_, node) => {
-    const element = $(node);
-    const source = element.attr("src");
-    if (!source || /^(?:https?:|data:)/i.test(source)) return;
-    if (element.hasClass("adsk-glyph-arrow") || element.closest(".uifinderbtn").length > 0) return;
+  for (const element of findAll(rootElement, "img[src]")) {
+    const source = element.attribs.src;
+    if (!source || /^(?:https?:|data:)/i.test(source)) continue;
+    if (hasClass(element, "adsk-glyph-arrow") || closest(element, (node) => hasClass(node, "uifinderbtn"))) continue;
     const assetPath = path.resolve(path.dirname(sourcePath), source);
     const fileName = path.basename(assetPath).toLowerCase();
-    if (DECORATIVE_IMAGE_NAMES.has(fileName)) return;
+    if (DECORATIVE_IMAGE_NAMES.has(fileName)) continue;
 
     let safeAssetPath: string;
     try {
       safeAssetPath = assertPathInsideHelpRoot(helpRoot, assetPath);
     } catch {
-      return;
+      continue;
     }
-    if (!fs.existsSync(safeAssetPath) || !fs.statSync(safeAssetPath).isFile()) return;
+    if (!fs.existsSync(safeAssetPath) || !fs.statSync(safeAssetPath).isFile()) continue;
 
     const relativePath = path.relative(helpRoot, safeAssetPath).replace(/\\/g, "/");
     const id = stableHash(relativePath.toLowerCase(), 16);
-    if (images.has(id)) return;
+    if (images.has(id)) continue;
     const size = fs.statSync(safeAssetPath).size;
     const dimensions = readImageDimensions(safeAssetPath);
-    const alt = cleanText(element.attr("alt") || element.attr("title") || "");
-    const nearbyCaption = cleanText(
-      element.closest("p, div, td").next("p, div").first().text(),
-    );
+    const alt = cleanText(element.attribs.alt || element.attribs.title || "");
+    const block = closest(element, (node) => ["p", "div", "td"].includes(node.name));
+    const following = block && nextElementSibling(block);
+    const nearbyCaption = following && ["p", "div"].includes(following.name) ? textOf(following) : "";
     const caption = /^(?:figure|image|illustration)\b/i.test(nearbyCaption)
       ? nearbyCaption.slice(0, 240)
       : alt;
@@ -280,7 +307,7 @@ function extractImages(
       height: dimensions?.height,
       size,
     });
-  });
+  }
   return [...images.values()];
 }
 
@@ -289,83 +316,83 @@ function extractImages(
  * (no header separator) and images as links to their help-image URIs. Anything else is walked for its children.
  */
 function renderMarkdown(
-  $: cheerio.CheerioAPI,
-  rootElement: cheerio.Cheerio<AnyNode>,
+  rootElement: Element,
   images: HelpImageRef[],
   sourcePath: string,
 ): string {
   const imageByPath = new Map(images.map((image) => [path.normalize(image.path), image]));
   const lines: string[] = [];
-  rootElement.children().each((_, node) => renderNode($, node, lines, imageByPath, sourcePath));
+  for (const node of getChildren(rootElement)) renderNode(node, lines, imageByPath, sourcePath);
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Appends one element's Markdown lines to `lines` (recursing into elements it doesn't render itself). */
 function renderNode(
-  $: cheerio.CheerioAPI,
   node: AnyNode,
   lines: string[],
   imageByPath: Map<string, HelpImageRef>,
   sourcePath: string,
 ): void {
-  const element = $(node);
-  const tag = String((node as { tagName?: string }).tagName ?? "").toLowerCase();
-  if (!tag) return;
+  if (!isTag(node)) return;
+  const tag = node.name.toLowerCase();
+  const renderImages = (within: Element) => {
+    for (const image of findAll(within, "img[src]")) renderImage(image, lines, imageByPath, sourcePath);
+  };
 
   if (/^h[1-6]$/.test(tag)) {
-    const text = cleanText(element.text());
+    const text = textOf(node);
     if (text) lines.push(`${"#".repeat(Math.min(Number(tag.slice(1)), 6))} ${text}`, "");
     return;
   }
   if (tag === "p") {
-    const text = cleanText(element.clone().find("img").remove().end().text());
+    const text = textOf(node);
     if (text) lines.push(text, "");
-    element.find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+    renderImages(node);
     return;
   }
   if (tag === "ol" || tag === "ul") {
-    element.children("li").each((index, item) => {
-      const text = cleanText($(item).clone().find("img").remove().end().text());
+    const items = getChildren(node).filter(isTag).filter((child) => child.name === "li");
+    items.forEach((item, index) => {
+      const text = textOf(item);
       if (text) lines.push(`${tag === "ol" ? `${index + 1}.` : "-"} ${text}`);
-      $(item).find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+      renderImages(item);
     });
     lines.push("");
     return;
   }
   if (tag === "table") {
-    const rows = element.find("tr").toArray().map((row) =>
-      $(row).find("th, td").toArray().map((cell) => cleanText($(cell).text()))
+    const rows = findAll(node, "tr").map((row) =>
+      findAll(row, "th, td").map((cell) => textOf(cell))
     ).filter((row) => row.some(Boolean));
     for (const row of rows) lines.push(`| ${row.join(" | ")} |`);
     if (rows.length > 0) lines.push("");
-    element.find("img[src]").each((_, image) => renderImage($, image, lines, imageByPath, sourcePath));
+    renderImages(node);
     return;
   }
   if (tag === "img") {
-    renderImage($, node, lines, imageByPath, sourcePath);
+    renderImage(node, lines, imageByPath, sourcePath);
     return;
   }
   if (tag === "br") {
     lines.push("");
     return;
   }
-  element.children().each((_, child) => renderNode($, child, lines, imageByPath, sourcePath));
+  for (const child of getChildren(node)) renderNode(child, lines, imageByPath, sourcePath);
 }
 
 /** A Markdown image link for an <img> that extractImages accepted; other images are left out. */
 function renderImage(
-  $: cheerio.CheerioAPI,
-  node: AnyNode,
+  image: Element,
   lines: string[],
   imageByPath: Map<string, HelpImageRef>,
   sourcePath: string,
 ): void {
-  const source = $(node).attr("src");
+  const source = image.attribs.src;
   if (!source) return;
   const resolved = path.normalize(path.resolve(path.dirname(sourcePath), source));
-  const image = imageByPath.get(resolved);
-  if (!image) return;
-  lines.push(`![${image.caption || image.alt || "Civil 3D help image"}](${image.uri})`, "");
+  const accepted = imageByPath.get(resolved);
+  if (!accepted) return;
+  lines.push(`![${accepted.caption || accepted.alt || "Civil 3D help image"}](${accepted.uri})`, "");
 }
 
 /** Width and height from a PNG or GIF header (first 32 bytes only); undefined for other formats. */
@@ -397,8 +424,8 @@ function mimeTypeFor(filePath: string): string {
 }
 
 /** The content of <meta name="..."> with whitespace collapsed, or undefined when missing or empty. */
-function meta($: cheerio.CheerioAPI, name: string): string | undefined {
-  const value = $(`meta[name="${name}"]`).first().attr("content");
+function meta(page: Document, name: string): string | undefined {
+  const value = findFirst(page, `meta[name="${name}"]`)?.attribs.content;
   const cleaned = cleanText(value ?? "");
   return cleaned || undefined;
 }
@@ -484,12 +511,12 @@ function inferTags(text: string, featureArea: string, topicType: HelpTopicType):
 }
 
 /** The GUIDs of the help topics this page links to (at most 80), for "related topics". */
-function extractRelatedTopicIds($: cheerio.CheerioAPI): string[] {
+function extractRelatedTopicIds(page: Document): string[] {
   const ids = new Set<string>();
-  $("a[href]").each((_, node) => {
-    const guid = ($(node).attr("href") ?? "").match(/GUID-[A-F0-9-]+/i)?.[0];
+  for (const link of findAll(page, "a[href]")) {
+    const guid = (link.attribs.href ?? "").match(/GUID-[A-F0-9-]+/i)?.[0];
     if (guid) ids.add(guid.toUpperCase());
-  });
+  }
   return [...ids].slice(0, 80);
 }
 

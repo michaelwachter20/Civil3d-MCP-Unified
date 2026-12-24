@@ -9,6 +9,10 @@ Finds the latest version of a drawing more reliably. No new tools; the plugin in
   rule as Project Analyzer and TBC MCP; a job's version list follows it once Project Analyzer has read the job again.
 - `project-db.sql` and the test fixture updated from project-analyzer: three indexes more, which a write adds to an
   older database.
+- **Security:** `civil3d_help` reads the Autodesk help pages with `parse5` and `css-select` directly instead of through
+  `cheerio`, which has no release that works with the fixed `domutils` and `css-what` (GHSA-42h4-gpjh-8xhf,
+  GHSA-67qx-9g9r-35qr and others). It gives the same pages as before, and only ever read the help installed with
+  Civil 3D, so the risk was low.
 
 ## v3.4.6 — 2026-12-23
 
