@@ -100,15 +100,11 @@ const zip = path.join(releaseRoot, `civil3d-mcp-unified-${version}.zip`);
 const sums = path.join(releaseRoot, "SHA256SUMS.txt");
 if (!existsSync(zip)) fail(`${zip} was not produced.`);
 
-// 3. Release notes: this version's CHANGELOG section.
-const changelog = readFileSync(path.join(repositoryRoot, "CHANGELOG.md"), "utf8").replace(/\r\n/g, "\n");
-const start = changelog.search(new RegExp(`^## v?${version.replace(/\./g, "\\.")}\\b.*$`, "m"));
-if (start < 0) fail(`CHANGELOG.md has no "## v${version}" section.`);
-const next = changelog.indexOf("\n## ", start + 1);
-const section = changelog.slice(changelog.indexOf("\n", start) + 1, next < 0 ? undefined : next).trim();
-const notes = `${section}\n\n**Install:** download \`${path.basename(zip)}\`, unzip it, and follow \`INSTALL.md\`.\n`;
+// 3. Release notes, the same as the Release workflow's (scripts/release-notes.mjs).
+const notes = capture(process.execPath, [path.join(repositoryRoot, "scripts", "release-notes.mjs"), version]);
+if (!notes.ok) fail(notes.err);
 const notesFile = path.join(os.tmpdir(), `civil3d-mcp-release-notes-${version}.md`);
-writeFileSync(notesFile, notes, "utf8");
+writeFileSync(notesFile, `${notes.out}\n`, "utf8");
 
 // 4. Publish: gh creates the tag on GitHub at this commit.
 run(gh, [
