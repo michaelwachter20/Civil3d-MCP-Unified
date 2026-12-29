@@ -75,6 +75,20 @@ internal static class ScriptSymbolCheck
       "Feature.IsEditableFeature ends Civil 3D when the id is a profile's; use IsReferenceObject"),
   };
 
+  /// <summary>
+  /// Refused in every mode: calls that open Civil 3D's Duplicate Point Number window when a number is taken. The window
+  /// holds up every request until the user answers it, and after Cancel SetPointNumber returns as if it had worked
+  /// (seen live 2026-12-29). CogoPoint.PointNumber throws a plain "is existing" instead.
+  /// </summary>
+  private static readonly Rule[] OpensWindow =
+  {
+    new(CivilPoints, new[] { "SetPointNumber$" },
+      "set it on the point instead (Get<CogoPoint>(id, OpenMode.ForWrite).PointNumber = number), which gives an error when the number is taken; CivilDoc.CogoPoints.Contains(number) tells beforehand"),
+    new(CivilPoints, new[] { "ImportPoints$" },
+      "use civil3d_point action=import_file, whose ifNumberExists says what happens to a number already in use"),
+  };
+
+  private const string CivilPoints = "Autodesk.Civil.DatabaseServices.CogoPointCollection";
   private const string CivilFeature = "Autodesk.Civil.DatabaseServices.Feature";
   private const string CivilProfile = "Autodesk.Civil.DatabaseServices.Profile";
 
@@ -192,6 +206,7 @@ internal static class ScriptSymbolCheck
         RefusePluginInternals(definition, typeName, name);
         Refuse(Always, typeName, member, name, "is blocked because it can freeze Civil 3D");
         Refuse(HostCrash, typeName, member, name, "is blocked because it can close Civil 3D");
+        Refuse(OpensWindow, typeName, member, name, "is blocked because it opens the Duplicate Point Number window when a number is already in use");
         RefuseHostCrash(typeName, member, name, model, mode);
         RefuseRawTabSwitch(typeName, member, name);
         // x.GetType().Name only reads a type's name, but the compiler resolves Name to reflection's MemberInfo, so the

@@ -34,6 +34,8 @@ internal static class ScriptCrashChecks
       public class Subassembly : Entity { public Point[] Points => null; }
       public class SampleLine : Entity { public bool LockToStation { get; set; } public string Description { get; set; } }
       public static class QTOUtility { public static bool GenerateXMLReport() => true; }
+      public class CogoPoint : Entity { public uint PointNumber { get; set; } }
+      public class CogoPointCollection { public int SetPointNumber(int id, uint number) => id; public static uint ImportPoints(string file) => 0; public bool Contains(uint number) => true; }
       public class Triangle { }
       public class TinSurfaceTriangleCollection : System.Collections.Generic.IEnumerable<Triangle>
       {
@@ -75,6 +77,12 @@ internal static class ScriptCrashChecks
     Allowed("Profile p = null; var x = p.IsReferenceObject;", ScriptMode.Read);
     Refused("var x = Feature.IsEditableFeature(1);", ScriptMode.Write, "IsReferenceObject");
     Refused("QTOUtility.GenerateXMLReport();", ScriptMode.Write, "civil3d_quantity_takeoff");
+
+    // These open the Duplicate Point Number window when a number is taken; the point's own PointNumber gives an error.
+    Refused("CogoPointCollection c = null; c.SetPointNumber(1, 5);", ScriptMode.Write, "PointNumber = number");
+    Refused("System.Func<int, uint, int> f = new CogoPointCollection().SetPointNumber; f(1, 5);", ScriptMode.Write, "Duplicate Point Number");
+    Refused("CogoPointCollection.ImportPoints(\"a.txt\");", ScriptMode.Write, "import_file");
+    Allowed("CogoPointCollection c = null; var p = (CogoPoint)t.GetObject(1, OpenMode.ForWrite); if (!c.Contains(5)) p.PointNumber = 5;", ScriptMode.Write);
 
     // Needs the owner open for write: never in a query, in a write or preview only when the script opens for write.
     const string hidden = "var s = (Subassembly)t.GetObject(1, OpenMode.{0}); var x = s.Points[0].IsHidden;";
