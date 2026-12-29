@@ -239,6 +239,7 @@ return rows;
 // measure in a transaction that is taken back, with the locked layers unlocked for just that long.
 var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
 void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
+bool Locked(ObjectId id) => lockedLayers.Contains(Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id).LayerId);   // measured like any other, never moved
 var dryRun = Args.GetBool("dryRun", true); int from = Args.GetInt("fromTab"), to = Args.GetInt("toTab"); var vpLayer = Args.GetString("viewportLayer"); double gap = Args.GetDouble("margin", 1.5);
 var pairTexts = Args.Has("pairTexts") ? Args.GetStringList("pairTexts").ToList() : new List<string>(); if (pairTexts.Count != 0 && (pairTexts.Count != 2 || !Args.Has("offsets"))) throw new InvalidOperationException("Give both texts of the leader pair in pairTexts, and their offsets.");
 var offs = pairTexts.Count > 0 ? Args.Get<List<List<double>>>("offsets") : null; double ptH = 0, ptX = 0;
@@ -294,7 +295,7 @@ double styleH = 0.0016667, styleX = 0.0020833;
   var onSheet = Enumerable.Range(0, it.Count).Where(i => it[i].kind == "label" && Math.Abs(it[i].anchor.X - v.ViewCenter.X) <= hw && Math.Abs(it[i].anchor.Y - v.ViewCenter.Y) <= hh).ToList();
   var stds = Standards(lay.TabOrder);
   var only = new HashSet<string>(Args.GetStringList("labelHandles"));
-  foreach (var i in onSheet) { if (!only.Contains(it[i].name.Substring(6))) continue; var cur = it[i].loc - it[i].anchor; if (stds.Count == 0 || stds.Any(c => (c.c - cur).Length < 6)) continue;
+  foreach (var i in onSheet) { if (!only.Contains(it[i].name.Substring(6))) continue; if (Locked(it[i].id)) { rows.Add($"sheet {lay.LayoutName}: {it[i].name} is on a locked layer - left"); continue; } var cur = it[i].loc - it[i].anchor; if (stds.Count == 0 || stds.Any(c => (c.c - cur).Length < 6)) continue;
     var order = stds.OrderBy(c => Math.Sign(c.c.Y) == Math.Sign(cur.Y) ? 0 : 1).ThenByDescending(c => c.n).Select(c => c.c).ToList();
     foreach (var tg in order) { var d = (it[i].anchor + tg) - it[i].loc; var nl = new List<(Point2d, Point2d)> { (it[i].anchor, it[i].loc + d) };
       if (Clash(i, it[i].x0 + d.X, it[i].y0 + d.Y, it[i].x1 + d.X, it[i].y1 + d.Y, nl, new HashSet<int>())) continue;
@@ -307,6 +308,7 @@ double styleH = 0.0016667, styleX = 0.0020833;
   var skipTabs = Args.Has("skipLeaderTabs") ? Args.Get<List<int>>("skipLeaderTabs") : new List<int>();
   if (pairTexts.Count == 0) { } // no leader pair asked for
   else if (skipTabs.Contains(lay.TabOrder)) rows.Add($"sheet {lay.LayoutName}: leader pair kept (already uniform)");
+  else if (pair.Any(i => i >= 0 && Locked(it[i].id))) rows.Add($"sheet {lay.LayoutName}: leader pair is on a locked layer - left");
   else if (pair.All(i => i >= 0)) {
     // the line direction at each tip: nearest visible curve/alignment tangent (sheet coords)
     Vector2d Dir(Point2d tip) { var w = new Point3d(tip.X, tip.Y, 0).TransformBy(mi); Vector3d best = Vector3d.XAxis; double bd = 1.0;

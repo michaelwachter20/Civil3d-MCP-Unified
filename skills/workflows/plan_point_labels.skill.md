@@ -142,6 +142,7 @@ sheet, see `declutter_point_labels`.
 // measure in a transaction that is taken back, with the locked layers unlocked for just that long.
 var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
 void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
+bool Locked(ObjectId id) => lockedLayers.Contains(Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id).LayerId);   // measured like any other, never moved
 if (!Document.Name.EndsWith(Args.GetString("drawing"), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Active drawing is " + Document.Name);
 var vps = Args.GetStringList("viewports").Select(h => Get<Viewport>(FromHandle(h))).ToList();
 var vp = vps[0];
@@ -184,6 +185,7 @@ foreach (ObjectId id in CivilDoc.CogoPoints) {
   double s = 0, o = 0; try { al.StationOffset(p.Easting, p.Northing, ref s, ref o); } catch { }
   var m = System.Text.RegularExpressions.Regex.Match(p.Layer, @"(\d{4}) (\d{2}) (\d{2})");
   var code = (p.RawDescription ?? "").Split('/')[0].Trim().ToUpperInvariant();
+  if (Locked(id)) keep.Add(p.PointNumber);   // on a locked layer: stays where it is
   shown.Add(new Pt { Id = id, Num = p.PointNumber, Type = grp, P = q, S = s, O = o, Desc = p.RawDescription, Date = m.Success ? m.Value : "",
     Role = code.StartsWith("GRID") ? "MID" : code.StartsWith("PERI") ? "PERI" : code, W = p.Location });
 }
@@ -407,7 +409,7 @@ int CalloutHits(G c, Point2d arrow) {
   }
   return n;
 }
-foreach (var cg in geo.Where(g => g.Ml != ObjectId.Null).ToList()) {
+foreach (var cg in geo.Where(g => g.Ml != ObjectId.Null && !Locked(g.Ml)).ToList()) {
   var ml = Get<MLeader>(cg.Ml); var arrow = S(ml.GetFirstVertex(0));
   if (CalloutHits(cg, arrow) == 0) continue;
   var p0 = ml.TextLocation; var s0 = S(p0); (double cost, Vector3d v)? best = null;

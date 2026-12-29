@@ -50,6 +50,16 @@ describe("label measuring in skills", () => {
     }
     expect(measuring).toBeGreaterThanOrEqual(6);
   });
+
+  it("never picks a label on a locked layer to move", () => {
+    // Measuring now sees those labels; opening one for writing fails and takes the whole run back.
+    const skill = (name: string) => readFileSync(join(root, "skills/workflows", `${name}.skill.md`), "utf8");
+    expect(skill("clear_annotation_clashes")).toContain("if (Locked(it[i].id)) {");
+    expect(skill("clear_annotation_clashes")).toContain("pair.Any(i => i >= 0 && Locked(it[i].id))");
+    expect(skill("declutter_point_labels")).toContain("Fixed = Locked(id) ||");
+    expect(skill("plan_point_labels")).toContain("if (Locked(id)) keep.Add(p.PointNumber);");
+    expect(skill("plan_point_labels")).toContain("!Locked(g.Ml)");
+  });
 });
 
 describe("a catchment cut short by its search distance", () => {

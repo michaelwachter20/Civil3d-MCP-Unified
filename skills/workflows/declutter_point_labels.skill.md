@@ -175,6 +175,7 @@ Debug arguments: `audit: ["*"]` lists every label that conflicts as it sits now 
 // measure in a transaction that is taken back, with the locked layers unlocked for just that long.
 var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
 void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
+bool Locked(ObjectId id) => lockedLayers.Contains(Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id).LayerId);   // measured like any other, never moved
 var primary = Args.GetString("primary");                // display group whose labels are placed first
 var redoAiPlacement = Args.GetBool("redoAiPlacement", false);
 // Point numbers a previous run added to the hide group; they are taken out first and considered again.
@@ -269,11 +270,12 @@ foreach (ObjectId id in CivilDoc.CogoPoints) {
   if (ls.IsNull) continue;
   if (LabelInvisible(ls)) { skippedInvisible++; continue; }
   var m = System.Text.RegularExpressions.Regex.Match(p.Layer, @"(\d{4}) (\d{2}) (\d{2})");
+  if (Locked(id)) keepLabels.Add(p.PointNumber);   // on a locked layer: stays where it is
   var lbl = new Lbl {
     Id = id, Num = p.PointNumber, Type = grp ?? "(own)", P = d, W = TextW(p.Elevation), Z = p.Location.Z,
     Date = m.Success ? new DateTime(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : DateTime.MinValue,
     // Dragged labels are the user's (kept) unless redoAiPlacement is set: then only labels in keepLabels stay put.
-    Fixed = p.IsLabelDragged && (!redoAiPlacement || keepLabels.Contains(p.PointNumber)), Active = true,
+    Fixed = Locked(id) || p.IsLabelDragged && (!redoAiPlacement || keepLabels.Contains(p.PointNumber)), Active = true,
   };
   // Description code: first token when it is a feature code (e.g. TOP/XYZ -> TOP), otherwise empty.
   var firstToken = (p.RawDescription ?? "").Split('/')[0].Trim().ToUpperInvariant();

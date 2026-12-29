@@ -60,7 +60,7 @@ both parts.
 - **Adding points or a breakline no longer replaces the surface's own description.** A breakline's description goes on the
   breakline; added points have none in Civil 3D, and the answer says so.
 - **Four built-in skills that measure labels no longer leave hidden blocks in the drawing** (about four per label measured),
-  and they no longer miss labels on locked layers. **A saved script that explodes labels to measure them needs the same
+  and they no longer miss labels on locked layers: those are kept clear of but never moved. **A saved script that explodes labels to measure them needs the same
   change:** explode inside a transaction that is rolled back.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
