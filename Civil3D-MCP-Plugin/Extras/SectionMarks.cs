@@ -1,14 +1,14 @@
 // SectionMarks.cs - COGO points, feature lines and survey figures shown in section views. Civil 3D keeps these inside the
 // object itself: there is no SectionProjection to list or erase, as there is for points, blocks and 3D polylines (seen live
 // on 2027). So their marks are found by what the object draws inside a section view, and taken away with Civil 3D's own
-// Remove from Section View, picking a spot computed on the mark where nothing else is. The object is never opened for write.
+// Remove from Section View, at a spot computed on the mark (MarkPicker). The object is never opened for write.
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
 using Autodesk.Civil;
 using Autodesk.Civil.DatabaseServices;
-using App = Autodesk.AutoCAD.ApplicationServices.Application;
 using CogoPoint = Autodesk.Civil.DatabaseServices.CogoPoint;
 using DBObject = Autodesk.AutoCAD.DatabaseServices.DBObject;
 using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;
@@ -21,8 +21,7 @@ internal sealed record SectionMark(ObjectId Source, ObjectId View, Extents3d Box
 internal static class SectionMarks
 {
   private const string RemoveCommand = "_.AECCREMOVEFROMSECTIONVIEW";
-  /// <summary>Where on each line of a mark to try a pick. Not the middle: a mark sits on the section's own line there.</summary>
-  private static readonly double[] Along = { 0.25, 0.75, 0.12, 0.88, 0.35, 0.65 };
+  private static readonly RXClass ProjectionClass = RXObject.GetClass(typeof(SectionProjection));
 
   /// <summary>Whether Civil 3D keeps this object's marks inside the object itself.</summary>
   public static bool KeepsItsOwn(DBObject entity) => entity is CogoPoint or FeatureLine or SurveyFigure;
@@ -56,17 +55,17 @@ internal static class SectionMarks
     foreach (var source in sources)
     {
       if (HostApplicationServices.Current.UserBreak()) throw new OperationCanceledException();
-      foreach (var piece in Pieces((Entity)rolledBack.GetObject(source, OpenMode.ForRead)))
+      foreach (var piece in MarkPicker.Pieces((Entity)rolledBack.GetObject(source, OpenMode.ForRead)))
       {
         using (piece)
         {
           if (piece.Bounds is not { } box) continue;
-          var middle = Middle(box);
+          var middle = MarkPicker.Middle(box);
           foreach (var (view, frame) in frames)
           {
             if (!frame.Contains(new P2(middle.X, middle.Y)) || IsShown(document.Database, view, source) == false) continue;
             var spots = new List<Point3d>();
-            AddSpots(piece, spots, 0);
+            MarkPicker.AddSpots(piece, spots);
             marks.Add(new SectionMark(source, view, box, spots));
           }
         }
@@ -82,64 +81,28 @@ internal static class SectionMarks
   {
     var left = new List<SectionMark>();
     if (marks.Count == 0) return left;
-    var editor = document.Editor;
-    using var before = editor.GetCurrentView();
-    try
+    MarkPicker.KeepView(document.Editor, () =>
     {
       foreach (var mark in marks)
       {
         // Marks drawn on top of each other can come out when all of them are to go.
-        if (!Remove(document, mark, marks.Where(other => other.View == mark.View).Select(other => other.Source).ToHashSet())) left.Add(mark);
+        var wanted = marks.Where(other => other.View == mark.View).Select(other => other.Source).ToHashSet();
+        var size = Math.Max(mark.Box.MaxPoint.X - mark.Box.MinPoint.X, mark.Box.MaxPoint.Y - mark.Box.MinPoint.Y) * 1.6;
+        bool Gone() => IsShown(document.Database, mark.View, mark.Source) != true;
+        if (IsShown(document.Database, mark.View, mark.Source) == false) continue; // gone with a pick for one under it
+        if (!MarkPicker.Run(document, RemoveCommand, size, mark.Spots, one => Judge(one, wanted), Gone)) left.Add(mark);
       }
-    }
-    finally
-    {
-      editor.SetCurrentView(before);
-    }
-
+    });
     return left;
-  }
-
-  private static bool Remove(Document document, SectionMark mark, HashSet<ObjectId> wanted)
-  {
-    if (IsShown(document.Database, mark.View, mark.Source) == false) return true; // gone with a pick for one under it
-    var editor = document.Editor;
-    var size = Math.Max(mark.Box.MaxPoint.X - mark.Box.MinPoint.X, mark.Box.MaxPoint.Y - mark.Box.MinPoint.Y);
-    using var view = editor.GetCurrentView();
-    var shape = view.Width / view.Height;
-    view.CenterPoint = LabelCheckWindow.ToView(view, Middle(mark.Box));
-    view.Height = Math.Max(size, 1e-3) * 1.6 / Math.Min(1, shape);
-    view.Width = view.Height * shape;
-    editor.SetCurrentView(view);
-    editor.UpdateScreen();
-
-    // A little more than what a pick covers.
-    var screen = (Point2d)App.GetSystemVariable("SCREENSIZE");
-    var half = (Convert.ToInt32(App.GetSystemVariable("PICKBOX")) + 2) * view.Height / Math.Max(screen.Y, 1);
-    var toUser = editor.CurrentUserCoordinateSystem.Inverse();
-    var tries = 0;
-    foreach (var spot in mark.Spots)
-    {
-      var at = spot.TransformBy(toUser);
-      if (!HitsOnly(editor, at, half, wanted)) continue;
-      editor.Command(RemoveCommand, at);
-      if (IsShown(document.Database, mark.View, mark.Source) != true) return true;
-      if (++tries == 6) break;
-    }
-
-    return false;
-  }
-
-  /// <summary>Whether a pick there hits marks that are to go and nothing else, so it can't take another object's away.</summary>
-  private static bool HitsOnly(Editor editor, Point3d at, double half, HashSet<ObjectId> wanted)
-  {
-    var there = editor.SelectCrossingWindow(new Point3d(at.X - half, at.Y - half, at.Z), new Point3d(at.X + half, at.Y + half, at.Z));
-    return there.Status == PromptStatus.OK && there.Value.Count > 0 && there.Value.Cast<SelectedObject>().All(one => wanted.Contains(one.ObjectId) && IsMark(one));
   }
 
   /// <summary>Whether a selected object was picked by its mark in a section view, not in plan.</summary>
   public static bool IsMark(SelectedObject selected) =>
     selected.GraphicsSystemMarkerPtr != IntPtr.Zero && ProjectionUtil.IsSectionProjectionObject(selected.ObjectId, selected.GraphicsSystemMarkerPtr);
+
+  /// <summary>For MarkPicker: a mark that is to go, one that isn't, or neither (the view, its section lines).</summary>
+  private static bool? Judge(SelectedObject one, HashSet<ObjectId> wanted) =>
+    IsMark(one) ? wanted.Contains(one.ObjectId) : one.ObjectId.ObjectClass.IsDerivedFrom(ProjectionClass) ? false : null;
 
   /// <summary>The part of the drawing a section view takes up, with some room above and below its grid.</summary>
   private static Box2 Frame(SectionView view)
@@ -150,51 +113,4 @@ internal static class SectionMarks
     var room = Math.Abs(top - bottom) * 0.1;
     return Box2.Of(new[] { new P2(left - 1e-6, bottom - room), new P2(right + 1e-6, top + room) });
   }
-
-  private static List<Entity> Pieces(Entity entity)
-  {
-    var pieces = new DBObjectCollection();
-    try
-    {
-      entity.Explode(pieces);
-    }
-    catch (Autodesk.AutoCAD.Runtime.Exception)
-    {
-      // Nothing drawn, or something that can't be taken apart: then it has no pieces to look at.
-    }
-
-    var entities = new List<Entity>();
-    foreach (DBObject piece in pieces)
-    {
-      if (piece is Entity drawn) entities.Add(drawn);
-      else piece.Dispose();
-    }
-
-    return entities;
-  }
-
-  private static void AddSpots(Entity piece, List<Point3d> spots, int depth)
-  {
-    switch (piece)
-    {
-      case BlockReference when depth < 3:
-        foreach (var inner in Pieces(piece))
-        {
-          using (inner) AddSpots(inner, spots, depth + 1);
-        }
-
-        break;
-      case Autodesk.AutoCAD.DatabaseServices.Curve curve:
-        foreach (var part in Along) spots.Add(curve.GetPointAtParameter(curve.StartParam + (curve.EndParam - curve.StartParam) * part));
-        break;
-      case DBPoint point:
-        spots.Add(point.Position);
-        break;
-      default:
-        if (piece.Bounds is { } box) spots.Add(Middle(box));
-        break;
-    }
-  }
-
-  private static Point3d Middle(Extents3d box) => box.MinPoint + (box.MaxPoint - box.MinPoint) / 2;
 }

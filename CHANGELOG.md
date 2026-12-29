@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- **Objects in profile views without the clicking** (Civil 3D Extras, new Profiles panel). **Add Objects** shows points,
+  blocks, 3D polylines, feature lines, survey figures and solids in every profile view whose alignment they are near, from
+  one selection. **Remove Objects** takes them out of one view or of all of them, and **Object Labels** adds, restyles or
+  removes their labels.
+
+**Fixed**
+
+- **Adding objects to section views no longer stops at a question.** An object above or below a view made Civil 3D open
+  "Projected/Crossing Objects Outside of View Limits" and wait. Such objects are now left out, and the command says how
+  many.
+
 ## v3.5.0 — 2026-12-29
 
 Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`

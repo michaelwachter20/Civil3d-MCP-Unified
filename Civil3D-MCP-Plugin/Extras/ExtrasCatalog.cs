@@ -18,6 +18,9 @@ internal enum ExtrasIcon
   SectionAdd,
   SectionRemove,
   SectionLabels,
+  ProfileAdd,
+  ProfileRemove,
+  ProfileLabels,
   Attach,
   Unattached,
 }
@@ -60,6 +63,17 @@ internal static class ExtrasCatalog
       "Adds, restyles or removes the labels of added objects in section views, also for objects off the sample line, which " +
       "Civil 3D doesn't label by itself.",
       ExtrasIcon.SectionLabels),
+    new ExtrasTool("Profiles", "Add\nObjects", "C3DPROFILEADD",
+      "Shows points, blocks, 3D polylines, feature lines, survey figures and solids in profile views. Select them once: each " +
+      "goes into every profile view whose alignment it is near, with no window to answer per view.",
+      ExtrasIcon.ProfileAdd),
+    new ExtrasTool("Profiles", "Remove\nObjects", "C3DPROFILEREMOVE",
+      "Takes added objects out of profile views, with their labels. Select them in a view, select the object itself in plan to " +
+      "remove it from every view, or select whole views. The objects themselves stay in the drawing.",
+      ExtrasIcon.ProfileRemove),
+    new ExtrasTool("Profiles", "Object\nLabels", "C3DPROFILELABELS",
+      "Adds, restyles or removes the labels of added objects in profile views, for many objects at once.",
+      ExtrasIcon.ProfileLabels),
     new ExtrasTool("Dimensions", "Attach\nDimensions", "C3DDIMATTACH",
       "Attaches dimensions to the lines and polylines they sit on, so they follow when those change. Only where a dimension is " +
       "exactly on an end or corner already; the rest are listed, never guessed. What a dimension measures doesn't change.",

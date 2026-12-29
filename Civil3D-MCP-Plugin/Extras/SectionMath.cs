@@ -2,7 +2,7 @@
 // so the .NET harness tests it (tests/FileBoundaryHarness/SectionMathChecks.cs).
 namespace Civil3DMcpPlugin.Extras;
 
-/// <summary>Plane geometry for Add Objects (SectionObjects).</summary>
+/// <summary>Plane geometry for objects in section and profile views (SectionObjects, ProfileMarks).</summary>
 internal static class SectionMath
 {
   /// <summary>
@@ -38,5 +38,16 @@ internal static class SectionMath
       run += length;
     }
     return best;
+  }
+
+  /// <summary>Spots over a box from edge to edge, level, upright and across both ways, to find something drawn in it.</summary>
+  public static IEnumerable<P2> Sweep(Box2 box)
+  {
+    const int Steps = 20;
+    for (var i = 0; i <= Steps; i++)
+    {
+      var t = i / (double)Steps;
+      foreach (var (x, y) in new[] { (t, 0.5), (0.5, t), (t, t), (t, 1 - t) }) yield return new P2(box.MinX + (box.MaxX - box.MinX) * x, box.MinY + (box.MaxY - box.MinY) * y);
+    }
   }
 }

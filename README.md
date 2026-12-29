@@ -139,6 +139,9 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 | **Add Objects** | `C3DSECTIONADD` | Shows points, blocks, 3D polylines, feature lines, survey figures and solids in every section view they belong in. Select them once; there is no window to answer per view |
 | **Remove Objects** | `C3DSECTIONREMOVE` | Takes them out again, with their labels. Select them in a view, or the object itself in plan to remove it from every view |
 | **Object Labels** | `C3DSECTIONLABELS` | Adds, restyles or removes their labels, also for objects off the sample line, which Civil 3D doesn't label |
+| **Add Objects** (Profiles) | `C3DPROFILEADD` | The same for profile views: each object goes into every profile view whose alignment it is near |
+| **Remove Objects** (Profiles) | `C3DPROFILEREMOVE` | Takes them out of one profile view, or of every one when you select the object itself in plan |
+| **Object Labels** (Profiles) | `C3DPROFILELABELS` | Adds, restyles or removes their labels in profile views |
 | **Attach Dimensions** | `C3DDIMATTACH` | Attaches dimensions to the lines and polylines they sit on, so they follow when those change |
 | **Check Dimensions** | `C3DDIMCHECK` | Finds and selects the dimensions that aren't attached to anything. Changes nothing |
 | **What's in Here** | `C3DEXTRAS` | The list of tools |
@@ -156,7 +159,13 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 distance you give, and inside the view's offsets; a line goes in where it crosses the sample line. What a view already shows
 isn't added twice. Removing takes only the mark out of the view: the object itself stays where it is, a COGO point included.
 A COGO point or feature line on a locked layer can't be added; Civil 3D doesn't allow it. For COGO points and feature lines
-the screen jumps to each mark for a moment while it is removed, then back.
+the screen jumps to each mark for a moment while it is removed, then back. An object above or below the view's elevations is
+left out, and the command says how many.
+
+**Profiles.** An object goes into a profile view when any part of it is within the distance you give of the view's alignment
+and inside the view's stations and elevations. The rest works as for section views. Taking an object out of one profile view
+leaves it in the others; the screen jumps to the mark for a moment then too, and also while COGO points and feature lines are
+labeled.
 
 **Dimensions.** Linear, aligned and ordinate dimensions can be attached to lines and polylines in the same space. A
 dimension is attached only when its points are exactly on an end or corner already, so what it measures doesn't change;

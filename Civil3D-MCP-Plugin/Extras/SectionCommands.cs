@@ -24,69 +24,34 @@ public sealed partial class ExtrasCommands
     if (!InModel(document)) return;
     if (Select(editor, "Select the points, blocks, 3D polylines, feature lines, survey figures or solids to show in section views") is not { Count: > 0 } picked) return;
     if (Select(editor, "Select section views, or press Enter for all of them") is not { } chosen) return;
-    var ask = new PromptDistanceOptions("\nHow far from a sample line may a point or block be")
-    {
-      DefaultValue = _reach, UseDefaultValue = true, AllowNegative = false, AllowZero = true, Only2d = true,
-    };
-    var answer = editor.GetDistance(ask);
-    if (answer.Status != PromptStatus.OK) return;
-    _reach = answer.Value;
+    if (!AskReach(editor, "How far from a sample line may a point or block be", ref _reach)) return;
 
     List<ObjectId> objects;
     List<ObjectId> views;
     List<ViewPlan> plans;
-    int lockedPoints;
+    int outside;
     using (var transaction = document.TransactionManager.StartTransaction())
     {
-      objects = picked.Where(id => SectionObjects.CanAdd((Entity)transaction.GetObject(id, OpenMode.ForRead))).ToList();
-      // Civil 3D writes these objects' marks into the object itself, which a locked layer doesn't allow (seen live).
-      lockedPoints = objects.RemoveAll(id => transaction.GetObject(id, OpenMode.ForRead) is Entity entity && SectionMarks.KeepsItsOwn(entity) && SectionObjects.OnLockedLayer(transaction, entity));
+      objects = Addable(editor, transaction, picked, "section view");
       views = SectionObjects.Views(document.Database, transaction, chosen.Count > 0 ? chosen : null);
-      plans = SectionObjects.Plan(transaction, views, objects, _reach);
+      plans = SectionObjects.Plan(transaction, views, objects, _reach, out outside);
       transaction.Commit();
     }
 
-    if (lockedPoints > 0) editor.WriteMessage($"\n{Count(lockedPoints, "selected object")} will be left out: Civil 3D can't show a COGO point, feature line or survey figure that is on a locked layer.");
-    if (picked.Count > objects.Count + lockedPoints) editor.WriteMessage($"\n{Count(picked.Count - objects.Count - lockedPoints, "selected object")} can't be shown in a section view and will be left out.");
     if (views.Count == 0)
     {
       editor.WriteMessage(chosen.Count > 0 ? "\nNo section view was selected." : "\nThis drawing has no section views.");
       return;
     }
 
+    SayOutside(editor, outside, "section view");
     if (plans.Count == 0)
     {
       editor.WriteMessage($"\nNothing to add: none of them is within {_reach:0.##} of a sample line and inside its section view, or they are shown there already.");
       return;
     }
 
-    int added = 0, done = 0;
-    var short_ = new List<string>();
-    var stopped = false;
-    using (var progress = new ProgressMeter())
-    {
-      progress.Start("Adding objects to section views (Esc stops)...");
-      progress.SetLimit(plans.Count);
-      foreach (var plan in plans)
-      {
-        if (HostApplicationServices.Current.UserBreak())
-        {
-          stopped = true;
-          break;
-        }
-
-        var gained = SectionObjects.Add(document, plan);
-        added += gained;
-        done++;
-        if (gained < plan.Objects.Length) short_.Add($"{plan.Name}: {gained} of {plan.Objects.Length}");
-        progress.MeterProgress();
-      }
-
-      progress.Stop();
-    }
-
-    editor.WriteMessage($"\nAdded {Count(added, "object")} in {Count(done, "section view")}{(stopped ? $"; stopped before the other {plans.Count - done}" : string.Empty)}.");
-    Say(editor, "Civil 3D didn't add everything here:", short_);
+    AddAll(document, plans, plan => SectionObjects.Add(document, plan), "section view");
   });
 
   /// <summary>C3DSECTIONREMOVE: takes objects out of section views; the objects themselves stay.</summary>
@@ -95,7 +60,7 @@ public sealed partial class ExtrasCommands
   {
     var editor = document.Editor;
     if (!InModel(document)) return;
-    if (SelectMarks(editor, "Select objects in section views to remove, the same objects in plan to remove them from every view, or section views to empty") is not { Objects.Count: > 0 } picked) return;
+    if (SelectMarks(editor, "Select objects in section views to remove, the same objects in plan to remove them from every view, or section views to empty", SectionMarks.IsMark) is not { Objects.Count: > 0 } picked) return;
     int removed, locked;
     List<SectionMark> marks;
     using (var transaction = document.TransactionManager.StartTransaction())
@@ -125,12 +90,8 @@ public sealed partial class ExtrasCommands
   {
     var editor = document.Editor;
     if (!InModel(document)) return;
-    var ask = new PromptKeywordOptions("\nLabels of objects in section views") { AllowNone = true };
-    foreach (var word in new[] { "Add", "Style", "Remove" }) ask.Keywords.Add(word);
-    ask.Keywords.Default = "Add";
-    var what = editor.GetKeywords(ask);
-    if (what.Status is not (PromptStatus.OK or PromptStatus.None)) return;
-    if (SelectMarks(editor, "Select the objects in the views, the same objects in plan, or section views; Enter for every section view") is not { } picked) return;
+    if (AskLabelWork(editor, "Labels of objects in section views") is not { } what) return;
+    if (SelectMarks(editor, "Select the objects in the views, the same objects in plan, or section views; Enter for every section view", SectionMarks.IsMark) is not { } picked) return;
 
     using var transaction = document.TransactionManager.StartTransaction();
     var shown = picked.Objects.Count > 0
@@ -142,7 +103,7 @@ public sealed partial class ExtrasCommands
       return;
     }
 
-    if (what.StringResult == "Remove")
+    if (what == "Remove")
     {
       if (picked.Objects.Count == 0 && !Yes(editor, "Remove the labels of all added objects in every section view")) return;
       var (removed, locked) = SectionObjects.RemoveLabels(transaction, shown);
@@ -152,8 +113,8 @@ public sealed partial class ExtrasCommands
       return;
     }
 
-    if (AskStyle(editor, SectionObjects.LabelStyles(document.Database, transaction)) is not { } style) return;
-    if (what.StringResult == "Style")
+    if (AskStyle(editor, SectionObjects.LabelStyles(document.Database, transaction), "Section View") is not { } style) return;
+    if (what == "Style")
     {
       var (changed, others, locked) = SectionObjects.RestyleLabels(transaction, shown, style);
       transaction.Commit();
@@ -165,8 +126,7 @@ public sealed partial class ExtrasCommands
 
     var result = SectionObjects.AddLabels(transaction, shown, style);
     transaction.Commit();
-    editor.WriteMessage($"\nAdded {Count(result.Added, "label")}.{(result.Had > 0 ? $" {Count(result.Had, "object")} already had one." : string.Empty)}");
-    if (result.Failed > 0) editor.WriteMessage($"\nCivil 3D wouldn't label {Count(result.Failed, "object")}.");
+    SayAdded(editor, result);
   });
 
   /// <summary>Selected objects, and for those picked by their mark in a section view, where: a COGO point's mark selects the
@@ -174,7 +134,7 @@ public sealed partial class ExtrasCommands
   private sealed record Picked(List<ObjectId> Objects, Dictionary<ObjectId, Box2> Marks);
 
   /// <summary>As <see cref="Select"/>, with where marks were picked.</summary>
-  private static Picked? SelectMarks(Editor editor, string prompt)
+  private static Picked? SelectMarks(Editor editor, string prompt, Func<SelectedObject, bool> isMark)
   {
     var picked = editor.GetSelection(new PromptSelectionOptions { MessageForAdding = $"\n{prompt}: ", RejectObjectsOnLockedLayers = false });
     if (picked.Status is PromptStatus.Error or PromptStatus.None) return new Picked(new(), new());
@@ -182,7 +142,7 @@ public sealed partial class ExtrasCommands
     var marks = new Dictionary<ObjectId, Box2>();
     foreach (SelectedObject one in picked.Value)
     {
-      if (!SectionMarks.IsMark(one)) continue;
+      if (!isMark(one)) continue;
       var at = one switch
       {
         PickPointSelectedObject click => new[] { click.PickPoint.PointOnLine },
@@ -207,7 +167,7 @@ public sealed partial class ExtrasCommands
     var own = picked.Objects.Where(id => SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
     foreach (var marks in SectionMarks.Find(document, own, views).GroupBy(mark => mark.Source))
     {
-      var meant = picked.Marks.TryGetValue(marks.Key, out var at) ? marks.Where(mark => at.Touches(BoxOf(mark))).ToList() : new List<SectionMark>();
+      var meant = picked.Marks.TryGetValue(marks.Key, out var at) ? marks.Where(mark => at.Touches(Around(mark.Box))).ToList() : new List<SectionMark>();
       shown.AddRange((meant.Count > 0 ? meant : marks.ToList()).Select(AsShown));
     }
 
@@ -223,21 +183,97 @@ public sealed partial class ExtrasCommands
 
   private static ShownObject AsShown(SectionMark mark) => new(mark.Source, mark.Source, mark.View, mark);
 
-  private static Box2 BoxOf(SectionMark mark) =>
-    Box2.Of(new[] { new P2(mark.Box.MinPoint.X, mark.Box.MinPoint.Y), new P2(mark.Box.MaxPoint.X, mark.Box.MaxPoint.Y) }).Grown((mark.Box.MaxPoint - mark.Box.MinPoint).Length * 0.25);
+  private static Box2 Around(Extents3d mark) => ProfileMarks.BoxOf(mark).Grown((mark.MaxPoint - mark.MinPoint).Length * 0.25);
 
   private static bool InModel(Document document)
   {
     if (document.Database.TileMode) return true;
-    document.Editor.WriteMessage("\nOpen the Model tab first: section views and their objects are there.");
+    document.Editor.WriteMessage("\nOpen the Model tab first: the views and their objects are there.");
     return false;
   }
 
-  private static ObjectId? AskStyle(Editor editor, List<(string Name, ObjectId Id)> styles)
+  /// <summary>Asks for a distance, offering the last one; false when the user pressed Esc.</summary>
+  private static bool AskReach(Editor editor, string question, ref double reach)
+  {
+    var answer = editor.GetDistance(new PromptDistanceOptions($"\n{question}")
+    {
+      DefaultValue = reach, UseDefaultValue = true, AllowNegative = false, AllowZero = true, Only2d = true,
+    });
+    if (answer.Status != PromptStatus.OK) return false;
+    reach = answer.Value;
+    return true;
+  }
+
+  /// <summary>Asks what to do with labels: Add (Enter), Style or Remove; null when the user pressed Esc.</summary>
+  private static string? AskLabelWork(Editor editor, string question)
+  {
+    var ask = new PromptKeywordOptions($"\n{question}") { AllowNone = true };
+    foreach (var word in new[] { "Add", "Style", "Remove" }) ask.Keywords.Add(word);
+    ask.Keywords.Default = "Add";
+    var answer = editor.GetKeywords(ask);
+    return answer.Status switch { PromptStatus.OK => answer.StringResult, PromptStatus.None => "Add", _ => null };
+  }
+
+  /// <summary>The selected objects Civil 3D can show in a view, saying how many it can't.</summary>
+  private static List<ObjectId> Addable(Editor editor, Transaction transaction, List<ObjectId> picked, string view)
+  {
+    var objects = picked.Where(id => ViewObjects.CanAdd((Entity)transaction.GetObject(id, OpenMode.ForRead))).ToList();
+    if (picked.Count > objects.Count) editor.WriteMessage($"\n{Count(picked.Count - objects.Count, "selected object")} can't be shown in a {view} and will be left out.");
+    // Civil 3D writes these objects' marks into the object itself, which a locked layer doesn't allow (seen live).
+    var locked = objects.RemoveAll(id => transaction.GetObject(id, OpenMode.ForRead) is Entity entity && SectionMarks.KeepsItsOwn(entity) && ViewObjects.OnLockedLayer(transaction, entity));
+    if (locked > 0) editor.WriteMessage($"\n{Count(locked, "selected object")} will be left out: Civil 3D can't show a COGO point, feature line or survey figure that is on a locked layer.");
+    return objects;
+  }
+
+  /// <summary>Adds the planned objects view by view, with a progress bar, and says how it went.</summary>
+  private static void AddAll(Document document, List<ViewPlan> plans, Func<ViewPlan, int> add, string view)
+  {
+    int added = 0, done = 0;
+    var missing = new List<string>();
+    var stopped = false;
+    using (var progress = new ProgressMeter())
+    {
+      progress.Start($"Adding objects to {view}s (Esc stops)...");
+      progress.SetLimit(plans.Count);
+      foreach (var plan in plans)
+      {
+        if (HostApplicationServices.Current.UserBreak())
+        {
+          stopped = true;
+          break;
+        }
+
+        var gained = add(plan);
+        added += gained;
+        done++;
+        if (gained < plan.Objects.Length) missing.Add($"{plan.Name}: {gained} of {plan.Objects.Length}");
+        progress.MeterProgress();
+      }
+
+      progress.Stop();
+    }
+
+    document.Editor.WriteMessage($"\nAdded {Count(added, "object")} in {Count(done, view)}{(stopped ? $"; stopped before the other {plans.Count - done}" : string.Empty)}.");
+    Say(document.Editor, "Civil 3D didn't add everything here (something may be partly above or below the view):", missing);
+  }
+
+  /// <summary>Counted per view: the same object can be inside one and above another.</summary>
+  private static void SayOutside(Editor editor, int outside, string view)
+  {
+    if (outside > 0) editor.WriteMessage($"\nLeft out {Count(outside, "placement")} above or below a {view}. To show them, widen that view's elevation range in its properties.");
+  }
+
+  private static void SayAdded(Editor editor, (int Added, int Had, int Failed) labels)
+  {
+    editor.WriteMessage($"\nAdded {Count(labels.Added, "label")}.{(labels.Had > 0 ? $" {Count(labels.Had, "object")} already had one." : string.Empty)}");
+    if (labels.Failed > 0) editor.WriteMessage($"\nCivil 3D wouldn't label {Count(labels.Failed, "object")}.");
+  }
+
+  private static ObjectId? AskStyle(Editor editor, List<(string Name, ObjectId Id)> styles, string view)
   {
     if (styles.Count == 0)
     {
-      editor.WriteMessage("\nThis drawing has no projection label style for section views. Make one on the Toolspace Settings tab, under Section View > Label Styles > Projection.");
+      editor.WriteMessage($"\nThis drawing has no projection label style for {view.ToLowerInvariant()}s. Make one on the Toolspace Settings tab, under {view} > Label Styles > Projection.");
       return null;
     }
 

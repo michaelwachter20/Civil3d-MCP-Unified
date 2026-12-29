@@ -20,6 +20,13 @@ internal static class SectionMathChecks
     var bent = new[] { new P2(60, 30), new P2(100, 30), new P2(100, 0), new P2(100, -50) };
     Is(bent, 2, new P2(80, 32), 2, -50, "round the bend");
     Is(bent, 2, new P2(103, 34), 5, -30, "outside the corner");
+
+    // Spots over a box: its edges' middles, corners and center are among them, and none is outside.
+    var box = new Box2(10, 0, 30, 8);
+    var spots = SectionMath.Sweep(box).ToList();
+    foreach (var wanted in new[] { new P2(10, 4), new P2(30, 4), new P2(20, 0), new P2(20, 8), new P2(10, 0), new P2(30, 0), new P2(20, 4) })
+      if (!spots.Any(spot => (spot - wanted).Length < 1e-9)) throw new InvalidOperationException($"The sweep misses {wanted}.");
+    if (spots.Any(spot => !box.Grown(1e-9).Contains(spot))) throw new InvalidOperationException("The sweep leaves the box.");
   }
 
   private static void Is(P2[] path, int center, P2 point, double distance, double offset, string what)

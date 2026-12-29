@@ -115,21 +115,26 @@ internal static class ExtrasRibbon
         case ExtrasIcon.SectionAdd:
         case ExtrasIcon.SectionRemove:
         case ExtrasIcon.SectionLabels:
-          // A ground line on a section's axis, with a plus, a minus or a label above it.
+        case ExtrasIcon.ProfileAdd:
+        case ExtrasIcon.ProfileRemove:
+        case ExtrasIcon.ProfileLabels:
+          // A line on a view's axis (a section's crown, or a profile's steady climb), with a plus, a minus or a label above.
+          var profile = icon is ExtrasIcon.ProfileAdd or ExtrasIcon.ProfileRemove or ExtrasIcon.ProfileLabels;
           draw.DrawLine(Line(Ink, 2), new Point(3, 4), new Point(3, 29));
           draw.DrawLine(Line(Ink, 2), new Point(3, 29), new Point(29, 29));
-          draw.DrawLine(Line(Ink, 2), new Point(6, 24), new Point(16, 20));
-          draw.DrawLine(Line(Ink, 2), new Point(16, 20), new Point(28, 24));
-          if (icon == ExtrasIcon.SectionLabels)
+          draw.DrawLine(Line(Ink, 2), new Point(6, profile ? 26 : 24), new Point(16, profile ? 24 : 20));
+          draw.DrawLine(Line(Ink, 2), new Point(16, profile ? 24 : 20), new Point(28, profile ? 17 : 24));
+          if (icon is ExtrasIcon.SectionLabels or ExtrasIcon.ProfileLabels)
           {
             Box(9, 4, 18, 8, Good);
             draw.DrawLine(Line(Ink, 1.5), new Point(16, 12), new Point(16, 19));
             break;
           }
 
-          var mark = icon == ExtrasIcon.SectionAdd ? Good : Bad;
+          var adds = icon is ExtrasIcon.SectionAdd or ExtrasIcon.ProfileAdd;
+          var mark = adds ? Good : Bad;
           draw.DrawLine(Line(mark, 3.5), new Point(11, 10), new Point(23, 10));
-          if (icon == ExtrasIcon.SectionAdd) draw.DrawLine(Line(mark, 3.5), new Point(17, 4), new Point(17, 16));
+          if (adds) draw.DrawLine(Line(mark, 3.5), new Point(17, 4), new Point(17, 16));
           break;
         case ExtrasIcon.Attach:
         case ExtrasIcon.Unattached:

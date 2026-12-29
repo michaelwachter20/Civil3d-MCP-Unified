@@ -18,22 +18,18 @@ namespace Civil3DMcpPlugin.Extras;
 /// object that keeps its own marks (<paramref name="Mark"/> then says where) the object itself, never to be erased.</summary>
 internal sealed record ShownObject(ObjectId Id, ObjectId Source, ObjectId View, SectionMark? Mark = null);
 
-/// <summary>The objects one section view gets.</summary>
-internal sealed record ViewPlan(ObjectId View, string Name, ObjectId[] Objects);
-
 internal static class SectionObjects
 {
   private const string Command = "_.PROJECTOBJECTSTOSECT";
   private const string WindowTitle = "Project Objects To Section View";
-  private const string WindowButton = "OK";
 
   /// <summary>Every section view in the drawing, or those of <paramref name="chosen"/> that are section views.</summary>
   public static List<ObjectId> Views(Database database, Transaction transaction, IEnumerable<ObjectId>? chosen = null) =>
-    (chosen ?? ModelSpace(database, transaction)).Where(id => !id.IsErased && transaction.GetObject(id, OpenMode.ForRead) is SectionView).ToList();
+    (chosen ?? ViewObjects.ModelSpace(database, transaction)).Where(id => !id.IsErased && transaction.GetObject(id, OpenMode.ForRead) is SectionView).ToList();
 
   /// <summary>Every object in the drawing that keeps its own marks in section views (<see cref="SectionMarks"/>).</summary>
   public static List<ObjectId> KeepingTheirOwn(Database database, Transaction transaction) =>
-    ModelSpace(database, transaction).Where(id => !id.IsErased && SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
+    ViewObjects.ModelSpace(database, transaction).Where(id => !id.IsErased && SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
 
   /// <summary>What the given views show, except the objects that keep their own marks.</summary>
   public static List<ShownObject> Shown(Transaction transaction, IEnumerable<ObjectId> views)
@@ -54,10 +50,12 @@ internal static class SectionObjects
 
   /// <summary>
   /// Which of the objects go in which views: a point or block within <paramref name="reach"/> of the view's sample line and
-  /// beside it, a line that crosses it, inside the view's offsets. Leaves out what a view already shows.
+  /// beside it, a line that crosses it, inside the view's offsets. Leaves out what a view already shows, and counts in
+  /// <paramref name="outside"/> what is above or below it: Civil 3D asks about those in a window of its own.
   /// </summary>
-  public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, double reach)
+  public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, double reach, out int outside)
   {
+    outside = 0;
     var plans = new List<ViewPlan>();
     foreach (var id in views)
     {
@@ -73,32 +71,28 @@ internal static class SectionObjects
 
       if (path.Count < 2) continue;
       var there = Shown(transaction, new[] { id }).Select(shown => shown.Source).ToHashSet();
-      var fits = objects.Where(source =>
+      var fits = new List<ObjectId>();
+      foreach (var source in objects)
       {
+        if (there.Contains(source)) continue;
         var entity = (Entity)transaction.GetObject(source, OpenMode.ForRead);
-        return !there.Contains(source)
-          && Offsets(entity, path, center, reach).Any(offset => offset >= view.OffsetLeft - 1e-6 && offset <= view.OffsetRight + 1e-6)
-          && !(SectionMarks.KeepsItsOwn(entity) && SectionMarks.IsShown(view.Database, id, source) == true);
-      }).ToArray();
-      if (fits.Length > 0) plans.Add(new ViewPlan(id, view.Name, fits));
+        var beside = Spots(entity, path, center, reach).Where(spot => spot.Offset >= view.OffsetLeft - 1e-6 && spot.Offset <= view.OffsetRight + 1e-6).ToList();
+        if (beside.Count == 0 || SectionMarks.KeepsItsOwn(entity) && SectionMarks.IsShown(view.Database, id, source) == true) continue;
+        if (beside.Any(spot => spot.Elevation >= view.ElevationMin - 1e-6 && spot.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
+        else outside++;
+      }
+
+      if (fits.Count > 0) plans.Add(new ViewPlan(id, view.Name, fits.ToArray()));
     }
 
     return plans;
   }
 
-  /// <summary>Whether Civil 3D's command takes this kind of object.</summary>
-  public static bool CanAdd(Entity entity) =>
-    entity is CogoPoint or DBPoint or BlockReference or Polyline3d or Solid3d or FeatureLine or SurveyFigure;
-
   /// <summary>Runs Civil 3D's command for one view and says how many objects the view gained.</summary>
   public static int Add(Document document, ViewPlan plan)
   {
     var before = Count();
-    using (DialogButtonPresser.Start(WindowTitle, WindowButton, 1))
-    {
-      document.Editor.Command(Command, SelectionSet.FromObjectIds(plan.Objects), string.Empty, plan.View);
-    }
-
+    ViewObjects.Add(document, Command, WindowTitle, plan);
     return Count() - before;
 
     int Count()
@@ -160,7 +154,7 @@ internal static class SectionObjects
       }
 
       if (label.StyleId == style) continue;
-      if (OnLockedLayer(transaction, label))
+      if (ViewObjects.OnLockedLayer(transaction, label))
       {
         locked++;
         continue;
@@ -218,7 +212,7 @@ internal static class SectionObjects
       var entity = (Entity)transaction.GetObject(id, OpenMode.ForRead);
       // Whatever goes wrong before this: a real object, a COGO point above all, is never erased here.
       if (entity is not (SectionProjection or Autodesk.Civil.DatabaseServices.Label)) throw new InvalidOperationException($"{id.ObjectClass.Name} {id.Handle} isn't a mark or label in a section view. Nothing was removed.");
-      if (OnLockedLayer(transaction, entity))
+      if (ViewObjects.OnLockedLayer(transaction, entity))
       {
         locked++;
         continue;
@@ -232,14 +226,8 @@ internal static class SectionObjects
     return (erased, locked);
   }
 
-  internal static bool OnLockedLayer(Transaction transaction, Entity entity) =>
-    ((LayerTableRecord)transaction.GetObject(entity.LayerId, OpenMode.ForRead)).IsLocked;
-
-  private static IEnumerable<ObjectId> ModelSpace(Database database, Transaction transaction) =>
-    ((BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead)).Cast<ObjectId>();
-
-  /// <summary>The offsets at which an object meets a sample line; empty when it is nowhere near.</summary>
-  private static IEnumerable<double> Offsets(Entity entity, List<P2> path, int center, double reach)
+  /// <summary>Where an object meets a sample line; empty when it is nowhere near.</summary>
+  private static IEnumerable<(double Offset, double Elevation)> Spots(Entity entity, List<P2> path, int center, double reach)
   {
     var spots = entity switch
     {
@@ -253,7 +241,7 @@ internal static class SectionObjects
     var most = entity is Autodesk.AutoCAD.DatabaseServices.Curve ? 1e-3 : reach;
     foreach (var spot in spots)
     {
-      if (SectionMath.Along(path, center, new P2(spot.X, spot.Y)) is { } near && near.Distance <= most) yield return near.Offset;
+      if (SectionMath.Along(path, center, new P2(spot.X, spot.Y)) is { } near && near.Distance <= most) yield return (near.Offset, spot.Z);
     }
   }
 
@@ -264,12 +252,9 @@ internal static class SectionObjects
     var points = new Point3dCollection();
     using var plan = new Plane(Point3d.Origin, Vector3d.ZAxis);
     curve.IntersectWith(line, Intersect.OnBothOperands, plan, points, IntPtr.Zero, IntPtr.Zero);
-    return points.Cast<Point3d>().ToArray();
+    // These lie on the plane; the curve itself has the elevation.
+    return points.Cast<Point3d>().Select(point => curve.GetClosestPointTo(point, Vector3d.ZAxis, false)).ToArray();
   }
 
-  private static Point3d[] Middle(Entity entity)
-  {
-    if (entity.Bounds is not { } box) return Array.Empty<Point3d>();
-    return new[] { box.MinPoint + (box.MaxPoint - box.MinPoint) / 2 };
-  }
+  private static Point3d[] Middle(Entity entity) => entity.Bounds is { } box ? new[] { MarkPicker.Middle(box) } : Array.Empty<Point3d>();
 }

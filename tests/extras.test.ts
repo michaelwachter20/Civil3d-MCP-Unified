@@ -15,7 +15,7 @@ const code = (file: string) => plugin(file).replace(/^\s*\/\/.*$/gm, "");
 describe("Civil 3D Extras", () => {
   it("lists every command it has, and has every command it lists", () => {
     const listed = [...plugin("Extras/ExtrasCatalog.cs").matchAll(/new ExtrasTool\("[^"]+", "[^"]+", "(\w+)"/g)].map((match) => match[1]).sort();
-    const source = ["ExtrasCommands", "SectionCommands", "DimensionCommands"].map((file) => plugin(`Extras/${file}.cs`)).join("\n");
+    const source = ["ExtrasCommands", "SectionCommands", "ProfileCommands", "DimensionCommands"].map((file) => plugin(`Extras/${file}.cs`)).join("\n");
     const commands = [...source.matchAll(/\[CommandMethod\("(\w+)"\)\]/g)].map((match) => match[1]).sort();
     expect(listed.length).toBeGreaterThan(0);
     expect(commands).toEqual(listed);
@@ -34,8 +34,8 @@ describe("Civil 3D Extras", () => {
   });
 
   it("moves labels only, in one file, and checks the point stayed put", () => {
-    // SectionObjects and DimensionLinks write other things: the next two tests say what.
-    const writes = ["LabelFix.cs", "SectionObjects.cs", "DimensionLinks.cs"];
+    // SectionObjects, ProfileObjects and DimensionLinks write other things: the next tests say what.
+    const writes = ["LabelFix.cs", "SectionObjects.cs", "ProfileObjects.cs", "DimensionLinks.cs"];
     for (const file of extras) {
       const source = code(`Extras/${file}`);
       expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
@@ -63,12 +63,31 @@ describe("Civil 3D Extras", () => {
     expect(plugin("Extras/SectionCommands.cs")).toMatch(/return shown\.Count > 0 \? \(shown, false\) : /);
   });
 
-  it("takes a point's mark out of a view only with a pick that hits nothing else, and shows the user's view again", () => {
-    const source = code("Extras/SectionMarks.cs");
-    expect(source).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|\.Erase\(|\.Commit\(/);
-    expect(source).toMatch(/if \(!HitsOnly\(editor, at, half, wanted\)\) continue;\s*editor\.Command\(RemoveCommand, at\);/);
-    expect(source).toContain(".All(one => wanted.Contains(one.ObjectId) && IsMark(one))");
-    expect(source).toMatch(/finally\s*\{\s*editor\.SetCurrentView\(before\);/);
+  it("changes only what is shown in profile views, never the objects themselves", () => {
+    const source = code("Extras/ProfileObjects.cs");
+    expect(source.match(/UpgradeOpen\(\)|OpenMode\.ForWrite/g)).toEqual(["UpgradeOpen()", "UpgradeOpen()"]);
+    expect(source).toMatch(/label\.UpgradeOpen\(\);\s*label\.StyleId = style;/);
+    expect(source.match(/\.Erase\(\)/g)).toHaveLength(1);
+    expect(source).toMatch(/if \(entity is not \(ProfileProjection or ProfileProjectionLabel\)\) throw[\s\S]{0,300}entity\.Erase\(\);/);
+    // One ProfileProjection draws an object in every view it is in (seen live): erased only when it is to go from all of them.
+    expect(source).toMatch(/if \(!everywhere\.TryGetValue\(id, out var all\) \|\| !all\.IsSubsetOf\(from\)\) continue;/);
+    expect(code("Extras/ProfileCommands.cs")).not.toMatch(/\.Erase\(/);
+    expect(plugin("Extras/ProfileCommands.cs")).toMatch(/return shown\.Count > 0 \? \(shown, false\) : /);
+  });
+
+  it("takes a mark out of one view only with a pick that can't hit another mark, and shows the user's view again", () => {
+    for (const file of ["SectionMarks.cs", "ProfileMarks.cs", "MarkPicker.cs"]) expect(code(`Extras/${file}`), file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|\.Erase\(|\.Commit\(/);
+    const picker = code("Extras/MarkPicker.cs");
+    expect(picker).toMatch(/if \(hits\.Contains\(false\) \|\| !hits\.Contains\(true\)[^\n]*\) continue;\s*editor\.Command\(command, at\);/);
+    expect(picker).toMatch(/finally\s*\{\s*editor\.SetCurrentView\(before\);/);
+    expect(code("Extras/SectionMarks.cs")).toContain("IsMark(one) ? wanted.Contains(one.ObjectId) : one.ObjectId.ObjectClass.IsDerivedFrom(ProjectionClass) ? false : null");
+    expect(code("Extras/ProfileMarks.cs")).toContain("IsMark(one) || Own(one.ObjectId) ? IsMark(one) && wanted.Contains(one.ObjectId) : null");
+  });
+
+  it("leaves out what is above or below a view, because Civil 3D stops to ask about it", () => {
+    // Seen live: the window waits for the user, and a point outside the view leaves a label at 0,0 behind.
+    for (const file of ["SectionObjects.cs", "ProfileObjects.cs"]) expect(code(`Extras/${file}`), file).toMatch(/view\.ElevationMin - 1e-6[^\n]*view\.ElevationMax \+ 1e-6\)\) fits\.Add\(source\);\s*else outside\+\+;/);
+    expect(code("Extras/ViewObjects.cs")).toMatch(/Start\(LimitsTitle, LimitsButton, 1\)\)\s*using \(DialogButtonPresser\.Start\(windowTitle, "OK", 1\)\)/);
   });
 
   it("attaches a dimension only where it already is, and leaves nothing half done", () => {

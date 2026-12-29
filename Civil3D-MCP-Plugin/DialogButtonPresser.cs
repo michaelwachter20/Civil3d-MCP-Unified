@@ -24,6 +24,7 @@ internal sealed class DialogButtonPresser : IDisposable
 {
   private const uint Command = 0x0111;     // WM_COMMAND
   private const int ButtonClicked = 0;     // BN_CLICKED
+  private const uint ButtonClick = 0x00F5; // BM_CLICK
   private const uint ShowWindowMessage = 0x0018; // WM_SHOWWINDOW: sent just before a window is shown
   private const int CallWindowProcedure = 4;     // WH_CALLWNDPROC
   private const int Cloak = 13;                  // DWMWA_CLOAK
@@ -81,6 +82,9 @@ internal sealed class DialogButtonPresser : IDisposable
 
   [DllImport("user32.dll")]
   private static extern int GetDlgCtrlID(IntPtr window);
+
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetParent(IntPtr window);
 
   private readonly string _title;
   private readonly string _button;
@@ -265,8 +269,13 @@ internal sealed class DialogButtonPresser : IDisposable
     // Tell the dialog its button was clicked (WM_COMMAND, BN_CLICKED), as the button itself does on a real click.
     // BM_CLICK to the button is ignored when the dialog isn't the active window, which it isn't while the user works
     // in the AI's window (Civil 3D 2027, Project Objects To Section View, 2026-12-04).
-    var id = GetDlgCtrlID(target) & 0xFFFF;
-    PostMessage(window, Command, (IntPtr)((ButtonClicked << 16) | id), target);
+    // A question with large answer buttons (a Windows task dialog) keeps its buttons one level deeper and wants the click
+    // on the button itself (Projected/Crossing Objects Outside of View Limits, 2026-12-29). Not before it is shown, when it
+    // may not listen yet: it stays hidden and the worker presses it.
+    var nested = GetParent(target) != window;
+    if (nested && !mustBeVisible) return false;
+    if (nested) PostMessage(target, ButtonClick, IntPtr.Zero, IntPtr.Zero);
+    else PostMessage(window, Command, (IntPtr)((ButtonClicked << 16) | (GetDlgCtrlID(target) & 0xFFFF)), target);
     Method = "win32";
     return true;
   }
