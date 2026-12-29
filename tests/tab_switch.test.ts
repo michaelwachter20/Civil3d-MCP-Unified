@@ -12,8 +12,8 @@ const plugin = (file: string) => readFileSync(join(folder, file), "utf8");
 
 describe("switching tabs", () => {
   it("happens in one place, after leaving the viewport", () => {
-    const setters = readdirSync(folder)
-      .filter((file) => file.endsWith(".cs"))
+    const setters = readdirSync(folder, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".cs") && !/^(bin|obj)[\\/]/.test(file))
       .filter((file) => /\.CurrentLayout\s*=(?!=)|SetCurrentLayoutId\(|SetSystemVariable\("(CTAB|TILEMODE)"/.test(plugin(file)));
     expect(setters).toEqual(["LayoutTabs.cs"]);
     expect(plugin("LayoutTabs.cs")).toMatch(/LeaveViewport\(document\);\s*manager\.CurrentLayout = layoutName;/);

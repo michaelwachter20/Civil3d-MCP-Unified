@@ -13,7 +13,7 @@ describe("P2 security boundaries", () => {
     const directWritePattern = /File\.WriteAllText|new (?:System\.IO\.)?StreamWriter|new (?:System\.IO\.)?FileStream/;
     const violations: string[] = [];
 
-    for (const fileName of readdirSync(pluginDirectory).filter((name) => name.endsWith(".cs"))) {
+    for (const fileName of readdirSync(pluginDirectory, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".cs") && !/^(bin|obj)[\\/]/.test(name))) {
       if (fileName === "FileBoundary.cs" || fileName === "PluginLog.cs") continue;
       const source = readFileSync(`${pluginDirectory}/${fileName}`, "utf8");
       source.split(/\r?\n/).forEach((line, index) => {

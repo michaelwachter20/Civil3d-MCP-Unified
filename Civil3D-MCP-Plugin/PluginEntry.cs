@@ -6,6 +6,8 @@
 // RpcTcpServer to the first free port of 127.0.0.1:8080-8089 (one session per Civil 3D window, numbered 1-10) and writes
 // the session file with its key (SessionAccess); C3DMCPSTOP and plugin unload (Terminate) close both. C3DMCPSTATUS and the ribbon's Details button show the queue state that civil3d_health
 // also reports. Every step is logged to PluginLog (%LOCALAPPDATA%\Civil3DMcpPlugin\plugin.log).
+// The Civil 3D Extras tab and its commands are separate (Extras/ExtrasRibbon.cs, ExtrasCommands.cs); only its ribbon is
+// started from here.
 // Other commands: C3DMCPFOLLOW (ViewFollower on/off), MCPRUN and MCPSCRIPTS (saved .csx scripts, ScriptCommands).
 // No drawing is read or changed here.
 using Autodesk.AutoCAD.ApplicationServices;
@@ -60,6 +62,8 @@ public sealed class PluginEntry : IExtensionApplication
       }
 
       McpRibbon.Initialize();
+      // The tools that have nothing to do with the AI, on their own tab (Extras folder).
+      Extras.ExtrasRibbon.Initialize();
       // A password set or cleared on the ribbon: the session file and the ribbon follow (SessionPassword).
       SessionPassword.Changed += () =>
       {

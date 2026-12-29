@@ -54,6 +54,10 @@ both parts.
 
 **New**
 
+- **A second ribbon tab, Civil 3D Extras**, for tools that have nothing to do with the AI. The first set finds labels that
+  overlap as they will plot: **Check Labels** lists them and zooms to each, **Fix Labels** moves point labels (never the
+  points) to the nearest clear spot, **Show Boxes** outlines every label, and **Label Size** measures one. Civil 3D can't
+  say how big a point's label is drawn on a sheet; scripts and other plugins can now ask with `point.GetLabelExtents()`.
 - **Pipes in a profile view:** `civil3d_pipe` `add_to_profile_view` draws a run (from one structure to another), named
   parts or the whole network in a profile view, with labels, as one undo step. `automate_profile_view` does it too when
   told which parts.

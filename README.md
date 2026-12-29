@@ -122,6 +122,35 @@ The **Civil 3D MCP** ribbon tab has:
 | `MCPRUN` | Runs a saved script by name, prompting for its parameters (works with the connection off) |
 | `MCPSCRIPTS` | Lists the saved scripts |
 
+### The Civil 3D Extras tab
+
+A second tab, **Civil 3D Extras**, holds tools for things Civil 3D doesn't do itself. It installs with Civil 3D MCP but
+is separate from it: it works with the AI connection off, and no AI is involved. **What's in Here** lists the tools.
+
+The first set finds labels that overlap **as they will plot**. Civil 3D has no way to ask how big a point's label is
+drawn on a sheet; these tools measure it, with its style, text, rotation, drag and the viewport's annotation scale.
+
+| Button | Command | What it does |
+|---|---|---|
+| **Check Labels** | `C3DLABELCHECK` | Lists every point label and other Civil 3D label that overlaps another label, a leader, other notes or the viewport's edge. Click a line to zoom to it. Changes nothing |
+| **Fix Labels** | `C3DLABELFIX` | Moves overlapping point labels to the nearest clear spot, up to about half an inch on the sheet. One Undo takes it back |
+| **Show Boxes** | `C3DLABELBOXES` | Outlines every label on screen, red where it overlaps something. Not plotted or saved |
+| **Label Size** | `C3DLABELSIZE` | Pick a label: how big it prints and where it is |
+| **What's in Here** | `C3DEXTRAS` | The list of tools |
+
+- Double-click into a viewport to check just that one, or stay on the sheet to check every viewport on it. On the model
+  tab it checks what is on screen, at the current annotation scale.
+- **Points never move, only their labels.** A label you placed by hand stays if the other one can move; pinned labels and
+  labels on locked layers always stay. What has no clear spot nearby stays in the list. In a tight
+  cluster a label may move out with its leader crossing labels that are still stuck there.
+- A point's label has one place for all sheets. A move never causes a new overlap in the viewports checked with it; after
+  a fix, check the other sheets that show the same points.
+- Lines, alignments and feature lines count when you tick the box in the window. Surfaces, blocks and xrefs aren't checked.
+
+Scripts and other .NET plugins get the same measurements: `point.GetLabelExtents()`, `label.GetLabelExtents(viewportId)`
+(`Civil3DMcpPlugin.Extras`), and `LabelWatch` for a notice when labels change. Call them from a command, `MCPRUN` or
+`civil3d_execute`; Civil 3D doesn't draw labels for a read-only `civil3d_query`.
+
 To have the connection turn on whenever the plugin loads, set `CIVIL3D_MCP_AUTOSTART=true` in the environment that
 starts Civil 3D. On the AI side, Claude Desktop extensions are switched off in **Settings → Extensions**, and Claude
 Code servers with `/mcp`.

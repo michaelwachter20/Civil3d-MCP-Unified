@@ -1,0 +1,93 @@
+// Guards the Civil 3D Extras tab (Civil3D-MCP-Plugin/Extras): every tool listed has its command, the part stays separate
+// from the MCP side, points are never moved, and scripts can use the label measurements but nothing else of it. Reads the
+// plugin's source as text; the geometry itself runs in the .NET harness (tests/FileBoundaryHarness/LabelMathChecks.cs).
+
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const folder = join(import.meta.dirname, "..", "Civil3D-MCP-Plugin");
+const extras = readdirSync(join(folder, "Extras")).filter((file) => file.endsWith(".cs"));
+const plugin = (file: string) => readFileSync(join(folder, file), "utf8");
+/** Source without its comments, so a rule named in a comment doesn't count. */
+const code = (file: string) => plugin(file).replace(/^\s*\/\/.*$/gm, "");
+
+describe("Civil 3D Extras", () => {
+  it("lists every command it has, and has every command it lists", () => {
+    const listed = [...plugin("Extras/ExtrasCatalog.cs").matchAll(/new ExtrasTool\("[^"]+", "[^"]+", "(\w+)"/g)].map((match) => match[1]).sort();
+    const commands = [...plugin("Extras/ExtrasCommands.cs").matchAll(/\[CommandMethod\("(\w+)"\)\]/g)].map((match) => match[1]).sort();
+    expect(listed.length).toBeGreaterThan(0);
+    expect(commands).toEqual(listed);
+    expect(plugin("Extras/ExtrasCommands.cs")).toContain("[assembly: CommandClass(typeof(Civil3DMcpPlugin.Extras.ExtrasCommands))]");
+  });
+
+  it("has its own tab, started next to the MCP one", () => {
+    expect(plugin("PluginEntry.cs")).toMatch(/McpRibbon\.Initialize\(\);[\s\S]{0,200}Extras\.ExtrasRibbon\.Initialize\(\);/);
+    expect(plugin("McpRibbon.cs")).not.toContain("Extras");
+  });
+
+  it("works without the AI side", () => {
+    for (const file of extras) {
+      expect(code(`Extras/${file}`), file).not.toMatch(/\b(PluginRuntime|RpcTcpServer|CommandDispatcher|CivilExecution|AiPermissions|SessionAccess|ScriptEngine)\b/);
+    }
+  });
+
+  it("moves labels only, in one file, and checks the point stayed put", () => {
+    for (const file of extras) {
+      const source = code(`Extras/${file}`);
+      expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
+      if (file !== "LabelFix.cs") expect(source, file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|LabelLocation\s*=(?!=)|ResetLabelLocation/);
+    }
+    expect(plugin("Extras/LabelFix.cs")).toContain("if (!point.Location.IsEqualTo(location)) throw");
+    expect(plugin("Extras/LabelFix.cs")).toMatch(/point\.ResetLabelLocation\(\);\s*point\.LabelLocation = spot;/);
+  });
+
+  it("never keeps a transaction it measured in, because measuring leaves hidden blocks in the drawing", () => {
+    // Seen live: one fix of 500 labels left 324,000 blocks and 7 GB of memory.
+    for (const file of extras) {
+      const measuring = code(`Extras/${file}`)
+        .split(/(?=using (?:var|\()[^\n]*StartTransaction\(\))/)
+        .slice(1)
+        .map((part) => part.split(/\n {2}(?:public|private|internal|\/\/\/)/)[0])
+        .filter((part) => /LabelPieces\.Read\(|Scene\.Read\(|scene\.Draw\(/.test(part));
+      for (const part of measuring) expect(part, file).not.toContain(".Commit()");
+    }
+    // The fix shares one transaction between many tries (rolling back each cost more than the try): it only ever ends
+    // by being disposed, also after Esc or an error, and before going to another viewport.
+    const fix = plugin("Extras/LabelFix.cs");
+    expect(fix).toMatch(/_tries \?\?= _document\.TransactionManager\.StartTransaction\(\);[\s\S]*scene\.Draw\(point\);/);
+    expect(fix).not.toMatch(/_tries\??\.Commit/);
+    expect(fix).toMatch(/finally\s*\{\s*fix\.RollBackTries\(\);/);
+    expect(fix).toMatch(/RollBackTries\(\);\s*_visit\.Enter\(/);
+    expect(fix.match(/_visit\.Enter\(/g)).toHaveLength(1);
+    expect(plugin("Extras/LabelRun.cs")).toMatch(/using var rolledBack = [\s\S]*Scene\.Read\(/);
+    expect(plugin("Extras/LabelExtents.cs")).toMatch(/using var rolledBack = [\s\S]*LabelPieces\.Read\(/);
+  });
+
+  it("lets a label clash with nothing new in the sheet's other viewports", () => {
+    // Seen live: fewer overlaps in all, but two labels cleared in one viewport put on top of each other by the next.
+    expect(plugin("Extras/LabelFix.cs").match(/ClashesOf\(item, scene\.Items\)\.IsSubsetOf\(before\)/g)).toHaveLength(2);
+  });
+
+  it("opens no window when the AI runs a command", () => {
+    const commands = plugin("Extras/ExtrasCommands.cs");
+    expect(commands).toContain("if (!WithoutWindows) ExtrasWindow.Show();");
+    expect(commands).toContain("if (!WithoutWindows || LabelCheckWindow.IsOpen) LabelCheckWindow.Show(result);");
+    expect(plugin("ScriptCommands.cs")).toMatch(
+      /WithoutWindows = true;[^\n]*\s*try\s*\{\s*await document\.Editor\.CommandAsync\(answers\);[\s\S]*?finally\s*\{\s*Extras\.ExtrasCommands\.WithoutWindows = false;/,
+    );
+  });
+
+  it("steps out of the viewport before it zooms, so a viewport's scale never changes", () => {
+    const window = plugin("Extras/LabelCheckWindow.cs");
+    const leave = window.indexOf("LayoutTabs.LeaveViewport(document)");
+    expect(leave).toBeGreaterThan(0);
+    expect(leave).toBeLessThan(window.indexOf("editor.SetCurrentView(view)"));
+  });
+
+  it("lets scripts measure labels and use nothing else of it", () => {
+    const allowed = [...plugin("ScriptSymbolCheck.cs").matchAll(/"Civil3DMcpPlugin\.Extras\.(\w+)"/g)].map((match) => match[1]);
+    expect(allowed).toEqual(["LabelExtents", "LabelExtentsExtensions"]);
+    expect(plugin("ScriptEngine.cs")).toContain('"Civil3DMcpPlugin.Extras",');
+  });
+});

@@ -15,7 +15,7 @@ function countDirectReflectionLines(source: string): number {
 describe("Civil 3D reflection boundary", () => {
   it("prohibits direct reflection outside the centralized compatibility boundary", () => {
     const violations: string[] = [];
-    for (const fileName of readdirSync(pluginDirectory).filter((name) => name.endsWith(".cs"))) {
+    for (const fileName of readdirSync(pluginDirectory, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".cs") && !/^(bin|obj)[\\/]/.test(name))) {
       if (fileName === "Civil3DCompatibility.cs") continue;
       const source = readFileSync(`${pluginDirectory}/${fileName}`, "utf8");
       const count = countDirectReflectionLines(source);

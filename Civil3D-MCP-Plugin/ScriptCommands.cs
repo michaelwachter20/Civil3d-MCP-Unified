@@ -225,6 +225,7 @@ public static class ScriptCommands
       // What the command changes among the system variables (SystemVariableWatch); the dialog switches go back when it
       // fails or is left waiting (the ed-fos/autocad-mcp review: a SAVEAS that stopped early left FILEDIA at 0).
       var watch = SystemVariableWatch.Take();
+      Extras.ExtrasCommands.WithoutWindows = true; // the user's own tools don't pop up a window for the AI
       try
       {
         await document.Editor.CommandAsync(answers);
@@ -239,6 +240,7 @@ public static class ScriptCommands
       }
       finally
       {
+        Extras.ExtrasCommands.WithoutWindows = false;
         presser?.Dispose();
       }
 

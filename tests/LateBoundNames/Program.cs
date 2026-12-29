@@ -149,7 +149,8 @@ static IEnumerable<(string File, int Line, string Helper, List<string> Names)> F
     @"\b(GetPropertyValue|GetIndexedPropertyValue|TrySetProperty|InvokeMethod|GetComProperty|GetStringProperty|GetDoubleProperty|GetBoolProperty|GetAnyDouble|GetAnyString|GetAnyBool|TryInvokeCandidates)\s*(<[^>()]*>)?\s*\(",
     RegexOptions.Compiled);
   var literal = new Regex("\"([A-Za-z_][A-Za-z0-9_]*)\"", RegexOptions.Compiled);
-  foreach (var path in Directory.EnumerateFiles(pluginFolder, "*.cs").OrderBy(path => path, StringComparer.Ordinal))
+  var sources = Directory.EnumerateFiles(pluginFolder, "*.cs").Concat(Directory.EnumerateFiles(Path.Combine(pluginFolder, "Extras"), "*.cs"));
+  foreach (var path in sources.OrderBy(path => path, StringComparer.Ordinal))
   {
     var lines = File.ReadAllLines(path);
     for (var index = 0; index < lines.Length; index++)

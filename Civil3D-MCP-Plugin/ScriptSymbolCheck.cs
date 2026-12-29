@@ -44,6 +44,9 @@ internal static class ScriptSymbolCheck
     "Civil3DMcpPlugin.SectionSourceInfo",
     "Civil3DMcpPlugin.ReferenceDrawing",
     "Civil3DMcpPlugin.OpenDrawingInfo",
+    // point.GetLabelExtents(): measures, changes nothing.
+    "Civil3DMcpPlugin.Extras.LabelExtents",
+    "Civil3DMcpPlugin.Extras.LabelExtentsExtensions",
   };
 
   private static readonly string PluginAssemblyName = typeof(ScriptSymbolCheck).Assembly.GetName().Name ?? "Civil3DMcpPlugin";

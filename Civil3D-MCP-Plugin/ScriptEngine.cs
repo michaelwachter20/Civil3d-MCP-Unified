@@ -104,6 +104,8 @@ internal static class ScriptEngine
     "Autodesk.Civil.Settings",
     // So scripts can name ReferenceDrawing / OpenDrawingInfo (plugin internals stay blocked by the sandbox).
     "Civil3DMcpPlugin",
+    // point.GetLabelExtents() and label.GetLabelExtents() (Extras/LabelExtents.cs).
+    "Civil3DMcpPlugin.Extras",
   };
 
   /// <summary>Longest time limit one call may ask for with <c>timeoutSeconds</c> (30 minutes).</summary>
