@@ -298,7 +298,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_help` | Searches the Autodesk Offline Help installed with Civil 3D, with images and tutorial videos |
+| `civil3d_help` | Searches the Autodesk Offline Help installed with Civil 3D, with images and tutorial videos, or Autodesk's online help and support articles |
 | `civil3d_docs` | The tool catalog (`list_tool_capabilities`) and the request router (`orchestrate`) |
 | `civil3d_orchestrate` | Routes a plain-language Civil 3D request to a tool and action, plans it, optionally runs it |
 | `list_tool_capabilities` | Domain and capability metadata for the whole tool catalog |
@@ -815,6 +815,18 @@ playback needs internet access.
 { "action": "search", "query": "how do I create grading criteria?", "version": "2027" }
 ```
 
+**Autodesk's online help.** `search_online` asks Autodesk's own public
+[Product Help MCP server](https://help.autodesk.com/view/ADSKMCP/ENU/?guid=ADSKMCP_ProductHelpMcp_autodesk_product_help_mcp_server_html),
+which also has the support articles: error messages, known problems and fixes. No sign-in is needed. The AI uses it when
+the installed help has no good answer, or none is installed. It is the only part of this server that calls the internet,
+and it sends Autodesk the search words, the language, the product and the release, nothing about your drawing; a query
+that names one of your jobs, a drawing file or a folder is refused before anything is sent. `CIVIL3D_ONLINE_HELP=false`
+turns it off.
+
+```json
+{ "action": "search_online", "query": "profile view band labels missing" }
+```
+
 Other actions: `get_topic` (one topic by id, `includeImages`), `search_videos` (`maxVideos`), `status`, and
 `reindex` (only with `CIVIL3D_ENABLE_HELP_REINDEX=true`). `includeVideos: false` leaves the video out.
 
@@ -907,6 +919,7 @@ that starts Civil 3D (a user environment variable, then restart Civil 3D). A few
 | `CIVIL3D_HELP_CACHE_ROOT` | `%LOCALAPPDATA%\Civil3DMcp\help-index` | Help index folder |
 | `CIVIL3D_ENABLE_HELP_REINDEX` | `false` | Allows `civil3d_help action=reindex` |
 | `CIVIL3D_HELP_MAX_IMAGE_BYTES` | `6291456` | Most image bytes in one help answer |
+| `CIVIL3D_ONLINE_HELP` | on | `false` turns off `civil3d_help action=search_online` (Autodesk's online help) |
 | `CIVIL3D_VIDEO_CATALOG` | bundled catalog | A refreshed video catalog (`scripts/scrape_autodesk_videos.py`) |
 | `CIVIL3D_DEBUG_PATHS` | `false` | `true` shows local help paths in answers |
 | `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge (see [HTTP bridge](#http-bridge)) |

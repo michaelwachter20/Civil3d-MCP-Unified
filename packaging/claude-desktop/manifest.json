@@ -30,6 +30,7 @@
         "CIVIL3D_HELP_ROOT": "${user_config.help_root}",
         "CIVIL3D_HELP_VERSION": "${user_config.help_version}",
         "CIVIL3D_ENABLE_HELP_REINDEX": "${user_config.enable_help_reindex}",
+        "CIVIL3D_ONLINE_HELP": "${user_config.online_help}",
         "CIVIL3D_LOG_LEVEL": "${user_config.log_level}"
       }
     }
@@ -103,6 +104,13 @@
       "title": "Allow help reindex",
       "description": "Allows agents to explicitly rebuild the local offline-help search cache.",
       "default": false,
+      "required": false
+    },
+    "online_help": {
+      "type": "boolean",
+      "title": "Search Autodesk's online help",
+      "description": "Lets agents search Autodesk's public online help and support articles. Only the search words, language, product and release are sent.",
+      "default": true,
       "required": false
     },
     "log_level": {

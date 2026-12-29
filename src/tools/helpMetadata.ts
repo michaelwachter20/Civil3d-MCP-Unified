@@ -3,14 +3,14 @@
 // text (civil3d_docs, the orchestrator); change it on purpose only.
 import type { ToolCatalogEntry } from "./toolMetadata.js";
 
-/** civil3d_help: read-only search of the installed Autodesk Offline Help and the tutorial video catalog. */
+/** civil3d_help: read-only search of the installed Offline Help, Autodesk's online help and the tutorial video catalog. */
 export const HELP_TOOL_CATALOG_ENTRY: ToolCatalogEntry = {
   toolName: "civil3d_help",
-  displayName: "Civil 3D Offline Help",
-  description: "Search installed Autodesk Civil 3D offline help and retrieve cited topics with renderable images.",
+  displayName: "Civil 3D Help",
+  description: "Search installed Autodesk Civil 3D offline help and retrieve cited topics with renderable images, or search Autodesk's online help and support articles.",
   domain: "help",
   capabilities: ["query"],
-  operations: ["search", "search_videos", "get_topic", "status", "reindex"],
+  operations: ["search", "search_online", "search_videos", "get_topic", "status", "reindex"],
   requiresActiveDrawing: false,
   safeForRetry: true,
   status: "implemented",

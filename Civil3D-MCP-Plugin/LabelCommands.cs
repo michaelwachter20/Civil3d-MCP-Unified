@@ -144,6 +144,12 @@ public static class LabelCommands
         if (target is DBObject dbTarget && !dbTarget.IsWriteEnabled) dbTarget.UpgradeOpen();
       }
 
+      // Pipe, structure and profile view labels are made on the current layer; put them on the drawing's label layer
+      // (alignment and surface labels land there by themselves; seen on 2027).
+      void ToLabelLayer(ObjectId labelId, Autodesk.Civil.Settings.SettingsObjectLayerType kind) =>
+        CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Label>(transaction, labelId, OpenMode.ForWrite).LayerId =
+          LookupUtils.GetObjectLayerId((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc, database, transaction, null, kind);
+
       if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase) && string.Equals(labelType, "label_set", StringComparison.OrdinalIgnoreCase))
       {
         ForLabelSet();
@@ -284,6 +290,7 @@ public static class LabelCommands
         }
 
         var labelId = Autodesk.Civil.DatabaseServices.StationElevationLabel.Create(profileViewId, styleId, RequireMarkerStyle(typedCivilDoc), station, elevation);
+        ToLabelLayer(labelId, Autodesk.Civil.Settings.SettingsObjectLayerType.ProfileViewLabeling);
         return new Dictionary<string, object?>
         {
           ["objectType"] = objectType,
@@ -328,6 +335,7 @@ public static class LabelCommands
       {
         var styleId = FindLabelStyleId(civilDoc, transaction, objectType, labelStyle);
         var labelId = Autodesk.Civil.DatabaseServices.PipeLabel.Create(target.ObjectId, 0.5, styleId);
+        ToLabelLayer(labelId, Autodesk.Civil.Settings.SettingsObjectLayerType.PipeLabeling);
         return new Dictionary<string, object?>
         {
           ["objectType"] = objectType,
@@ -343,6 +351,7 @@ public static class LabelCommands
       {
         var styleId = FindLabelStyleId(civilDoc, transaction, objectType, labelStyle);
         var labelId = Autodesk.Civil.DatabaseServices.StructureLabel.Create(target.ObjectId, styleId, ((Autodesk.Civil.DatabaseServices.Structure)target).Position);
+        ToLabelLayer(labelId, Autodesk.Civil.Settings.SettingsObjectLayerType.StructureLabeling);
         return new Dictionary<string, object?>
         {
           ["objectType"] = objectType,

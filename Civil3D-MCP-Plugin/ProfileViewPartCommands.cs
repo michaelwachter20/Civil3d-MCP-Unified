@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.DatabaseServices;
+using Autodesk.Civil.Settings;
 
 namespace Civil3DMcpPlugin;
 
@@ -18,10 +19,9 @@ public static class ProfileViewPartCommands
   /// <c>startStructure</c> to <c>endStructure</c> (Civil 3D's shortest path), <c>partNames</c>, or <c>allParts</c> true.
   /// Parts beyond the view's stations aren't drawn (<c>outsideView</c>). Pipes and structures get a label unless
   /// <c>labels</c> is false, in <c>pipeLabelStyle</c> / <c>structureLabelStyle</c>, else the network's profile label
-  /// style, else the drawing's default; a part that already has one in this view keeps it. A part whose drawing in
-  /// this view can't be told from another view's isn't labelled, and is listed. CIVIL3D.INVALID_INPUT when no or more
-  /// than one way is given or nothing is alongside the view; CIVIL3D.OBJECT_NOT_FOUND for an unknown name;
-  /// CIVIL3D.API_ERROR when Civil 3D refuses a part (nothing kept).
+  /// style, else the drawing's default, on the drawing's pipe and structure label layers; a part that already has one in
+  /// this view keeps it. CIVIL3D.INVALID_INPUT when no or more than one way is given or nothing is alongside the view;
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown name; CIVIL3D.API_ERROR when Civil 3D refuses a part (nothing kept).
   /// </summary>
   public static Task<object?> AddPipePartsAsync(JsonObject? parameters)
   {
@@ -56,7 +56,6 @@ public static class ProfileViewPartCommands
       var pipeStyleId = labels ? LabelStyle(network.PipeProfileLabelStyleId, () => LookupUtils.GetPipeLabelStyleId(civilDoc, transaction, pipeLabelStyle), pipeLabelStyle) : ObjectId.Null;
       var structureStyleId = labels ? LabelStyle(network.StructureProfileLabelStyleId, () => LookupUtils.GetStructureLabelStyleId(civilDoc, transaction, structureLabelStyle), structureLabelStyle) : ObjectId.Null;
 
-      var drawnBefore = PartsInViews(database, transaction);
       var added = new List<string>();
       var alreadyDrawn = new List<string>();
       var outsideView = new List<string>();
@@ -108,41 +107,37 @@ public static class ProfileViewPartCommands
       var labelled = new List<string>();
       var labelledBefore = 0;
       var notLabelled = new List<string>();
-      var notFound = 0;
       if (labels)
       {
-        var drawnNow = PartsInViews(database, transaction);
+        var drawings = PartDrawings(database, transaction);
+        // Label.Create puts a label on the current layer, not the drawing's label layer.
+        var pipeLayerId = LookupUtils.GetObjectLayerId(civilDoc, database, transaction, null, SettingsObjectLayerType.PipeLabeling);
+        var structureLayerId = LookupUtils.GetObjectLayerId(civilDoc, database, transaction, null, SettingsObjectLayerType.StructureLabeling);
         var withLabel = PipeProfileLabel.GetAvailableLabelIds(viewId).Cast<ObjectId>()
           .Concat(StructureProfileLabel.GetAvailableLabelIds(viewId).Cast<ObjectId>())
           .Select(id => CivilObjectUtils.GetRequiredObject<PartProfileLabel>(transaction, id, OpenMode.ForRead).FeatureId)
           .ToHashSet();
         foreach (var part in chosen.Where(part => newlyDrawn.Contains(part.ObjectId) || part.GetProfileViewsDisplayingMe().Contains(viewId)))
         {
-          var candidates = drawnNow.GetValueOrDefault(part.ObjectId) ?? new List<ObjectId>();
-          if (newlyDrawn.Contains(part.ObjectId)) candidates = candidates.Except(drawnBefore.GetValueOrDefault(part.ObjectId) ?? new List<ObjectId>()).ToList();
-          if (candidates.Any(withLabel.Contains))
+          if (!drawings.TryGetValue(part.ObjectId, out var drawingId))
           {
-            labelledBefore++;
+            notLabelled.Add(part.Name);
             continue;
           }
 
-          // A part drawn in several views has one drawing in each, and a drawing doesn't say which view it is in.
-          if (candidates.Count != 1)
+          if (withLabel.Contains(drawingId))
           {
-            notLabelled.Add(part.Name);
-            if (candidates.Count == 0) notFound++;
+            labelledBefore++;
             continue;
           }
 
           try
           {
             // The two take their ids in opposite order.
-            if (part is Pipe)
-            {
-              if (pipeStyleId.IsNull) PipeProfileLabel.Create(candidates[0], viewId); else PipeProfileLabel.Create(candidates[0], viewId, 0.5, pipeStyleId);
-            }
-            else if (structureStyleId.IsNull) StructureProfileLabel.Create(viewId, candidates[0]);
-            else StructureProfileLabel.Create(viewId, candidates[0], structureStyleId);
+            var labelId = part is Pipe
+              ? pipeStyleId.IsNull ? PipeProfileLabel.Create(drawingId, viewId) : PipeProfileLabel.Create(drawingId, viewId, 0.5, pipeStyleId)
+              : structureStyleId.IsNull ? StructureProfileLabel.Create(viewId, drawingId) : StructureProfileLabel.Create(viewId, drawingId, structureStyleId);
+            CivilObjectUtils.GetRequiredObject<PartProfileLabel>(transaction, labelId, OpenMode.ForWrite).LayerId = part is Pipe ? pipeLayerId : structureLayerId;
           }
           catch (Exception exception) when (exception is Autodesk.AutoCAD.Runtime.Exception or ArgumentException or InvalidOperationException)
           {
@@ -168,9 +163,7 @@ public static class ProfileViewPartCommands
         ["largestOffset"] = Math.Round(largestOffset, 3),
         ["note"] = notLabelled.Count == 0
           ? null
-          : "Label the parts in notLabelled by hand: "
-            + (notLabelled.Count > notFound ? $"{notLabelled.Count - notFound} are drawn in more than one profile view, and Civil 3D doesn't say which drawing belongs to which view. " : string.Empty)
-            + (notFound > 0 ? $"For {notFound}, the drawing in this view wasn't found." : string.Empty),
+          : "Label the parts in notLabelled by hand: Civil 3D gave no profile drawing of them to put a label on.",
       };
     });
   }
@@ -221,18 +214,18 @@ public static class ProfileViewPartCommands
   private static ObjectId LabelStyle(ObjectId networkStyleId, Func<ObjectId> named, string? name) =>
     !string.IsNullOrWhiteSpace(name) ? named() : networkStyleId.IsNull || networkStyleId.IsErased ? ObjectId.Null : networkStyleId;
 
-  /// <summary>Every drawing of a pipe or structure in a profile view (ProfileViewPart), by the part it draws.</summary>
-  private static Dictionary<ObjectId, List<ObjectId>> PartsInViews(Database database, Transaction transaction)
+  /// <summary>The profile drawing (ProfileViewPart) of each part drawn in any profile view, by the part. Civil 3D keeps
+  /// one per part and shows it in every view the part is in (seen on 2027); a label belongs to it and to one view.</summary>
+  private static Dictionary<ObjectId, ObjectId> PartDrawings(Database database, Transaction transaction)
   {
-    var found = new Dictionary<ObjectId, List<ObjectId>>();
+    var found = new Dictionary<ObjectId, ObjectId>();
     var wanted = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(ProfileViewPart));
     var modelSpace = CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead);
     foreach (ObjectId id in modelSpace)
     {
       if (id.IsErased || !id.ObjectClass.IsDerivedFrom(wanted)) continue;
       var drawing = CivilObjectUtils.GetRequiredObject<ProfileViewPart>(transaction, id, OpenMode.ForRead);
-      if (!found.TryGetValue(drawing.ModelPartId, out var list)) found[drawing.ModelPartId] = list = new List<ObjectId>();
-      list.Add(id);
+      found.TryAdd(drawing.ModelPartId, id);
     }
 
     return found;

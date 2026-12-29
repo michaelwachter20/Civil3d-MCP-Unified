@@ -76,10 +76,12 @@ public static class SuperelevationCommands
   /// <summary>
   /// Whether the alignment has superelevation. Civil 3D lists every curve whether or not it was ever designed, with its
   /// start and end as critical stations and 0 slopes; calculated superelevation adds the transition stations between
-  /// them, and one typed in by hand has slopes.
+  /// them, and one typed in by hand has slopes. The alignment's own two ends can be listed too, on an alignment without
+  /// a single curve as well, and say nothing.
   /// </summary>
   private static bool HasSuperelevation(Alignment alignment) =>
-    alignment.SuperelevationCriticalStations.Count > alignment.SuperelevationCurves.Count * 2
+    alignment.SuperelevationCriticalStations.Cast<SuperelevationCriticalStation>().Count(station => station.StationType is not
+      (SuperelevationCriticalStationType.BeginAlignment or SuperelevationCriticalStationType.EndAlignment)) > alignment.SuperelevationCurves.Count * 2
       || ReadSuperelevationTable(alignment).Any(row =>
         Math.Abs(row["leftSlope"] as double? ?? 0) > 1e-9 || Math.Abs(row["rightSlope"] as double? ?? 0) > 1e-9);
 

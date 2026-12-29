@@ -539,6 +539,14 @@ approves, test, commit, then delete the clone.
   **Fixed 2026-12-10:** those commands now open the same Allow / Don't allow window as the points question first,
   showing the command and the path (FileWriteGate, ConsentWindow).
 
+### Autodesk Product Help MCP Server - connected 2026-12-29
+
+- <https://help.autodesk.com/view/ADSKMCP/ENU/?guid=ADSKMCP_ProductHelpMcp_autodesk_product_help_mcp_server_html>,
+  Autodesk's own hosted server (no source; public, read-only, no sign-in), two tools: the product list and a search of
+  the online help and support articles of 110+ products. Asked by the user to be added.
+- **Built:** `civil3d_help action=search_online` asks it (`src/help/onlineHelp.ts`), with Civil 3D or AutoCAD as the
+  product. Our local search stays first: it works offline and has the images and videos.
+
 ## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N5 built for v3.5.0; N6-N12 wait for the user)
 
 Checked again for what is new since the reviews above. No code change: antonhofstader (af872ce), DaniGhosy (10b1900),

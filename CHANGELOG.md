@@ -19,10 +19,11 @@ both parts.
 - **An undo that couldn't be checked says so.** When the AI's change only touched objects that were already there, the
   check answered ok; it now answers "not checked". Undoing a change to a surface that was already there asks first
   (`undoSurfaceEdits`): Civil 3D's own undo of one closed Civil 3D 2025 or left the change in place.
-- **Profile view bands show their profiles.** A band set applied through the API came without the profiles its bands show,
-  and sometimes with the labels off. `view_create` and `view_band_set` now set the ground and design profile, turn the
-  labels on where the band set has them, and list the bands; `bandGroundProfile` and `bandDesignProfile` name the
-  profiles when the alignment has several.
+- **Profile view bands show their profiles.** A band set applied through the API showed the alignment's first profile as
+  both the ground and the design, and lost its labels when applied a second time. `view_create` and `view_band_set` now
+  set the ground and design profile, keep the labels on where the band set has them, and list the bands;
+  `bandGroundProfile` and `bandDesignProfile` name the profiles when the alignment has several, and the answer says when
+  it couldn't tell which one.
 - **Scripts that would close Civil 3D are refused**, with what to use instead: `IsEditable` and `IsEditableFeature`,
   `IsHidden` of a subassembly's points opened for read, `QTOUtility.GenerateXMLReport`, `GetAllObjects`, and a loop over a
   TIN surface's triangles that doesn't check `Triangles.Count` first. **A saved script with such a loop needs that check
@@ -32,9 +33,10 @@ both parts.
 - **Corridor quantities at a region boundary** use each region's own section, and `section_at` says when a station is
   shared and places an offset assembly's points where they are.
 - **A changed subassembly parameter names the corridors to rebuild.**
+- **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
-  superelevation was never designed; a script that sets a sample line's `LockToStation` is refused in a preview, where it
+  superelevation was never designed, and `get` no longer says a road without curves has some; a script that sets a sample line's `LockToStation` is refused in a preview, where it
   couldn't be taken back.
 
 **New**
@@ -45,6 +47,9 @@ both parts.
 - **Edit grade points in place:** `civil3d_profile` `edit_pvis` raises, lowers or moves PVIs of a design profile. The
   profile stays the same object, so its labels, views and corridors stay connected. Curves keep their length or K, the
   whole layout is checked first, and the answer names the corridors to rebuild.
+- **Autodesk's online help:** `civil3d_help` `search_online` searches Autodesk's own public help server, support articles
+  and known problems included, with no sign-in. Only the search words, language, product and release are sent; a query
+  that names a job, a drawing file or a folder is refused first. `CIVIL3D_ONLINE_HELP=false` turns it off.
 - **Edit a corridor region:** `civil3d_corridor` `region_edit` changes its stations and section spacing and adds sections,
   also at a sample line group's stations.
 - **"Not found" answers name the closest matches**, for alignments, profiles, surfaces, corridors, pipes, point groups,
