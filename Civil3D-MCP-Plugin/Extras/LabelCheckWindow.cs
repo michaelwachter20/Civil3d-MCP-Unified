@@ -142,7 +142,8 @@ internal static class LabelCheckWindow
     }
   }
 
-  private static Point2d ToView(ViewTableRecord view, Point3d world)
+  /// <summary>A point in the drawing as the view's own coordinates, for centering a turned view on it.</summary>
+  internal static Point2d ToView(ViewTableRecord view, Point3d world)
   {
     var toWorld = Matrix3d.Rotation(-view.ViewTwist, view.ViewDirection, view.Target) *
       Matrix3d.Displacement(view.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(view.ViewDirection);

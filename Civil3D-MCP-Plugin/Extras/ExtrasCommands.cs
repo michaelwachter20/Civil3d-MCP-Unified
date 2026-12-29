@@ -2,6 +2,7 @@
 // they need no AI connection and aren't MCP tools. As commands they already hold the drawing's lock and are one undo step
 // each, so they don't go through CivilExecution, whose host queue is for the AI's requests (MCPRUN does the same).
 // When the AI runs one (acad_command), no window pops up in front of the user: the results go to the command line.
+// The label commands are here; SectionCommands.cs and DimensionCommands.cs have the other panels'.
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -14,9 +15,9 @@ using App = Autodesk.AutoCAD.ApplicationServices.Application;
 namespace Civil3DMcpPlugin.Extras;
 
 /// <summary>AutoCAD commands of the Extras tab.</summary>
-public sealed class ExtrasCommands
+public sealed partial class ExtrasCommands
 {
-  /// <summary>How many overlaps the command line lists when there is no window.</summary>
+  /// <summary>How many lines of results the command line gets when there is no window.</summary>
   private const int LinesWithoutWindow = 60;
 
   /// <summary>Set while the AI runs a command, by ScriptCommands.RunAcadCommandAsync.</summary>
@@ -102,6 +103,43 @@ public sealed class ExtrasCommands
     foreach (var note in result.Notes.Distinct()) editor.WriteMessage($"\n{note}");
     if (LabelBoxes.On) LabelBoxes.Show(result);
     if (!WithoutWindows || LabelCheckWindow.IsOpen) LabelCheckWindow.Show(result);
+  }
+
+  /// <summary>Asks for objects: an empty list for Enter, null when the user pressed Esc.</summary>
+  private static List<ObjectId>? Select(Editor editor, string prompt)
+  {
+    var picked = editor.GetSelection(new PromptSelectionOptions { MessageForAdding = $"\n{prompt}: ", RejectObjectsOnLockedLayers = false });
+    return picked.Status switch
+    {
+      PromptStatus.OK => picked.Value.GetObjectIds().ToList(),
+      PromptStatus.Error or PromptStatus.None => new List<ObjectId>(), // Enter without a selection answers Error
+      _ => null,
+    };
+  }
+
+  private static bool Yes(Editor editor, string question)
+  {
+    var ask = new PromptKeywordOptions($"\n{question}?") { AllowNone = true };
+    ask.Keywords.Add("Yes");
+    ask.Keywords.Add("No");
+    ask.Keywords.Default = "No";
+    return editor.GetKeywords(ask) is { Status: PromptStatus.OK, StringResult: "Yes" };
+  }
+
+  private static string Count(int number, string one) => $"{number} {one}{(number == 1 ? string.Empty : "s")}";
+
+  /// <summary>A heading with its lines, as many as are readable on the command line. Nothing when there are no lines.</summary>
+  private static void Say(Editor editor, string heading, IReadOnlyCollection<string> lines)
+  {
+    if (lines.Count == 0) return;
+    editor.WriteMessage($"\n{heading}");
+    foreach (var line in lines.Take(LinesWithoutWindow)) editor.WriteMessage($"\n  {line}");
+    if (lines.Count > LinesWithoutWindow) editor.WriteMessage($"\n  ... and {lines.Count - LinesWithoutWindow} more.");
+  }
+
+  private static void SayLocked(Editor editor, int locked)
+  {
+    if (locked > 0) editor.WriteMessage($"\n{locked} left as they are: they are on a locked layer.");
   }
 
   /// <summary>Runs a command's work; an error is logged and said on the command line instead of reaching Civil 3D.</summary>

@@ -112,6 +112,35 @@ internal static class ExtrasRibbon
           draw.DrawLine(Line(Ink, 2), new Point(4, 21), new Point(4, 27));
           draw.DrawLine(Line(Ink, 2), new Point(28, 21), new Point(28, 27));
           break;
+        case ExtrasIcon.SectionAdd:
+        case ExtrasIcon.SectionRemove:
+        case ExtrasIcon.SectionLabels:
+          // A ground line on a section's axis, with a plus, a minus or a label above it.
+          draw.DrawLine(Line(Ink, 2), new Point(3, 4), new Point(3, 29));
+          draw.DrawLine(Line(Ink, 2), new Point(3, 29), new Point(29, 29));
+          draw.DrawLine(Line(Ink, 2), new Point(6, 24), new Point(16, 20));
+          draw.DrawLine(Line(Ink, 2), new Point(16, 20), new Point(28, 24));
+          if (icon == ExtrasIcon.SectionLabels)
+          {
+            Box(9, 4, 18, 8, Good);
+            draw.DrawLine(Line(Ink, 1.5), new Point(16, 12), new Point(16, 19));
+            break;
+          }
+
+          var mark = icon == ExtrasIcon.SectionAdd ? Good : Bad;
+          draw.DrawLine(Line(mark, 3.5), new Point(11, 10), new Point(23, 10));
+          if (icon == ExtrasIcon.SectionAdd) draw.DrawLine(Line(mark, 3.5), new Point(17, 4), new Point(17, 16));
+          break;
+        case ExtrasIcon.Attach:
+        case ExtrasIcon.Unattached:
+          // A dimension over a line: on its ends, or shifted off them.
+          var on = icon == ExtrasIcon.Attach;
+          var shift = on ? 0 : 5;
+          draw.DrawLine(Line(Ink, 3), new Point(4, 27), new Point(on ? 28 : 23, 27));
+          draw.DrawLine(Line(on ? Good : Bad, 2), new Point(4 + shift, 11), new Point(28, 11));
+          draw.DrawLine(Line(on ? Good : Bad, 2), new Point(4 + shift, 6), new Point(4 + shift, on ? 25 : 20));
+          draw.DrawLine(Line(on ? Good : Bad, 2), new Point(28, 6), new Point(28, on ? 25 : 20));
+          break;
         default:
           foreach (var y in new[] { 7.0, 16.0, 25.0 })
           {

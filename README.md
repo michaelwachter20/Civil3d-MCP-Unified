@@ -136,6 +136,11 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 | **Fix Labels** | `C3DLABELFIX` | Moves overlapping point labels to the nearest clear spot, up to about half an inch on the sheet. One Undo takes it back |
 | **Show Boxes** | `C3DLABELBOXES` | Outlines every label on screen, red where it overlaps something. Not plotted or saved |
 | **Label Size** | `C3DLABELSIZE` | Pick a label: how big it prints and where it is |
+| **Add Objects** | `C3DSECTIONADD` | Shows points, blocks, 3D polylines, feature lines, survey figures and solids in every section view they belong in. Select them once; there is no window to answer per view |
+| **Remove Objects** | `C3DSECTIONREMOVE` | Takes them out again, with their labels. Select them in a view, or the object itself in plan to remove it from every view |
+| **Object Labels** | `C3DSECTIONLABELS` | Adds, restyles or removes their labels, also for objects off the sample line, which Civil 3D doesn't label |
+| **Attach Dimensions** | `C3DDIMATTACH` | Attaches dimensions to the lines and polylines they sit on, so they follow when those change |
+| **Check Dimensions** | `C3DDIMCHECK` | Finds and selects the dimensions that aren't attached to anything. Changes nothing |
 | **What's in Here** | `C3DEXTRAS` | The list of tools |
 
 - Double-click into a viewport to check just that one, or stay on the sheet to check every viewport on it. On the model
@@ -147,7 +152,18 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
   a fix, check the other sheets that show the same points.
 - Lines, alignments and feature lines count when you tick the box in the window. Surfaces, blocks and xrefs aren't checked.
 
-Scripts and other .NET plugins get the same measurements: `point.GetLabelExtents()`, `label.GetLabelExtents(viewportId)`
+**Sections.** A point or block goes into a section view when it is beside the view's sample line, no farther from it than the
+distance you give, and inside the view's offsets; a line goes in where it crosses the sample line. What a view already shows
+isn't added twice. Removing takes only the mark out of the view: the object itself stays where it is, a COGO point included.
+A COGO point or feature line on a locked layer can't be added; Civil 3D doesn't allow it. For COGO points and feature lines
+the screen jumps to each mark for a moment while it is removed, then back.
+
+**Dimensions.** Linear, aligned and ordinate dimensions can be attached to lines and polylines in the same space. A
+dimension is attached only when its points are exactly on an end or corner already, so what it measures doesn't change;
+the others are listed with the reason and selected. It is AutoCAD's own attachment, so it stays with the drawing and works
+without this plugin.
+
+Scripts and other .NET plugins get the same label measurements: `point.GetLabelExtents()`, `label.GetLabelExtents(viewportId)`
 (`Civil3DMcpPlugin.Extras`), and `LabelWatch` for a notice when labels change. Call them from a command, `MCPRUN` or
 `civil3d_execute`; Civil 3D doesn't draw labels for a read-only `civil3d_query`.
 

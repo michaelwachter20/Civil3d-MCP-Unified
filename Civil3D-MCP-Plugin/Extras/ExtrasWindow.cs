@@ -50,7 +50,9 @@ internal static class ExtrasWindow
     scripts.Inlines.Add(new Run("point.GetLabelExtents() and label.GetLabelExtents(viewportId) return the same measurements."));
     panel.Children.Add(scripts);
 
-    _open = Create("What's in Civil 3D Extras", panel, 520);
+    // The list is longer than a small screen is high.
+    var scroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = SystemParameters.WorkArea.Height * 0.85 };
+    _open = Create("What's in Civil 3D Extras", scroll, 560);
     _open.SizeToContent = SizeToContent.Height;
     _open.ResizeMode = ResizeMode.NoResize;
     _open.Closed += (_, _) => _open = null;

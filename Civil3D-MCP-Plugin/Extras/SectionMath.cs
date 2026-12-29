@@ -1,0 +1,42 @@
+// SectionMath.cs - where an object is along a sample line: how far from the line, and at which offset. No Civil 3D types,
+// so the .NET harness tests it (tests/FileBoundaryHarness/SectionMathChecks.cs).
+namespace Civil3DMcpPlugin.Extras;
+
+/// <summary>Plane geometry for Add Objects (SectionObjects).</summary>
+internal static class SectionMath
+{
+  /// <summary>
+  /// The spot on a sample line nearest to a point: the distance to it, and its offset, measured along the line from the
+  /// vertex on the alignment (left is negative). <paramref name="path"/> runs from left to right. Null when the point is
+  /// past either end of the line, beside no part of it.
+  /// </summary>
+  public static (double Distance, double Offset)? Along(IReadOnlyList<P2> path, int center, P2 point)
+  {
+    (double Distance, double Offset)? best = null;
+    var nearest = double.MaxValue;
+    var toCenter = 0.0;
+    for (var i = 0; i < center; i++) toCenter += (path[i + 1] - path[i]).Length;
+    var run = 0.0;
+    for (var i = 0; i + 1 < path.Count; i++)
+    {
+      var side = path[i + 1] - path[i];
+      var length = side.Length;
+      if (length <= 0) continue;
+      var along = (point - path[i]).Dot(side) / length;
+      var held = Math.Clamp(along, 0, length);
+      var distance = (point - (path[i] + side * (held / length))).Length;
+      if (distance < nearest)
+      {
+        nearest = distance;
+        const double Rounding = 1e-6;
+        // Past the end of a middle side the point belongs to the corner; past an end of the whole line it isn't beside it,
+        // and stays so unless another side is nearer.
+        var past = i == 0 && along < -Rounding || i + 2 == path.Count && along > length + Rounding;
+        best = past ? null : (distance, run + held - toCenter);
+      }
+
+      run += length;
+    }
+    return best;
+  }
+}

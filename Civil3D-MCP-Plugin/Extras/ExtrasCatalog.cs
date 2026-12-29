@@ -15,6 +15,11 @@ internal enum ExtrasIcon
   Boxes,
   Size,
   List,
+  SectionAdd,
+  SectionRemove,
+  SectionLabels,
+  Attach,
+  Unattached,
 }
 
 internal static class ExtrasCatalog
@@ -43,6 +48,26 @@ internal static class ExtrasCatalog
     new ExtrasTool("Labels", "Label\nSize", "C3DLABELSIZE",
       "Pick a label or a point: shows how big its label prints and where it is.",
       ExtrasIcon.Size),
+    new ExtrasTool("Sections", "Add\nObjects", "C3DSECTIONADD",
+      "Shows points, blocks, 3D polylines, feature lines, survey figures and solids in section views. Select them once: each " +
+      "goes into every section view whose sample line it is near, with no window to answer per view.",
+      ExtrasIcon.SectionAdd),
+    new ExtrasTool("Sections", "Remove\nObjects", "C3DSECTIONREMOVE",
+      "Takes added objects out of section views, with their labels. Select them in a view, select the object itself in plan to " +
+      "remove it from every view, or select whole views. The objects themselves stay in the drawing.",
+      ExtrasIcon.SectionRemove),
+    new ExtrasTool("Sections", "Object\nLabels", "C3DSECTIONLABELS",
+      "Adds, restyles or removes the labels of added objects in section views, also for objects off the sample line, which " +
+      "Civil 3D doesn't label by itself.",
+      ExtrasIcon.SectionLabels),
+    new ExtrasTool("Dimensions", "Attach\nDimensions", "C3DDIMATTACH",
+      "Attaches dimensions to the lines and polylines they sit on, so they follow when those change. Only where a dimension is " +
+      "exactly on an end or corner already; the rest are listed, never guessed. What a dimension measures doesn't change.",
+      ExtrasIcon.Attach),
+    new ExtrasTool("Dimensions", "Check\nDimensions", "C3DDIMCHECK",
+      "Finds and selects the dimensions on this tab that aren't attached to anything, so they would stay behind when the drawing " +
+      "changes. Changes nothing.",
+      ExtrasIcon.Unattached),
     new ExtrasTool("About", "What's\nin Here", "C3DEXTRAS",
       "This list.",
       ExtrasIcon.List),

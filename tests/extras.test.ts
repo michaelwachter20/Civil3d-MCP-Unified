@@ -15,7 +15,8 @@ const code = (file: string) => plugin(file).replace(/^\s*\/\/.*$/gm, "");
 describe("Civil 3D Extras", () => {
   it("lists every command it has, and has every command it lists", () => {
     const listed = [...plugin("Extras/ExtrasCatalog.cs").matchAll(/new ExtrasTool\("[^"]+", "[^"]+", "(\w+)"/g)].map((match) => match[1]).sort();
-    const commands = [...plugin("Extras/ExtrasCommands.cs").matchAll(/\[CommandMethod\("(\w+)"\)\]/g)].map((match) => match[1]).sort();
+    const source = ["ExtrasCommands", "SectionCommands", "DimensionCommands"].map((file) => plugin(`Extras/${file}.cs`)).join("\n");
+    const commands = [...source.matchAll(/\[CommandMethod\("(\w+)"\)\]/g)].map((match) => match[1]).sort();
     expect(listed.length).toBeGreaterThan(0);
     expect(commands).toEqual(listed);
     expect(plugin("Extras/ExtrasCommands.cs")).toContain("[assembly: CommandClass(typeof(Civil3DMcpPlugin.Extras.ExtrasCommands))]");
@@ -33,16 +34,57 @@ describe("Civil 3D Extras", () => {
   });
 
   it("moves labels only, in one file, and checks the point stayed put", () => {
+    // SectionObjects and DimensionLinks write other things: the next two tests say what.
+    const writes = ["LabelFix.cs", "SectionObjects.cs", "DimensionLinks.cs"];
     for (const file of extras) {
       const source = code(`Extras/${file}`);
       expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
-      if (file === "LabelFix.cs") continue;
+      if (writes.includes(file)) continue;
       // The one other write: layers unlocked while measuring, in a transaction that is always rolled back (next tests).
       const rest = file === "LabelPieces.cs" ? source.replace("((LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForWrite)).IsLocked = false;", "") : source;
       expect(rest, file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|LabelLocation\s*=(?!=)|ResetLabelLocation/);
     }
     expect(plugin("Extras/LabelFix.cs")).toContain("if (!point.Location.IsEqualTo(location)) throw");
     expect(plugin("Extras/LabelFix.cs")).toMatch(/point\.ResetLabelLocation\(\);\s*point\.LabelLocation = spot;/);
+  });
+
+  it("changes only what is shown in section views, never the objects themselves", () => {
+    const source = code("Extras/SectionObjects.cs");
+    // Two writes: a label's style, and erasing. Erase gets the shown objects' ids and their labels' ids, not the sources'.
+    expect(source.match(/UpgradeOpen\(\)|OpenMode\.ForWrite/g)).toEqual(["UpgradeOpen()", "UpgradeOpen()"]);
+    expect(source).toMatch(/label\.UpgradeOpen\(\);\s*label\.StyleId = style;/);
+    expect(source).toMatch(/entity\.UpgradeOpen\(\);\s*entity\.Erase\(\);/);
+    expect(source).toContain("Erase(transaction, LabelsOf(transaction, shown))");
+    // COGO points and feature lines have no separate object in a view: what shows them is the point itself (seen live).
+    expect(source).toContain("Erase(transaction, shown.Where(one => one.Mark == null).Select(one => one.Id))");
+    expect(source).toMatch(/if \(entity is not \(SectionProjection or Autodesk\.Civil\.DatabaseServices\.Label\)\) throw[\s\S]{0,400}entity\.Erase\(\);/);
+    expect(code("Extras/SectionCommands.cs")).not.toMatch(/\.Erase\(/);
+    // A window around marks catches the section view too (seen live), so that must not mean "everything in the view".
+    expect(plugin("Extras/SectionCommands.cs")).toMatch(/return shown\.Count > 0 \? \(shown, false\) : /);
+  });
+
+  it("takes a point's mark out of a view only with a pick that hits nothing else, and shows the user's view again", () => {
+    const source = code("Extras/SectionMarks.cs");
+    expect(source).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|\.Erase\(|\.Commit\(/);
+    expect(source).toMatch(/if \(!HitsOnly\(editor, at, half, wanted\)\) continue;\s*editor\.Command\(RemoveCommand, at\);/);
+    expect(source).toContain(".All(one => wanted.Contains(one.ObjectId) && IsMark(one))");
+    expect(source).toMatch(/finally\s*\{\s*editor\.SetCurrentView\(before\);/);
+  });
+
+  it("attaches a dimension only where it already is, and leaves nothing half done", () => {
+    const source = code("Extras/DimensionLinks.cs");
+    expect(source).toContain("private const double SameSpot = 1e-6;");
+    // It opens the dimension for write: one on a locked layer stopped the whole command (seen live).
+    expect(source).not.toContain(".FormatMeasurement(");
+    expect(source).not.toMatch(/(XLine[12]Point|DefiningPoint|DimLinePoint|LeaderEndPoint|DimensionText)\s*=(?!=|>)/);
+    expect(source).toMatch(/catch\s*\{[\s\S]{0,250}OpenMode\.ForWrite\)\.Erase\(\);[\s\S]{0,80}throw;/);
+  });
+
+  it("answers Civil 3D's window before it is drawn, and never leaves it hidden", () => {
+    const presser = plugin("DialogButtonPresser.cs");
+    expect(presser).toMatch(/SetCloak\(sent\.Window, true\)[\s\S]{0,120}PressChild\(sent\.Window, mustBeVisible: false\)/);
+    expect(presser).toContain("ShowAgain(HiddenAtMost);");
+    expect(presser).toMatch(/public void Dispose\(\)\s*\{\s*if \(_hook != IntPtr\.Zero\) UnhookWindowsHookEx\(_hook\);[\s\S]{0,250}ShowAgain\(TimeSpan\.Zero\);/);
   });
 
   it("never keeps a transaction it measured in, because measuring leaves hidden blocks in the drawing", () => {

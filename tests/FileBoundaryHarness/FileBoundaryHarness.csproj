@@ -41,6 +41,7 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\UnsavedContent.cs" Link="UnsavedContent.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\NameHints.cs" Link="NameHints.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\Extras\LabelMath.cs" Link="LabelMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\Extras\SectionMath.cs" Link="SectionMath.cs" />
   </ItemGroup>
 
   <ItemGroup>

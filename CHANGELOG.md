@@ -70,6 +70,8 @@ both parts.
 - **Four built-in skills that measure labels no longer leave hidden blocks in the drawing** (about four per label measured),
   and they no longer miss labels on locked layers: those are kept clear of but never moved. **A saved script that explodes labels to measure them needs the same
   change:** explode inside a transaction that is rolled back.
+- **Civil 3D's window no longer flashes** when the AI runs a command that opens one and has its button pressed
+  (`acad_command` with `dialog`): the window is answered before it is drawn. If that ever fails, it is shown as usual.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
   superelevation was never designed, and `get` no longer says a road without curves has some; a script that sets a sample line's `LockToStation` is refused in a preview, where it
@@ -81,6 +83,12 @@ both parts.
   overlap as they will plot: **Check Labels** lists them and zooms to each, **Fix Labels** moves point labels (never the
   points) to the nearest clear spot, **Show Boxes** outlines every label, and **Label Size** measures one. Civil 3D can't
   say how big a point's label is drawn on a sheet; scripts and other plugins can now ask with `point.GetLabelExtents()`.
+- **Objects in section views without the clicking** (Civil 3D Extras). **Add Objects** shows points, blocks, 3D polylines,
+  feature lines, survey figures and solids in every section view they belong in, from one selection. **Remove Objects**
+  takes them out again: select them in a view, or the object itself in plan. **Object Labels** adds, restyles or removes
+  their labels, also for objects off the sample line, which Civil 3D doesn't label. The objects themselves never change.
+- **Dimensions that follow** (Civil 3D Extras). **Attach Dimensions** attaches linear, aligned and ordinate dimensions to
+  the lines and polylines they sit on, which .NET has no call for. **Check Dimensions** finds the ones that aren't attached.
 - **Pipes in a profile view:** `civil3d_pipe` `add_to_profile_view` draws a run (from one structure to another), named
   parts or the whole network in a profile view, with labels, as one undo step. `automate_profile_view` does it too when
   told which parts.
