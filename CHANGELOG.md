@@ -1,22 +1,5 @@
 # Changelog
 
-## Unreleased
-
-**Added**
-
-- **Objects in profile views without the clicking** (Civil 3D Extras, new Profiles panel). **Add Objects** shows points,
-  blocks, 3D polylines, feature lines, survey figures and solids in every profile view whose alignment they are near, from
-  one selection. **Remove Objects** takes them out of one view or of all of them, and **Object Labels** adds, restyles or
-  removes their labels. Civil 3D has no labels for feature lines and survey figures in profile views.
-
-**Fixed**
-
-- **Adding objects to section views no longer stops at a question.** An object above or below a view with a fixed elevation
-  range made Civil 3D open "Projected/Crossing Objects Outside of View Limits" and wait. Such objects are now left out, and
-  the command says how many. A view with an automatic range still grows to fit.
-- **Removing an object in one section view leaves it in the others.** A COGO point, feature line or survey figure selected
-  by its mark in one view was taken out of every view, and its labels were added or removed in all of them.
-
 ## v3.5.0 — 2026-12-29
 
 Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`
@@ -104,6 +87,11 @@ both parts.
   feature lines, survey figures and solids in every section view they belong in, from one selection. **Remove Objects**
   takes them out again: select them in a view, or the object itself in plan. **Object Labels** adds, restyles or removes
   their labels, also for objects off the sample line, which Civil 3D doesn't label. The objects themselves never change.
+  Where a view's elevation range is fixed, what lies above or below it is left out and counted, so Civil 3D doesn't stop
+  at a question.
+- **Objects in profile views too** (Civil 3D Extras, Profiles panel). The same three buttons for every profile view whose
+  alignment the objects are near; an object can leave one view and stay in the others. Civil 3D has no labels for feature
+  lines and survey figures in profile views.
 - **Dimensions that follow** (Civil 3D Extras). **Attach Dimensions** attaches linear, aligned and ordinate dimensions to
   the lines and polylines they sit on, which .NET has no call for. **Check Dimensions** finds the ones that aren't attached.
 - **Pipes in a profile view:** `civil3d_pipe` `add_to_profile_view` draws a run (from one structure to another), named
