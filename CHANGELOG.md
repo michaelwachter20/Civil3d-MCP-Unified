@@ -33,6 +33,8 @@ both parts.
 - **Corridor quantities at a region boundary** use each region's own section, and `section_at` says when a station is
   shared and places an offset assembly's points where they are.
 - **A changed subassembly parameter names the corridors to rebuild.**
+- **A ground profile that comes out empty says so.** Where the surface isn't under the alignment, `create_from_surface`
+  answered "created" for a profile without heights; it now warns.
 - **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose

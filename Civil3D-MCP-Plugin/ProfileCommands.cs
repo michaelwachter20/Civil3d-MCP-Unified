@@ -302,8 +302,8 @@ public static class ProfileCommands
   /// <c>alignmentName</c>, with the optional <c>layer</c>, <c>style</c> and <c>labelSet</c> names (defaults from
   /// LookupUtils otherwise). Writes to the drawing. With <c>offset</c> (right positive, drawing units) and/or
   /// <c>sampleStart</c> / <c>sampleEnd</c> it samples a line parallel to the alignment over that station range (a
-  /// ditch or edge-of-road EG profile). Returns alignmentName, profileName, offset, the profile's stations and
-  /// created. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, surface, layer, style or label set;
+  /// ditch or edge-of-road EG profile). Returns alignmentName, profileName, offset, the profile's stations, created and
+  /// a <c>warning</c> when the surface isn't under the line, which gives an empty profile. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, surface, layer, style or label set;
   /// CIVIL3D.INVALID_INPUT for a station off the alignment or an empty range.
   /// </summary>
   public static Task<object?> CreateProfileFromSurfaceAsync(JsonObject? parameters)
@@ -350,6 +350,10 @@ public static class ProfileCommands
         ["startStation"] = profile.StartingStation,
         ["endStation"] = profile.EndingStation,
         ["created"] = true,
+        // Civil 3D makes the profile without an error or a height (seen on 2027: stations 0 to 0).
+        ["warning"] = profile.EndingStation > profile.StartingStation
+          ? null
+          : $"Surface '{surface.Name}' has no elevations along this line, so profile '{profile.Name}' is empty. Check that it is the right surface and that it reaches the alignment, then delete this profile or fix the surface.",
       };
     });
   }
