@@ -3,7 +3,8 @@
 // drawing is only read, never exploded or changed. Civil 3D draws that copy for the active viewport's rotation and
 // annotation scale, and only while a command runs (or civil3d_execute); from a window's button or civil3d_query it
 // comes back empty. Each copy also adds a few hidden blocks to the drawing's block table (324,000 after one big fix, seen
-// live), so read inside a transaction that is NOT committed: rolling back removes them. Used by LabelExtents and LabelCheck.
+// live), so read inside a transaction that is NOT committed: rolling back removes them. An object on a locked layer comes
+// back empty too, so UnlockLayers comes first in that same transaction. Used by LabelExtents and LabelCheck.
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.DatabaseServices;
@@ -36,6 +37,21 @@ internal sealed class LabelPieces
 
   /// <summary>False when nothing at all came back: the object is hidden here, or no command is running.</summary>
   public bool DrewAnything { get; private set; }
+
+  /// <summary>
+  /// Unlocks every locked layer for as long as <paramref name="rolledBack"/> lasts: Civil 3D gives no pieces for a label on
+  /// a locked layer (seen live), and it would be missed as if nothing were drawn there. The transaction must never be
+  /// committed; the layers in the drawing stay locked.
+  /// </summary>
+  public static void UnlockLayers(Database database, Transaction rolledBack)
+  {
+    foreach (var id in (LayerTable)rolledBack.GetObject(database.LayerTableId, OpenMode.ForRead))
+    {
+      // An xref's layers (dependent) hold nothing that is measured.
+      var layer = (LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForRead);
+      if (layer.IsLocked && !layer.IsDependent) ((LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForWrite)).IsLocked = false;
+    }
+  }
 
   /// <summary>
   /// Reads the pieces of <paramref name="entity"/>, leaving out those on a hidden layer. With an

@@ -153,6 +153,7 @@ public static class LabelExtentsExtensions
 
     // Not committed on purpose: measuring leaves hidden blocks in the drawing (LabelPieces).
     using var rolledBack = document.TransactionManager.StartTransaction();
+    LabelPieces.UnlockLayers(document.Database, rolledBack);
     var view = SheetView.Current(document, rolledBack);
     var pieces = view.HiddenLayers.Contains(entity.Layer) ? new LabelPieces() : LabelPieces.Read(entity, view.HiddenLayers, Anchor(entity));
     return new LabelExtents(pieces, view);

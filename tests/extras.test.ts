@@ -36,7 +36,10 @@ describe("Civil 3D Extras", () => {
     for (const file of extras) {
       const source = code(`Extras/${file}`);
       expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
-      if (file !== "LabelFix.cs") expect(source, file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|LabelLocation\s*=(?!=)|ResetLabelLocation/);
+      if (file === "LabelFix.cs") continue;
+      // The one other write: layers unlocked while measuring, in a transaction that is always rolled back (next tests).
+      const rest = file === "LabelPieces.cs" ? source.replace("((LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForWrite)).IsLocked = false;", "") : source;
+      expect(rest, file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|LabelLocation\s*=(?!=)|ResetLabelLocation/);
     }
     expect(plugin("Extras/LabelFix.cs")).toContain("if (!point.Location.IsEqualTo(location)) throw");
     expect(plugin("Extras/LabelFix.cs")).toMatch(/point\.ResetLabelLocation\(\);\s*point\.LabelLocation = spot;/);
@@ -62,6 +65,16 @@ describe("Civil 3D Extras", () => {
     expect(fix.match(/_visit\.Enter\(/g)).toHaveLength(1);
     expect(plugin("Extras/LabelRun.cs")).toMatch(/using var rolledBack = [\s\S]*Scene\.Read\(/);
     expect(plugin("Extras/LabelExtents.cs")).toMatch(/using var rolledBack = [\s\S]*LabelPieces\.Read\(/);
+  });
+
+  it("measures labels on locked layers too, but never moves them", () => {
+    // Seen live: Civil 3D gives no pieces for a label on a locked layer, so it got no box and overlaps with it were missed.
+    for (const file of ["LabelRun.cs", "LabelExtents.cs"]) {
+      expect(plugin(`Extras/${file}`), file).toMatch(/using var rolledBack = [^\n]*StartTransaction\(\);\s*LabelPieces\.UnlockLayers\(document\.Database, rolledBack\);/);
+    }
+    // The fix asks whether a layer is locked, so its own transactions must see the real locks.
+    expect(code("Extras/LabelFix.cs")).not.toContain("UnlockLayers");
+    expect(plugin("Extras/LabelFix.cs")).toContain("var may = !point.IsLabelPinned && !layer.IsLocked;");
   });
 
   it("lets a label clash with nothing new in the sheet's other viewports", () => {

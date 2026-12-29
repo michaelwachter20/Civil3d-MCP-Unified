@@ -84,6 +84,7 @@ internal static class LabelRun
       {
         visit.Enter(number);
         using var rolledBack = document.TransactionManager.StartTransaction();
+        LabelPieces.UnlockLayers(document.Database, rolledBack);
         scenes.Add(Scene.Read(document, rolledBack, SheetView.Current(document, rolledBack), IncludeLinework));
       }
       catch (InvalidOperationException exception) when (visit.StartedOnSheet)
