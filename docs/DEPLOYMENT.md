@@ -338,6 +338,9 @@ End-to-end flow once everything is running:
 
 ## Docker Deployment
 
+> **Not tested.** Nobody has run this with Civil 3D, and it probably can't reach the plugin as it is (see the note below).
+> Use the release installer or run the Node server directly.
+
 See [`Dockerfile`](../Dockerfile) and [`docker-compose.yml`](../docker-compose.yml) at the repo root.
 
 ### Production build

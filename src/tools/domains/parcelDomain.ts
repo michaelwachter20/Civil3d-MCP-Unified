@@ -5,11 +5,10 @@
  * Civil 3D releases; domainRuntime.ts turns these definitions into validated, approval-checked MCP tools.
  *
  * Every action forwards to one plugin method. The report's `units` converts areas from the drawing's square unit
- * (square feet or square meters); left out, the plugin picks a unit to match the drawing. lot_line_adjust always refuses.
+ * (square feet or square meters); left out, the plugin picks a unit to match the drawing.
  *
- * Approval (approvalPolicy.ts): list_sites, list, get and report are reads. create_site, create, edit (drawing writes) and
- * export_report (writes a CSV) need an approvalToken; lot_line_adjust is declared `unsupported` (refused before
- * approval, never sent to the plugin). The `civil3d_parcel_report` alias switches to
+ * Approval (approvalPolicy.ts): list_sites, list, get and report are reads. create_site, create, edit , lot_line_adjust (drawing
+ * writes) and export_report (writes a CSV) need an approvalToken. The `civil3d_parcel_report` alias switches to
  * export_report whenever `outputPath` is given, so its approval follows.
  */
 import { z } from "zod";
@@ -142,8 +141,9 @@ const ParcelEditArgsSchema = z.object({
 });
 
 /**
- * `lot_line_adjust`: meant to slide a lot line until the parcel reaches `targetAreaSqFt`, within `tolerance`
- * (default 1). The plugin currently refuses every call (see the action below), so these arguments are only checked.
+ * `lot_line_adjust`: slides the straight lot line the parcel shares with one other lot, staying parallel, until the parcel
+ * has `targetAreaSqFt` within `tolerance` (square feet, default 1). `lotLineHandle` says which line when there are several;
+ * the plugin's refusal lists them.
  */
 const ParcelLotLineAdjustArgsSchema = z.object({
   action: z.literal("lot_line_adjust"),
@@ -277,8 +277,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // Unsupported (the plugin always refuses): Civil 3D has no API for sliding a lot line, so the runtime answers
-    // CIVIL3D.API_ERROR itself, pointing the user to Parcel Layout Tools (Slide Line); no approval, no plugin call.
+    // Civil 3D has no call for this: the plugin moves the lot line's own grips and checks the lots' areas.
     lot_line_adjust: {
       action: "lot_line_adjust",
       inputSchema: ParcelLotLineAdjustArgsSchema,
@@ -287,7 +286,6 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["adjustParcelLotLine"],
-      unsupported: "Civil 3D has no API for sliding a lot line to an area. Use Parcel Layout Tools (Slide Line) in Civil 3D.",
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("adjustParcelLotLine", {
           siteName: args.siteName,
@@ -349,7 +347,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel",
       displayName: "Civil 3D Parcel",
-      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust is always refused (Civil 3D's API can't slide a lot line): use Civil 3D's parcel layout tools. Parcels need a site: create_site makes one when list_sites shows none.",
+      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust slides the straight lot line two lots share, staying parallel, until parcelName has targetAreaSqFt (square feet); the lot on the other side gives or takes the difference, and lotLineHandle picks the line when there are several (the refusal lists them). Parcels need a site: create_site makes one when list_sites shows none.",
       inputShape: canonicalParcelInputShape,
       supportedActions: ["list_sites", "create_site", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
       resolveAction: (rawArgs) => ({
@@ -412,7 +410,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel_lot_line_adjust",
       displayName: "Civil 3D Parcel Lot Line Adjust",
-      description: "Always refused: Civil 3D's API can't adjust a lot line to a target area. Use Civil 3D's parcel layout tools (Slide Line).",
+      description: "Slides the straight lot line a parcel shares with one other lot, staying parallel, until the parcel has the target area (square feet). The other lot gives or takes the difference.",
       inputShape: {
         siteName: z.string(),
         parcelName: z.string(),

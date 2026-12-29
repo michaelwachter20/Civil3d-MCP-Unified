@@ -1,5 +1,5 @@
-// Publishes layouts of the active drawing to one multi-sheet PDF with AutoCAD's own batch plot: the plugin writes a
-// sheet list (.dsd, Type=6 multi-sheet PDF, ViewFile=FALSE so no viewer opens) and runs -PUBLISH with background
+// Publishes layouts of the active drawing, or of the drawings a sheet set names, to one multi-sheet PDF with AutoCAD's
+// own batch plot: the plugin writes a sheet list (.dsd, Type=6 multi-sheet PDF, ViewFile=FALSE so no viewer opens) and runs -PUBLISH with background
 // publishing on, then waits for the finished file and reads it back.
 // Callers: PlanProductionCommands.PublishSheetPdfAsync (publishSheetPdf) and ExportSheetSetAsync (exportSheetSet),
 // civil3d_plan_production (src/tools/domains/planProductionDomain.ts); also reached through the publish_sheet_pdf
@@ -22,7 +22,7 @@ using App = Autodesk.AutoCAD.ApplicationServices.Application;
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// Publishes layouts of the active drawing to one PDF with AutoCAD's PUBLISH (batch plot), in the background, each
+/// Publishes layouts of the active drawing, or of other saved drawings, to one PDF with AutoCAD's PUBLISH (batch plot), in the background, each
 /// sheet with its own Page Setup, and reads the finished PDF back (pages, sizes, empty pages).
 /// </summary>
 internal static class PdfPublisher
@@ -43,12 +43,16 @@ internal static class PdfPublisher
   /// finished PDF really has (null when they can't be counted, or while it is still being written).</summary>
   public sealed record Result(long SizeBytes, List<Dictionary<string, object?>> Pages, List<string> Warnings, bool Finished, string? Note, int? PdfPageCount = null);
 
-  /// <summary>One sheet to publish, read from its layout: the name as the drawing spells it, its paper and size (mm)
-  /// and its plot scale.</summary>
-  private sealed record Sheet(string Layout, string Paper, (double Width, double Height) SizeMm, PlotScale Scale);
+  /// <summary>One sheet to publish, read from its layout: the drawing file, the name as the drawing spells it, its paper
+  /// and size (mm) and its plot scale.</summary>
+  private sealed record Sheet(string Drawing, string Layout, string Paper, (double Width, double Height) SizeMm, PlotScale Scale);
+
+  /// <summary>Publishes layouts of the active drawing (see the overload below).</summary>
+  public static Task<Result> PublishAsync(IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable) =>
+    PublishAsync(layoutNames.Select(name => ((string?)null, name)).ToList(), outputPath, paperSize, plotStyleTable);
 
   /// <summary>
-  /// Publishes <paramref name="layoutNames"/> (in that order, one page each) to <paramref name="outputPath"/> (already
+  /// Publishes <paramref name="wanted"/>, layouts of the active drawing (no drawing given) or of the drawing file named (in that order, one page each) to <paramref name="outputPath"/> (already
   /// resolved by FileBoundary.ResolveExportPath, overwrite allowed or the file absent) and waits for the PDF. Throws
   /// CIVIL3D.INVALID_INPUT for paperSize / plotStyleTable (each sheet uses its own Page Setup), Model, a missing output
   /// folder or a drawing never saved; CIVIL3D.OBJECT_NOT_FOUND for an unknown layout (all checked before anything
@@ -56,7 +60,7 @@ internal static class PdfPublisher
   /// (open in a viewer); CIVIL3D.COMMAND_FAILED when -PUBLISH stops at a prompt. A job still running after
   /// <see cref="FinishWait"/> is not an error: Finished is false and Note says where the PDF will be.
   /// </summary>
-  public static async Task<Result> PublishAsync(IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable)
+  public static async Task<Result> PublishAsync(IReadOnlyList<(string? Drawing, string Layout)> wanted, string outputPath, string? paperSize, string? plotStyleTable)
   {
     if (!string.IsNullOrWhiteSpace(paperSize) || !string.IsNullOrWhiteSpace(plotStyleTable))
     {
@@ -65,7 +69,7 @@ internal static class PdfPublisher
     }
 
     FileBoundary.RequireExistingFolder(outputPath);
-    var (drawingPath, sheets, unsaved, savedAt) = await CivilExecution.ReadAsync((document, _, database, transaction) =>
+    var (sheets, warnings) = await CivilExecution.ReadAsync((document, _, database, transaction) =>
     {
       // Before the old PDF is deleted below; RunPublishCommandAsync checks again right before it starts.
       if (PlotFactory.ProcessPlotState != ProcessPlotState.NotPlotting)
@@ -73,21 +77,35 @@ internal static class PdfPublisher
         throw new JsonRpcDispatchException("CIVIL3D.HOST_BUSY", "Civil 3D is already plotting or publishing. Try again when that finishes. Nothing was published.");
       }
 
+      var activePath = document.Name;
+      bool IsActive(string? drawing) => drawing == null || SheetSetCom.SameFile(drawing, activePath);
+
       // Background publishing reads the drawing from disk: a drawing never saved has nothing there to publish.
-      if (string.IsNullOrWhiteSpace(document.Name) || !File.Exists(document.Name))
+      if (wanted.Any(sheet => IsActive(sheet.Drawing)) && (string.IsNullOrWhiteSpace(activePath) || !File.Exists(activePath)))
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "This drawing has never been saved, and publishing plots the saved file. Ask the user to save it first. Nothing was published.");
       }
 
+      var others = wanted.Where(sheet => !IsActive(sheet.Drawing)).GroupBy(sheet => Path.GetFullPath(sheet.Drawing!), StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(sheets => sheets.Key, sheets => SavedLayouts(sheets.Key, sheets.Select(sheet => sheet.Layout)), StringComparer.OrdinalIgnoreCase);
       var list = new List<Sheet>();
-      foreach (var name in layoutNames)
+      foreach (var (drawing, name) in wanted)
       {
-        var layout = (Layout)transaction.GetObject(RequirePlottableLayout(LayoutManager.Current, name), OpenMode.ForRead);
-        list.Add(new Sheet(layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout)));
+        list.Add(IsActive(drawing)
+          ? Describe(activePath, (Layout)transaction.GetObject(RequirePlottableLayout(LayoutManager.Current, name), OpenMode.ForRead))
+          : others[Path.GetFullPath(drawing!)][name]);
       }
 
-      var modified = (Convert.ToInt32(App.GetSystemVariable("DBMOD")) & 1) != 0;
-      return (document.Name, list, modified, File.GetLastWriteTime(document.Name));
+      var unsaved = new List<string>();
+      if (wanted.Any(sheet => IsActive(sheet.Drawing)) && (Convert.ToInt32(App.GetSystemVariable("DBMOD")) & 1) != 0) unsaved.Add(activePath);
+      foreach (Document open in App.DocumentManager)
+      {
+        if (open == document || !others.ContainsKey(open.Name)) continue;
+        dynamic com = DocumentExtension.GetAcadDocument(open);
+        if (!(bool)com.Saved) unsaved.Add(open.Name);
+      }
+
+      return (list, unsaved.Select(path => $"{Path.GetFileName(path)} has changes that aren't saved. Background publishing plots the file as last saved ({File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}), so they aren't in this PDF. To include them, save first (only with the user's OK), then publish again.").ToList());
     });
 
     // A PDF left from an earlier run would pass for this one: it goes first (the caller allowed overwriting it).
@@ -109,12 +127,12 @@ internal static class PdfPublisher
       }
     }
 
-    var sheetList = FileBoundary.WriteTemporaryFile(Encoding.UTF8.GetBytes(SheetList(drawingPath, sheets, outputPath)), ".dsd");
+    var sheetList = FileBoundary.WriteTemporaryFile(Encoding.UTF8.GetBytes(SheetList(sheets.Select(sheet => (sheet.Drawing, sheet.Layout)).ToList(), outputPath)), ".dsd");
     var started = DateTime.UtcNow.AddSeconds(-2);
     try
     {
       await RunPublishCommandAsync(sheetList);
-      return await WaitForPdfAsync(outputPath, sheets, started, unsaved, savedAt);
+      return await WaitForPdfAsync(outputPath, sheets, started, warnings);
     }
     finally
     {
@@ -122,31 +140,62 @@ internal static class PdfPublisher
     }
   }
 
-  /// <summary>The sheet list for <paramref name="sheets"/>' layouts (the overload below).</summary>
-  private static string SheetList(string drawingPath, IReadOnlyList<Sheet> sheets, string outputPath) =>
-    SheetList(drawingPath, sheets.Select(sheet => sheet.Layout).ToList(), outputPath);
+  /// <summary>A layout as a sheet of the drawing at <paramref name="drawing"/>.</summary>
+  private static Sheet Describe(string drawing, Layout layout) =>
+    new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout));
 
   /// <summary>
-  /// The sheet list AutoCAD's PUBLISH reads: one [DWF6Sheet] per layout of <paramref name="drawingPath"/>, in order,
-  /// with its own Page Setup (Setup empty), and a multi-sheet PDF target at <paramref name="outputPath"/>.
-  /// PromptForDwfName=FALSE so it asks for no file name, ViewFile=FALSE so no PDF viewer opens afterwards.
+  /// The named layouts of a drawing that isn't the active one, by the names asked for, read from its saved file (what is
+  /// published) without opening it in the editor or changing it. The path goes through FileBoundary; throws
+  /// CIVIL3D.OBJECT_NOT_FOUND for a missing drawing or layout and CIVIL3D.INVALID_INPUT for Model.
   /// </summary>
-  internal static string SheetList(string drawingPath, IReadOnlyList<string> layouts, string outputPath)
+  private static Dictionary<string, Sheet> SavedLayouts(string drawing, IEnumerable<string> names)
   {
-    var name = Path.GetFileNameWithoutExtension(drawingPath);
+    var path = FileBoundary.ResolveReferencePath(drawing, ".dwg");
+    using var database = new Database(false, true);
+    database.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, null);
+    database.CloseInput(true);
+    using var transaction = database.TransactionManager.StartOpenCloseTransaction();
+    var layouts = (DBDictionary)transaction.GetObject(database.LayoutDictionaryId, OpenMode.ForRead);
+    var found = new Dictionary<string, Sheet>();
+    foreach (var name in names.Distinct())
+    {
+      RefuseModel(name);
+      if (!layouts.Contains(name))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Layout '{name}' was not found in {Path.GetFileName(path)}. Nothing was published.");
+      }
+
+      found[name] = Describe(path, (Layout)transaction.GetObject(layouts.GetAt(name), OpenMode.ForRead));
+    }
+
+    return found;
+  }
+
+  /// <summary>
+  /// The sheet list AutoCAD's PUBLISH reads: one [DWF6Sheet] per sheet, in order, with its drawing and its own Page Setup
+  /// (Setup empty), and a multi-sheet PDF target at <paramref name="outputPath"/>. Sheet names must differ, so drawings of
+  /// one name in two folders get a number. PromptForDwfName=FALSE so it asks for no file name, ViewFile=FALSE so no PDF
+  /// viewer opens afterwards.
+  /// </summary>
+  internal static string SheetList(IReadOnlyList<(string Drawing, string Layout)> sheets, string outputPath)
+  {
     var text = new StringBuilder();
     void Line(string line) => text.Append(line).Append("\r\n");
     Line("[DWF6Version]");
     Line("Ver=1");
     Line("[DWF6MinorVersion]");
     Line("MinorVer=1");
-    foreach (var layout in layouts)
+    var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var (drawing, layout) in sheets)
     {
-      Line($"[DWF6Sheet:{name}-{layout}]");
-      Line($"DWG={drawingPath}");
+      var name = $"{Path.GetFileNameWithoutExtension(drawing)}-{layout}";
+      for (var number = 2; !used.Add(name); number++) name = $"{Path.GetFileNameWithoutExtension(drawing)}-{layout} ({number})";
+      Line($"[DWF6Sheet:{name}]");
+      Line($"DWG={drawing}");
       Line($"Layout={layout}");
       Line("Setup=");
-      Line($"OriginalSheetPath={drawingPath}");
+      Line($"OriginalSheetPath={drawing}");
       Line("Has Plot Port=0");
       Line("Has3DDWF=0");
     }
@@ -250,14 +299,8 @@ internal static class PdfPublisher
   /// when there are fewer: a sheet that failed used to read as "still publishing" forever). Then checks it
   /// (<see cref="Check"/>). After <see cref="FinishWait"/> it answers with Finished false instead of failing.
   /// </summary>
-  private static async Task<Result> WaitForPdfAsync(string outputPath, IReadOnlyList<Sheet> sheets, DateTime started, bool unsaved, DateTime savedAt)
+  private static async Task<Result> WaitForPdfAsync(string outputPath, IReadOnlyList<Sheet> sheets, DateTime started, List<string> warnings)
   {
-    var warnings = new List<string>();
-    if (unsaved)
-    {
-      warnings.Add($"The drawing has changes that aren't saved. Background publishing plots the file as last saved ({savedAt:yyyy-MM-dd HH:mm}), so they aren't in this PDF. To include them, save first (only with the user's OK), then publish again.");
-    }
-
     var cancellation = PluginRuntime.GetCurrentRequestCancellationToken();
     var deadline = DateTime.UtcNow + FinishWait;
     long lastSize = -1;
@@ -409,15 +452,19 @@ internal static class PdfPublisher
     }
   }
 
-  /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for a name that isn't a
-  /// layout tab.</summary>
-  private static ObjectId RequirePlottableLayout(LayoutManager manager, string layoutName)
+  private static void RefuseModel(string layoutName)
   {
     if (string.Equals(layoutName, "Model", StringComparison.OrdinalIgnoreCase))
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Publish plots layout tabs, not Model. Name a layout, with a viewport on it. Nothing was published.");
     }
+  }
 
+  /// <summary>The layout's id; CIVIL3D.INVALID_INPUT for Model, CIVIL3D.OBJECT_NOT_FOUND for a name that isn't a
+  /// layout tab.</summary>
+  private static ObjectId RequirePlottableLayout(LayoutManager manager, string layoutName)
+  {
+    RefuseModel(layoutName);
     var layoutId = manager.GetLayoutId(layoutName);
     if (layoutId.IsNull)
     {

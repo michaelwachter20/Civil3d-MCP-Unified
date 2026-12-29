@@ -1,18 +1,20 @@
 // Guards the input shapes (zod) of the pressure-network tool actions (networks, pipes, fittings, cover, connect).
 // The input schemas are the REAL ones from src/tools/domains/pipeDomain.ts, reached through each alias tool as a call
 // is validated (tests/helpers/realSchemas.ts). The pressure-network answers are checked by a passthrough schema in src
-// (any object), so there is no response shape to test here; set_cover, validate and connect are unsupported, and their
-// input schemas are still checked because a call is validated before it is refused.
+// (any object), so there is no response shape to test here; set_pressure_cover and
+// connect_pressure_networks are unsupported and in no tool, so their action schemas are used directly.
 // Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
-import { toolInput } from "./helpers/realSchemas.js";
+import { PIPE_DOMAIN_DEFINITION as PIPE } from "../src/tools/domains/pipeDomain.js";
+import { actionInput, toolInput } from "./helpers/realSchemas.js";
 
 const PressureNetworkCreateInputSchema = toolInput("civil3d_pressure_network_create");
 const PressurePipeAddInputSchema = toolInput("civil3d_pressure_pipe_add");
 const PressurePipeResizeInputSchema = toolInput("civil3d_pressure_pipe_resize");
-const PressureNetworkSetCoverInputSchema = toolInput("civil3d_pressure_network_set_cover");
-const PressureNetworkConnectInputSchema = toolInput("civil3d_pressure_network_connect");
+const PressureNetworkSetCoverInputSchema = actionInput(PIPE, "set_pressure_cover");
+const PressureNetworkConnectInputSchema = actionInput(PIPE, "connect_pressure_networks");
+const PressureNetworkValidateInputSchema = toolInput("civil3d_pressure_network_validate");
 const PressureFittingAddInputSchema = toolInput("civil3d_pressure_fitting_add");
 const PressureAppurtenanceAddInputSchema = toolInput("civil3d_pressure_appurtenance_add");
 
@@ -69,6 +71,14 @@ describe("PressureNetworkSetCoverInputSchema", () => {
 
   it("rejects missing minCoverDepth", () => {
     expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM" }).success).toBe(false);
+  });
+});
+
+describe("PressureNetworkValidateInputSchema", () => {
+  it("needs only the network, and takes cover limits", () => {
+    expect(PressureNetworkValidateInputSchema.safeParse({ networkName: "WM" }).success).toBe(true);
+    expect(PressureNetworkValidateInputSchema.parse({ networkName: "WM", minCoverDepth: 3, maxCoverDepth: 8 })).toMatchObject({ minCoverDepth: 3, maxCoverDepth: 8 });
+    expect(PressureNetworkValidateInputSchema.safeParse({ networkName: "WM", minCoverDepth: -1 }).success).toBe(false);
   });
 });
 

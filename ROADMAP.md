@@ -401,12 +401,9 @@ Status: Complete in automated tests. Not live-tested in Civil 3D.
 In order. Reviewed 2026-11-01, after the first live day. Details and every test are in
 [docs/LIVE-TEST-PLAN.md](docs/LIVE-TEST-PLAN.md); part 5 has the results.
 
-1. **Sheet sets:** list, create, add, read and export use the real library (`SheetSetCom`). `sheet_set_export` only plots
-   the active drawing, so a set across several drawings is refused. `sheet_set_title_block` and
-   `plan_profile_sheet_update_alignment` are always refused, since Civil 3D has no call for them, and so are
-   `lot_line_adjust`, setting superelevation from the wizard, and three pressure network actions (cover, validate,
-   connect): decide whether to stop listing them. Grading groups have no route.
-2. **Phase C:** the Docker path, and the upstream fixed tools on 2027.
+1. **No way in, so not offered:** grading groups, the superelevation wizard, a sheet's title block, a view frame's
+   alignment, a pressure network's cover setting, merging pressure networks. Look again with each new Civil 3D.
+2. **Phase C:** the Docker path (never run: it needs a PC with Docker and Civil 3D), and the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved
    file's old id stay with the old id; OneDrive placeholders may be refused by `FileBoundary` (suspected).
 

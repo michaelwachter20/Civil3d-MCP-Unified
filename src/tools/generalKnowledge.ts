@@ -24,7 +24,9 @@ export const GENERIC_FOLDER_NAMES = new Set([
   "survey", "surveys", "project", "projects", "jobs", "job", "drawings", "drawing", "documents", "docs", "data", "field",
   "fielddata", "office", "design", "files", "export", "exports", "import", "imports", "current", "archive", "working",
   "work", "civil", "civil3d", "trimble", "plans", "sheets", "images", "photos", "control", "base", "final", "draft",
-  "incoming", "outgoing", "submittals", "correspondence", "email", "reports", "models", "points",
+  "incoming", "outgoing", "submittals", "correspondence", "email", "reports", "models", "points", "cad", "dwg", "dwgs", "topo",
+  "staking", "stakeout", "asbuilt", "asbuilts", "as-built", "as-builts", "basemap", "basemaps", "xref", "xrefs", "road",
+  "roads", "storm", "sewer", "water", "utilities", "shared", "client", "clients", "backup", "backups", "temp", "misc",
 ]);
 
 // A drive letter path ("X:\") and a UNC share ("\\server\share") not inside a word. The share's lookbehind (2026-12-10,

@@ -3,7 +3,7 @@
 // thread, no undo step); editParcel and createSite (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step); createParcel (CivilExecution.WithDocumentLockAsync plus a COM undo mark: the .NET API can't create a
 // parcel, so parcel lines are added to the site through COM (LandCom) and the result is one undo step);
-// adjustParcelLotLine (always refused: there is no API for it).
+// adjustParcelLotLine (WriteAsync: slides the line two lots share by its grips until a lot has the area; LotLineMath.cs).
 // reportParcels' optional CSV goes through FileBoundary.WriteAllTextAtomic. Late-bound reads go through
 // CivilObjectUtils / Civil3DCompatibility.
 using System.Text.Json.Nodes;
@@ -368,17 +368,168 @@ public static class ParcelEditingCommands
   // -------------------------------------------------------------------------
 
   /// <summary>
-  /// Neither Civil 3D's .NET API nor COM can slide a lot line to an area: it called methods that don't exist and said
-  /// "attempted" with nothing changed. The arguments stay so a caller learns this rather than a schema error.
-  /// adjustParcelLotLine: reads <c>parcelName</c> (required; CIVIL3D.INVALID_INPUT without it) and always throws
-  /// CIVIL3D.API_ERROR pointing the user to Parcel Layout Tools. Never touches the drawing.
+  /// adjustParcelLotLine (changes the drawing, one undo step): slides the straight lot line that <c>parcelName</c> in
+  /// <c>siteName</c> (both required) shares with one other lot, staying parallel, until the lot has <c>targetAreaSqFt</c>
+  /// (required, square feet, also in a drawing in meters) within <c>tolerance</c> (square feet, default 1). The other lot
+  /// gives or takes the difference. <c>lotLineHandle</c> says which line; without it the lot must have only one such line.
+  /// The ends follow the lots' other lines (LotLineMath). There is no call for this in .NET or COM, but a lot line has
+  /// grips, and moving them resizes the lots and keeps their names (seen live 2026-12-29). Civil 3D's own area is checked,
+  /// and anything but the two lots changing as planned takes it all back. Returns both lots' areas before and after, in
+  /// the drawing's square units, and how far the line moved.
   /// </summary>
   public static Task<object?> AdjustParcelLotLineAsync(JsonObject? parameters)
   {
+    var siteName = PluginRuntime.GetRequiredString(parameters, "siteName");
     var parcelName = PluginRuntime.GetRequiredString(parameters, "parcelName");
-    throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
-      $"Nothing was changed: Civil 3D has no API for sliding a lot line, so '{parcelName}' can't be sized from here. " +
-      "Use Parcel Layout Tools (Slide Line) in Civil 3D.");
+    var targetSqFt = PluginRuntime.GetRequiredDouble(parameters, "targetAreaSqFt");
+    var lineHandle = PluginRuntime.GetOptionalString(parameters, "lotLineHandle")?.Trim();
+    var toleranceSqFt = PluginRuntime.GetOptionalDouble(parameters, "tolerance") ?? 1.0;
+    if (!(targetSqFt > 0) || !(toleranceSqFt > 0))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "targetAreaSqFt and tolerance must be above 0.");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var site = FindSiteByName(civilDoc, transaction, siteName);
+      var lot = FindParcelByName(site, transaction, parcelName, OpenMode.ForRead);
+      var linearUnits = CivilObjectUtils.LinearUnits(database);
+      var sqFtPerUnit = DesignMath.ConvertArea(1, linearUnits, "sqft");
+      var (target, tolerance) = (targetSqFt / sqFtPerUnit, toleranceSqFt / sqFtPerUnit);
+
+      var lots = EnumerateParcelIds(site, transaction).ToDictionary(id => id, id => BoundaryPieces((Parcel)transaction.GetObject(id, OpenMode.ForRead)));
+      var shared = SharedLines(database, transaction, lots, lot.ObjectId);
+      if (!string.IsNullOrEmpty(lineHandle)) shared = shared.Where(one => string.Equals(one.Line.Handle.ToString(), lineHandle, StringComparison.OrdinalIgnoreCase)).ToList();
+      string Named(ObjectId id) => ((Parcel)transaction.GetObject(id, OpenMode.ForRead)).Name;
+      if (shared.Count == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          (string.IsNullOrEmpty(lineHandle) ? $"'{lot.Name}' has no lot line that can slide" : $"Lot line {lineHandle} can't slide for '{lot.Name}'")
+          + ": it has to be one straight lot line that is the whole boundary between this lot and one other. Nothing was changed.");
+      }
+
+      if (shared.Count > 1)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{lot.Name}' has {shared.Count} lot lines that can slide. Ask the user which one, then send its lotLineHandle: "
+          + string.Join("; ", shared.Select(one => $"{one.Line.Handle} (shared with '{Named(one.Neighbor)}', {one.From.To(one.To):0.##} long)")) + ". Nothing was changed.");
+      }
+
+      var (line, neighborId, from, to) = shared[0];
+      var neighbor = (Parcel)transaction.GetObject(neighborId, OpenMode.ForRead);
+      var (lotBefore, neighborBefore, count) = (lot.Area, neighbor.Area, lots.Count);
+      var (lotName, neighborName, moved) = (lot.Name, neighbor.Name, 0.0);
+      if (Math.Abs(target - lotBefore) > tolerance)
+      {
+        CivilObjectUtils.RequireEditable(line, transaction);
+        line.UpgradeOpen();
+        // Planned from the lots' lines, then checked against Civil 3D's own area: curves need a second, tiny slide.
+        for (var pass = 0; pass < 6 && Math.Abs(target - lot.Area) > Math.Min(tolerance, target * 1e-7); pass++)
+        {
+          var slid = LotLineMath.Slide(BoundaryPieces(lot), BoundaryPieces(neighbor), from, to, target - lot.Area, SameSpot);
+          if (slid is not { Reached: true })
+          {
+            var most = slid == null ? null : $" The area it can reach that way is about {(lot.Area + Math.Sign(target - lot.Area) * slid.Gained) * sqFtPerUnit:N0} sq ft.";
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+              $"'{lot.Name}' can't get to {targetSqFt:N0} sq ft by sliding this line: its ends run out of lot line to follow, or it meets another one.{most} Nothing was changed.");
+          }
+
+          MoveEnd(line, from, slid.Start);
+          MoveEnd(line, to, slid.End);
+          (from, to, moved) = (slid.Start, slid.End, moved + slid.Distance * Math.Sign(target - lotBefore));
+          if (lot.IsErased || neighbor.IsErased) break;
+        }
+
+        var whole = lotBefore + neighborBefore;
+        if (lot.IsErased || neighbor.IsErased || EnumerateParcelIds(site, transaction).Count() != count
+            || lot.Name != lotName || neighbor.Name != neighborName
+            || Math.Abs(lot.Area - target) > tolerance || Math.Abs(lot.Area + neighbor.Area - whole) > Math.Max(tolerance, whole * 1e-6))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+            $"Civil 3D didn't resize the two lots as planned, so the line was put back and nothing was changed. Use Parcel Layout Tools (Slide Line) for '{lotName}'.");
+        }
+
+        PostCommitVerification.ExpectNumber<Parcel>(lot.ObjectId, $"area of '{lotName}'", target, parcel => parcel.Area, tolerance);
+        PostCommitVerification.ExpectNumber<Parcel>(neighborId, $"area of '{neighborName}'", whole - target, parcel => parcel.Area, tolerance * 2);
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["siteName"] = site.Name,
+        ["parcelName"] = lotName,
+        ["adjusted"] = moved != 0,
+        ["areaUnits"] = DesignMath.NativeAreaUnit(linearUnits),
+        ["targetArea"] = target,
+        ["previousArea"] = lotBefore,
+        ["area"] = lot.Area,
+        ["neighbor"] = new Dictionary<string, object?> { ["name"] = neighborName, ["previousArea"] = neighborBefore, ["area"] = neighbor.Area },
+        ["lotLine"] = new Dictionary<string, object?>
+        {
+          ["handle"] = line.Handle.ToString(),
+          ["moved"] = Math.Abs(moved),
+          ["start"] = new Dictionary<string, object?> { ["x"] = from.X, ["y"] = from.Y },
+          ["end"] = new Dictionary<string, object?> { ["x"] = to.X, ["y"] = to.Y },
+        },
+        ["note"] = moved == 0 ? "The lot already has this area, within the tolerance: nothing was changed." : null,
+      };
+    });
+  }
+
+  /// <summary>How close two lot corners must be to be the same one (drawing units).</summary>
+  private const double SameSpot = 1e-4;
+
+  /// <summary>The straight lot lines that are the whole boundary between the lot and exactly one other, with that other.</summary>
+  private static List<(ParcelSegment Line, ObjectId Neighbor, LotLineMath.Spot From, LotLineMath.Spot To)> SharedLines(
+    Database database, Transaction transaction, Dictionary<ObjectId, List<LotLineMath.Piece>> lots, ObjectId lot)
+  {
+    var found = new List<(ParcelSegment, ObjectId, LotLineMath.Spot, LotLineMath.Spot)>();
+    var lineClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(ParcelSegment));
+    foreach (ObjectId id in (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead))
+    {
+      if (!id.ObjectClass.IsDerivedFrom(lineClass)) continue;
+      var line = (ParcelSegment)transaction.GetObject(id, OpenMode.ForRead);
+      if (BoundaryPieces(line) is not [{ IsStraight: true } only]) continue;
+      if (!lots[lot].Any(piece => LotLineMath.IsLine(piece, only.Start, only.End, SameSpot))) continue;
+      var others = lots.Where(other => other.Key != lot && other.Value.Any(piece => LotLineMath.IsLine(piece, only.Start, only.End, SameSpot))).ToList();
+      if (others.Count == 1) found.Add((line, others[0].Key, only.Start, only.End));
+    }
+
+    return found;
+  }
+
+  /// <summary>The lines and arcs of a lot's boundary, or of a lot line, one per parameter.</summary>
+  private static List<LotLineMath.Piece> BoundaryPieces(Curve curve)
+  {
+    var pieces = new List<LotLineMath.Piece>();
+    LotLineMath.Spot At(double parameter)
+    {
+      var point = curve.GetPointAtParameter(Math.Min(parameter, curve.EndParam));
+      return new(point.X, point.Y);
+    }
+
+    try
+    {
+      for (var parameter = curve.StartParam; parameter < curve.EndParam - 1.0e-9; parameter += 1)
+      {
+        var piece = new LotLineMath.Piece(At(parameter), At(parameter + 0.5), At(parameter + 1));
+        if (piece.Chord > SameSpot) pieces.Add(piece);
+      }
+    }
+    catch (Autodesk.AutoCAD.Runtime.Exception)
+    {
+      // A boundary that can't be walked shares no line, so its lot is left alone.
+      pieces.Clear();
+    }
+
+    return pieces;
+  }
+
+  /// <summary>Moves the grip at one end of a lot line; the lots on both sides follow.</summary>
+  private static void MoveEnd(ParcelSegment line, LotLineMath.Spot from, LotLineMath.Spot to)
+  {
+    var grips = new Point3dCollection();
+    line.GetGripPoints(grips, new IntegerCollection(), new IntegerCollection());
+    var nearest = Enumerable.Range(0, grips.Count).MinBy(index => new LotLineMath.Spot(grips[index].X, grips[index].Y).To(from));
+    line.MoveGripPointsAt(new IntegerCollection { nearest }, new Vector3d(to.X - grips[nearest].X, to.Y - grips[nearest].Y, 0));
   }
 
   // -------------------------------------------------------------------------

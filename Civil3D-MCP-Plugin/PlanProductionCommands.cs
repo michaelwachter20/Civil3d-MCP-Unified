@@ -659,12 +659,11 @@ public static class PlanProductionCommands
 
   /// <summary>
   /// Publishes the sheets of the sheet set file <c>sheetSetName</c> to one PDF, in the set's order, leaving out those
-  /// marked do-not-plot. The plot engine works on the active drawing, so a set with sheets in other drawings is refused
-  /// by name: a PDF missing some of them would look like the whole set.
+  /// marked do-not-plot. Sheets can be in several drawings: each is plotted from its saved file, and none has to be open.
   /// exportSheetSet: <c>sheetSetName</c> (.dst path) and <c>outputPath</c> (.pdf) required; <c>overwrite</c>,
   /// <c>paperSize</c>, <c>plotStyleTable</c> optional. Returns sheetSetName, outputPath, sheetsExported,
   /// sheetsSkipped, layouts, sizeBytes and exported. Throws CIVIL3D.INVALID_INPUT for a set with nothing to plot or
-  /// with sheets in other drawings, plus PdfPublisher's and FileBoundary's errors.
+  /// a sheet that names no drawing or layout, plus PdfPublisher's and FileBoundary's errors.
   /// </summary>
   public static async Task<object?> ExportSheetSetAsync(JsonObject? parameters)
   {
@@ -676,7 +675,7 @@ public static class PlanProductionCommands
     var paperSize = PluginRuntime.GetOptionalString(parameters, "paperSize");
     var plotStyleTable = PluginRuntime.GetOptionalString(parameters, "plotStyleTable");
 
-    var (sheetCount, layoutNames) = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
+    var (sheetCount, wanted) = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
     {
       var sheets = SheetSetCom.Sheets(sheetSetPath);
       var plotted = sheets.Where(sheet => !sheet.DoNotPlot).ToList();
@@ -685,26 +684,26 @@ public static class PlanProductionCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "This sheet set has no sheets to plot.");
       }
 
-      var elsewhere = plotted.Where(sheet => !SheetSetCom.SameFile(sheet.Drawing, doc.Name)).ToList();
-      if (elsewhere.Count > 0)
+      // A PDF missing some of them would look like the whole set.
+      var broken = plotted.Where(sheet => string.IsNullOrWhiteSpace(sheet.Drawing) || string.IsNullOrWhiteSpace(sheet.Layout)).ToList();
+      if (broken.Count > 0)
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-          "Nothing was published: this set has sheets in other drawings, and only the active drawing can be plotted: "
-          + string.Join(", ", elsewhere.Select(sheet => $"{sheet.Name} ({Path.GetFileName(sheet.Drawing)})")) + ".");
+          $"Nothing was published: these sheets name no drawing or layout: {string.Join(", ", broken.Select(sheet => sheet.Name))}. Fix them in Sheet Set Manager.");
       }
 
-      return (sheets.Count, plotted.Select(sheet => sheet.Layout!).ToList());
+      return (sheets.Count, plotted.Select(sheet => (sheet.Drawing, sheet.Layout!)).ToList());
     });
-
     // Published as publishSheetPdf does (AutoCAD's PUBLISH in the background, no write transaction).
-    var pdf = await PdfPublisher.PublishAsync(layoutNames, outputPath, paperSize, plotStyleTable);
+    var pdf = await PdfPublisher.PublishAsync(wanted, outputPath, paperSize, plotStyleTable);
     return new Dictionary<string, object?>
     {
       ["sheetSetName"] = sheetSetPath,
       ["outputPath"] = outputPath,
-      ["sheetsExported"] = layoutNames.Count,
-      ["sheetsSkipped"] = sheetCount - layoutNames.Count,
-      ["layouts"] = layoutNames,
+      ["sheetsExported"] = pdf.PdfPageCount ?? wanted.Count,
+      ["sheetsSkipped"] = sheetCount - wanted.Count,
+      ["layouts"] = wanted.Select(sheet => sheet.Item2).ToList(),
+      ["drawings"] = wanted.Select(sheet => Path.GetFileName(sheet.Drawing)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
       ["pages"] = pdf.Pages,
       ["sizeBytes"] = pdf.SizeBytes,
       ["exported"] = pdf.Finished,

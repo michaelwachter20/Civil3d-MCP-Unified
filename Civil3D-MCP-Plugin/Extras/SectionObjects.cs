@@ -180,6 +180,14 @@ internal static class SectionObjects
       .Cast<ObjectId>().Select(id => (((Autodesk.Civil.DatabaseServices.Styles.LabelStyle)transaction.GetObject(id, OpenMode.ForRead)).Name, id))
       .OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
+  /// <summary>What the labels among these objects belong to, each in its own view.</summary>
+  public static HashSet<(ObjectId View, ObjectId Shows)> LabeledBy(Transaction transaction, IEnumerable<ObjectId> views, IEnumerable<ObjectId> objects)
+  {
+    var labels = objects.Where(id => transaction.GetObject(id, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.Label).ToHashSet();
+    if (labels.Count == 0) return new();
+    return views.SelectMany(view => Labels(transaction, view).Where(label => labels.Contains(label.Id) && !label.Feature.IsNull && !label.Feature.IsErased).Select(label => (view, label.Feature))).ToHashSet();
+  }
+
   private static List<ObjectId> LabelsOf(Transaction transaction, IReadOnlyCollection<ShownObject> shown)
   {
     var found = new List<ObjectId>();

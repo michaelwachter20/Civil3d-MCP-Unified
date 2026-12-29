@@ -25,7 +25,8 @@ describe("PDFs are published with AutoCAD's PUBLISH, not the plugin's own plot e
     expect(publisher).toContain('await document.Editor.CommandAsync("_.-PUBLISH", sheetList);');
     expect(publisher).not.toContain("StartTransaction");
     // Both callers publish after their read, not inside a WriteAsync.
-    expect(commands.match(/await PdfPublisher\.PublishAsync\(layoutNames, outputPath, paperSize, plotStyleTable\);/g)).toHaveLength(2);
+    expect(commands).toContain("await PdfPublisher.PublishAsync(layoutNames, outputPath, paperSize, plotStyleTable);");
+    expect(commands).toContain("await PdfPublisher.PublishAsync(wanted, outputPath, paperSize, plotStyleTable);");
     expect(commands).not.toContain("PdfPublisher.Publish(doc, transaction");
   });
 
@@ -48,7 +49,7 @@ describe("PDFs are published with AutoCAD's PUBLISH, not the plugin's own plot e
     expect(publisher).toContain('Line("PromptForDwfName=FALSE");');
     expect(publisher).toContain('Line("Setup=");');
     // Through FileBoundary's temp folder, removed afterwards.
-    expect(publisher).toContain('FileBoundary.WriteTemporaryFile(Encoding.UTF8.GetBytes(SheetList(drawingPath, sheets, outputPath)), ".dsd");');
+    expect(publisher).toContain('FileBoundary.WriteTemporaryFile(Encoding.UTF8.GetBytes(SheetList(sheets.Select(sheet => (sheet.Drawing, sheet.Layout)).ToList(), outputPath)), ".dsd");');
     expect(publisher).toContain("FileBoundary.DeleteTemporaryFile(sheetList);");
   });
 
@@ -65,6 +66,17 @@ describe("PDFs are published with AutoCAD's PUBLISH, not the plugin's own plot e
     // Background publishing reads the saved file: a drawing never saved is refused, unsaved changes are said.
     expect(publish).toContain("This drawing has never been saved");
     expect(publisher).toContain("Background publishing plots the file as last saved");
+  });
+
+  it("takes a sheet set's sheets from the drawings they are in, read from their saved files without changing them", () => {
+    const saved = publisher.slice(publisher.indexOf("Dictionary<string, Sheet> SavedLayouts("), publisher.indexOf("internal static string SheetList("));
+    expect(saved).toContain('FileBoundary.ResolveReferencePath(drawing, ".dwg")');
+    expect(saved).toContain("FileOpenMode.OpenForReadAndAllShare");
+    expect(saved).not.toContain("ForWrite");
+    expect(saved).not.toContain("SaveAs");
+    // Two drawings of one name can't give two sheets one name.
+    expect(publisher).toContain("for (var number = 2; !used.Add(name); number++)");
+    expect(commands).not.toContain("only the active drawing");
   });
 
   it("waits off the main thread for the finished PDF, and says so instead of failing when the job is still running", () => {

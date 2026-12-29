@@ -130,22 +130,26 @@ public sealed partial class ExtrasCommands
   });
 
   /// <summary>Selected objects, and for those picked by their mark in a view, that mark's number (MarkPicker.MarkerAt): the
-  /// mark selects the object itself, or what draws it in every view, and Civil 3D doesn't say where it was picked.</summary>
-  private sealed record Picked(List<ObjectId> Objects, Dictionary<ObjectId, IntPtr> Marks);
+  /// mark selects the object itself, or what draws it in every view, and Civil 3D doesn't say where it was picked.
+  /// <paramref name="Clicked"/>: those not caught by a window. A label among them means its object in that view (a point's dot
+  /// lies under its label); in a window it means nothing, as a neighbor's long label can cross it.</summary>
+  private sealed record Picked(List<ObjectId> Objects, Dictionary<ObjectId, IntPtr> Marks, HashSet<ObjectId> Clicked);
 
   /// <summary>As <see cref="Select"/>, with which marks were picked.</summary>
   private static Picked? SelectMarks(Editor editor, string prompt, Func<SelectedObject, bool> isMark)
   {
     var picked = editor.GetSelection(new PromptSelectionOptions { MessageForAdding = $"\n{prompt}: ", RejectObjectsOnLockedLayers = false });
-    if (picked.Status is PromptStatus.Error or PromptStatus.None) return new Picked(new(), new());
+    if (picked.Status is PromptStatus.Error or PromptStatus.None) return new Picked(new(), new(), new());
     if (picked.Status != PromptStatus.OK) return null;
     var marks = new Dictionary<ObjectId, IntPtr>();
+    var clicked = new HashSet<ObjectId>();
     foreach (SelectedObject one in picked.Value)
     {
+      if (one.SelectionMethod is not (SelectionMethod.Window or SelectionMethod.Crossing or SelectionMethod.Fence)) clicked.Add(one.ObjectId);
       if (one.GraphicsSystemMarkerPtr != IntPtr.Zero && isMark(one)) marks[one.ObjectId] = one.GraphicsSystemMarkerPtr;
     }
 
-    return new Picked(picked.Value.GetObjectIds().ToList(), marks);
+    return new Picked(picked.Value.GetObjectIds().ToList(), marks, clicked);
   }
 
   /// <summary>Of one object's marks, those in the view it was picked in; all of them when it was picked in plan. Never a
@@ -162,21 +166,26 @@ public sealed partial class ExtrasCommands
     if (meant.Count == 0) throw new InvalidOperationException("Civil 3D doesn't say which view one of the objects was selected in, and it is shown in several. Nothing was changed. Zoom in and click its mark, or select the object itself in plan to mean every view.");
     return meant;
   }
+
   /// <summary>
-  /// The shown objects a selection means: marks in the views, or the objects themselves wherever they are shown. A window
+  /// The shown objects a selection means: marks or labels in the views, or the objects themselves wherever they are shown. A window
   /// around marks always catches the section view too, so views count only when nothing else was selected.
   /// </summary>
   private static (List<ShownObject> Shown, bool WholeViews) Chosen(Document document, Transaction transaction, Picked picked)
   {
     var chosen = picked.Objects.ToHashSet();
     var views = SectionObjects.Views(document.Database, transaction);
-    var shown = SectionObjects.Shown(transaction, views).Where(one => chosen.Contains(one.Id) || chosen.Contains(one.Source)).ToList();
+    var labeled = SectionObjects.LabeledBy(transaction, views, picked.Clicked);
+    var shown = SectionObjects.Shown(transaction, views).Where(one => chosen.Contains(one.Id) || chosen.Contains(one.Source) || labeled.Contains((one.View, one.Id))).ToList();
     var own = picked.Objects.Where(id => SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
     foreach (var marks in SectionMarks.Find(document, own, views).GroupBy(mark => mark.Source))
     {
       shown.AddRange(Meant(document, picked, marks.Key, marks, mark => (mark.View, mark.Size, mark.Spots)).Select(AsShown));
     }
 
+    own = labeled.Select(one => one.Shows).Distinct().Where(id => SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
+    shown.AddRange(SectionMarks.Find(document, own, views).Where(mark => labeled.Contains((mark.View, mark.Source))).Select(AsShown));
+    shown = shown.DistinctBy(one => (one.View, one.Id)).ToList();
     return shown.Count > 0 ? (shown, false) : (AllShown(document, transaction, views.Where(chosen.Contains).ToList()), true);
   }
 

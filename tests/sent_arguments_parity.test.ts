@@ -29,7 +29,6 @@ const IGNORED_ON_PURPOSE: Record<string, string> = {
   "createGrading.*": "gradings are out of the API's reach",
   "deleteGrading.*": "gradings are out of the API's reach",
   "featureLineToGradingWorkflow.*": "gradings are out of the API's reach",
-  "adjustParcelLotLine.*": "no API slides a lot line",
   "adjustSurveyNetwork.*": "no API runs a survey network adjustment",
   "importSurveyLandXml.*": "the survey interface has no LandXML import",
   "setSheetTitleBlock.*": "a sheet has no title block setting",

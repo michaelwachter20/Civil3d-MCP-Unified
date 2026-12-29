@@ -14,8 +14,8 @@
  * hydraulic_analysis) need none. Every create/add/edit/delete action needs an approvalToken, and so do size_network
  * with applyChanges (without it, it only recommends and needs none), automate_profile_view and
  * export_pressure_network (a read that returns data, but "export" in its name triggers the name rule).
- * set_pressure_cover, validate_pressure_network and connect_pressure_networks are declared `unsupported` (the plugin
- * always refuses them), so they are refused before approval without a plugin call. The composite actions make one
+ * set_pressure_cover and connect_pressure_networks are declared `unsupported` (the plugin always refuses them) and are in
+ * no exposure. The composite actions make one
  * plugin write per step, so each step is its own undo step (the tool descriptions say so).
  */
 import { z } from "zod";
@@ -88,10 +88,8 @@ const canonicalPipeInputShape = {
     "build_pressure_network",
     "delete_pressure_network",
     "assign_pressure_parts_list",
-    "set_pressure_cover",
     "validate_pressure_network",
     "export_pressure_network",
-    "connect_pressure_networks",
     "add_pressure_pipe",
     "get_pressure_pipe_properties",
     "resize_pressure_pipe",
@@ -151,10 +149,8 @@ const canonicalPipeInputShape = {
   surfaceProfileName: z.string().optional(),
   createSurfaceProfileIfMissing: z.boolean().optional(),
   bandSet: z.string().optional(),
-  maxCoverDepth: z.number().optional(),
+  maxCoverDepth: z.number().nonnegative().optional().describe("validate_pressure_network: the most cover allowed (drawing units)"),
   includeCoordinates: z.boolean().optional(),
-  targetNetwork: z.string().optional(),
-  sourceNetwork: z.string().optional(),
   newPartName: z.string().optional(),
   newDiameter: z.number().optional(),
   position: Point3DSchema.optional().describe("add_pressure_fitting, add_pressure_appurtenance: where it goes, with its elevation"),
@@ -398,7 +394,12 @@ const PipeSetPressureCoverArgsSchema = z.object({
   minCoverDepth: z.number(),
   maxCoverDepth: z.number().optional(),
 });
-const PipeValidatePressureNetworkArgsSchema = z.object({ action: z.literal("validate_pressure_network"), networkName: z.string() });
+const PipeValidatePressureNetworkArgsSchema = z.object({
+  action: z.literal("validate_pressure_network"),
+  networkName: z.string(),
+  minCoverDepth: z.number().nonnegative().optional(),
+  maxCoverDepth: z.number().nonnegative().optional(),
+});
 const PipeExportPressureNetworkArgsSchema = z.object({
   action: z.literal("export_pressure_network"),
   networkName: z.string(),
@@ -968,7 +969,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     // Pressure networks (PressureNetworkCommands.cs): one plugin call per action. Reads: list_pressure_networks,
     // get_pressure_network, export_pressure_network (approval by its name), get_pressure_pipe_properties,
-    // get_pressure_fitting_properties. Unsupported: set_pressure_cover, validate_pressure_network,
+    // get_pressure_fitting_properties, validate_pressure_network. Unsupported and in no exposure: set_pressure_cover,
     // connect_pressure_networks. Everything else writes the drawing and needs approval.
     list_pressure_networks: {
       action: "list_pressure_networks",
@@ -1052,8 +1053,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: true,
       pluginMethods: ["validatePressureNetwork"],
-      unsupported: "A pressure network check needs explicit cover criteria and typed connection checks, and a guessed \"valid\" would mislead. Read the network with get_pressure_network or export_pressure_network and check it against the criteria the engineer gives.",
-      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("validatePressureNetwork", { networkName: args.networkName })),
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("validatePressureNetwork", { networkName: args.networkName, minCoverDepth: args.minCoverDepth, maxCoverDepth: args.maxCoverDepth })),
     },
     // Returns the network as data in the answer and writes no file, so it is declared a read (`export` means a file).
     // Its name still contains "export", so approvalPolicy's name rule asks for a token all the same.
@@ -1197,14 +1197,14 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own, and two can't be merged from here (Civil 3D's Connect command does it).",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
         "catalog_list", "calculate_hgl", "hydraulic_analysis", "get_structure_properties", "size_network", "automate_profile_view", "add_to_profile_view",
         "list_pressure_networks", "get_pressure_network", "create_pressure_network", "build_pressure_network", "delete_pressure_network",
-        "assign_pressure_parts_list", "set_pressure_cover", "validate_pressure_network", "export_pressure_network",
-        "connect_pressure_networks", "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
+        "assign_pressure_parts_list", "validate_pressure_network", "export_pressure_network",
+        "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
         "add_pressure_fitting", "get_pressure_fitting_properties", "add_pressure_appurtenance",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
@@ -1349,20 +1349,12 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       resolveAction: (rawArgs) => ({ action: "assign_pressure_parts_list", args: { action: "assign_pressure_parts_list", networkName: rawArgs.networkName, partsList: rawArgs.partsList } }),
     },
     {
-      toolName: "civil3d_pressure_network_set_cover",
-      displayName: "Civil 3D Pressure Network Set Cover",
-      description: "Not supported: Civil 3D's API has no network-level cover setting for a pressure network. The call changes nothing and says what to use instead.",
-      inputShape: { networkName: z.string(), minCoverDepth: z.number(), maxCoverDepth: z.number().optional() },
-      supportedActions: ["set_pressure_cover"],
-      resolveAction: (rawArgs) => ({ action: "set_pressure_cover", args: { action: "set_pressure_cover", networkName: rawArgs.networkName, minCoverDepth: rawArgs.minCoverDepth, maxCoverDepth: rawArgs.maxCoverDepth } }),
-    },
-    {
       toolName: "civil3d_pressure_network_validate",
       displayName: "Civil 3D Pressure Network Validate",
-      description: "Not supported: a pressure network check needs explicit cover criteria and typed connection checks. The call changes nothing and says what to use instead.",
-      inputShape: { networkName: z.string() },
+      description: "Checks a pressure network for ends joined to nothing (and ends that meet but aren't joined) and, with minCoverDepth or maxCoverDepth, for pipes outside those cover limits. Changes nothing.",
+      inputShape: { networkName: z.string(), minCoverDepth: z.number().nonnegative().optional(), maxCoverDepth: z.number().nonnegative().optional() },
       supportedActions: ["validate_pressure_network"],
-      resolveAction: (rawArgs) => ({ action: "validate_pressure_network", args: { action: "validate_pressure_network", networkName: rawArgs.networkName } }),
+      resolveAction: (rawArgs) => ({ action: "validate_pressure_network", args: { action: "validate_pressure_network", networkName: rawArgs.networkName, minCoverDepth: rawArgs.minCoverDepth, maxCoverDepth: rawArgs.maxCoverDepth } }),
     },
     {
       toolName: "civil3d_pressure_network_export",
@@ -1371,14 +1363,6 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: { networkName: z.string(), includeCoordinates: z.boolean().optional().default(true) },
       supportedActions: ["export_pressure_network"],
       resolveAction: (rawArgs) => ({ action: "export_pressure_network", args: { action: "export_pressure_network", networkName: rawArgs.networkName, includeCoordinates: rawArgs.includeCoordinates } }),
-    },
-    {
-      toolName: "civil3d_pressure_network_connect",
-      displayName: "Civil 3D Pressure Network Connect",
-      description: "Not supported: pressure networks can't be merged through Civil 3D's API (use the Connect command). The call changes nothing.",
-      inputShape: { targetNetwork: z.string(), sourceNetwork: z.string() },
-      supportedActions: ["connect_pressure_networks"],
-      resolveAction: (rawArgs) => ({ action: "connect_pressure_networks", args: { action: "connect_pressure_networks", targetNetwork: rawArgs.targetNetwork, sourceNetwork: rawArgs.sourceNetwork } }),
     },
     {
       toolName: "civil3d_pressure_pipe_add",

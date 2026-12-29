@@ -109,6 +109,20 @@ describe("orchestration routing", () => {
     expect(routed.extractedParams.name).toBe("Phase1");
   });
 
+  it("creates a corridor when asked to, and advises when asked what one needs", () => {
+    const routed = routeIntent("create corridor Phase1 on alignment Mainline profile FG_Main with assembly Typical_A");
+    expect(routed.match.intent).toBe("create_corridor");
+    expect(routed.missingFields).toEqual([]);
+    expect(routed.match.buildToolArgs(routed.extractedParams as Record<string, unknown>)).toEqual({
+      action: "create", name: "Phase1", alignmentName: "Mainline", profileName: "FG_Main", assemblyName: "Typical_A",
+    });
+    expect(routeIntent("make a corridor").match.intent).toBe("create_corridor");
+    expect(routeIntent("make a corridor").missingFields).toEqual(["name", "alignmentName", "profileName", "assemblyName"]);
+    expect(routeIntent("create a corridor on alignment Mainline").extractedParams.name).toBeUndefined();
+    expect(routeIntent("what do I need to create a corridor?").match.intent).toBe("corridor_prerequisites");
+    expect(routeIntent("corridor prerequisites").match.intent).toBe("corridor_prerequisites");
+  });
+
   it("routes stopping sight distance requests and extracts named inputs", () => {
     const routed = routeIntent("check stopping distance on alignment Mainline profile FG_Main design speed 80");
 

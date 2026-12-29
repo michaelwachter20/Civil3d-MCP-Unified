@@ -6,7 +6,7 @@
 // addPressureFitting, getPressureFittingProperties, addPressureAppurtenance. All are the *_pressure_* actions of
 // civil3d_pipe (src/tools/domains/pipeDomain.ts), plus civil3d_pressure_* alias tools when aliases are enabled.
 // Reads use CivilExecution.ReadAsync (main thread, no undo step); create, delete, assign and add/resize use WriteAsync
-// (command context, document lock, one transaction, one undo step). setPressureNetworkCover, validatePressureNetwork
+// (command context, document lock, one transaction, one undo step). setPressureNetworkCover
 // and connectPressureNetworks always throw CIVIL3D.API_ERROR without touching the drawing. No files are written.
 // Late-bound reads go through CivilObjectUtils helpers and Civil3DCompatibility (GetNamedMember); no reflection here.
 using System.Collections;
@@ -225,16 +225,93 @@ public static class PressureNetworkCommands
   // validatePressureNetwork
   // -------------------------------------------------------------------------
 
-  /// <summary>Not supported: a validation needs explicit cover criteria and typed connection checks, and a guessed
-  /// "valid" would mislead. Reads <c>networkName</c> (required) and always throws CIVIL3D.API_ERROR.</summary>
+  /// <summary>
+  /// validatePressureNetwork (read-only): looks for loose ends and cover problems in <c>networkName</c> (required). An open
+  /// end is one Civil 3D has joined to nothing (PressurePartConnection.Open); one at the same spot as another open end is
+  /// listed with it, since those two were probably meant to be joined. Cover is checked only against a
+  /// <c>minCoverDepth</c> / <c>maxCoverDepth</c> the caller gives (drawing units), never a default, and a pipe without a
+  /// reference surface is listed as not checked. It never says "valid": the answer says what was checked and what wasn't.
+  /// </summary>
   public static Task<object?> ValidatePressureNetworkAsync(JsonObject? parameters)
   {
-    _ = PluginRuntime.GetRequiredString(parameters, "networkName");
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Pressure-network validation requires explicit cover criteria and typed connection checks. The previous implementation treated missing criteria as zero and could return a false valid result; no validation result was produced.");
-  }
+    var networkName = PluginRuntime.GetRequiredString(parameters, "networkName");
+    var minCover = PluginRuntime.GetOptionalDouble(parameters, "minCoverDepth");
+    var maxCover = PluginRuntime.GetOptionalDouble(parameters, "maxCoverDepth");
+    if (minCover > maxCover)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "minCoverDepth is more than maxCoverDepth.");
+    }
 
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var network = (PressurePipeNetwork)FindPressureNetworkByName(civilDoc, transaction, networkName, OpenMode.ForRead);
+      var pipes = network.GetPipeIds().Cast<ObjectId>().Select(id => (PressurePipe)transaction.GetObject(id, OpenMode.ForRead)).ToList();
+      var parts = pipes.Cast<PressurePart>()
+        .Concat(network.GetFittingIds().Cast<ObjectId>().Concat(network.GetAppurtenanceIds().Cast<ObjectId>()).Select(id => (PressurePart)transaction.GetObject(id, OpenMode.ForRead))).ToList();
+
+      var open = new List<(PressurePart Part, Point3d At)>();
+      foreach (var part in parts)
+      {
+        for (var index = 0; index < part.ConnectionCount; index++)
+        {
+          using var connection = part.GetConnectionAt(index);
+          if (connection.Open) open.Add((part, connection.Position));
+        }
+      }
+
+      var openEnds = open.Select(one => new Dictionary<string, object?>
+      {
+        ["part"] = one.Part.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(one.Part),
+        ["position"] = new Dictionary<string, object?> { ["x"] = one.At.X, ["y"] = one.At.Y, ["z"] = one.At.Z },
+        ["meetsButNotJoined"] = open.Where(other => other.Part != one.Part && other.At.DistanceTo(one.At) <= 0.01).Select(other => other.Part.Name).ToList() is { Count: > 0 } meets ? meets : null,
+      }).ToList();
+
+      var coverProblems = new List<Dictionary<string, object?>>();
+      var coverUnknown = new List<string>();
+      if (minCover.HasValue || maxCover.HasValue)
+      {
+        foreach (var pipe in pipes)
+        {
+          // Without a surface there is no cover, whatever number the pipe gives.
+          var least = pipe.ReferenceSurfaceId.IsNull ? null : GetAnyDouble(pipe, "MinimumCover");
+          var most = pipe.ReferenceSurfaceId.IsNull ? null : GetAnyDouble(pipe, "MaximumCover");
+          if (least is not { } low || most is not { } high || !double.IsFinite(low) || !double.IsFinite(high))
+          {
+            coverUnknown.Add(pipe.Name);
+            continue;
+          }
+
+          var problems = new List<string>();
+          if (low < minCover - 1e-6) problems.Add($"cover gets down to {low:0.00}, less than {minCover:0.##}");
+          if (high > maxCover + 1e-6) problems.Add($"cover gets up to {high:0.00}, more than {maxCover:0.##}");
+          if (problems.Count > 0)
+          {
+            coverProblems.Add(new Dictionary<string, object?>
+            {
+              ["pipe"] = pipe.Name, ["handle"] = CivilObjectUtils.GetHandle(pipe), ["minimumCover"] = low, ["maximumCover"] = high, ["problem"] = string.Join("; ", problems),
+            });
+          }
+        }
+      }
+
+      var coverAsked = minCover.HasValue || maxCover.HasValue;
+      return new Dictionary<string, object?>
+      {
+        ["networkName"] = network.Name,
+        ["pipeCount"] = pipes.Count,
+        ["partCount"] = parts.Count,
+        ["checked"] = coverAsked ? new[] { "ends joined to nothing", "cover" } : new[] { "ends joined to nothing" },
+        ["openEnds"] = openEnds,
+        ["coverProblems"] = coverAsked ? coverProblems : null,
+        ["coverNotChecked"] = coverUnknown.Count > 0 ? coverUnknown : null,
+        ["note"] = "An open end is right where the main really ends; ones with meetsButNotJoined probably aren't. "
+          + (coverAsked ? coverUnknown.Count > 0 ? "The pipes under coverNotChecked have no reference surface, so their cover isn't known. " : string.Empty
+            : "Cover wasn't checked: ask the engineer for the limits and send minCoverDepth or maxCoverDepth (drawing units). ")
+          + "Pressure, thrust, deflection and clearances aren't checked here.",
+      };
+    });
+  }
   // -------------------------------------------------------------------------
   // exportPressureNetwork
   // -------------------------------------------------------------------------

@@ -18,6 +18,7 @@ export interface RouteParams {
   alignmentName?: string;
   corridorName?: string;
   profileName?: string;
+  assemblyName?: string;
   surfaceName?: string;
   projectFolder?: string;
   shortcutName?: string;
@@ -34,8 +35,6 @@ export interface RouteParams {
   partsList?: string;
   targetType?: string;
   targetName?: string;
-  targetNetwork?: string;
-  sourceNetwork?: string;
   newPartName?: string;
   startPoint?: { x: number; y: number; z?: number };
   endPoint?: { x: number; y: number; z?: number };
@@ -180,7 +179,7 @@ const NAME_STOP_WORD_LOOKAHEAD = String.raw`(?!\s*(?:from|on|for|using|with|of|t
  * The words are whole words ("comparison surface" is not "on surface"), and a labelled `surface: X` is left to the labels.
  */
 function extractObjectName(request: string, objectType: string): string | undefined {
-  const stopPattern = String.raw`(?=\s+(?:(?:on|for|using|with|from)\s+)?(?:alignment|profile|surface|corridor|design\s*speed|grid\s*spacing|spacing|file(?:path)?|output(?:path)?|inflow|outflow|bottom(?:\s+elevation)?|top(?:\s+elevation)?|style|layer|labelset)\b|$)`;
+  const stopPattern = String.raw`(?=\s+(?:(?:on|for|using|with|from)\s+)?(?:alignment|profile|surface|corridor|assembly|design\s*speed|grid\s*spacing|spacing|file(?:path)?|output(?:path)?|inflow|outflow|bottom(?:\s+elevation)?|top(?:\s+elevation)?|style|layer|labelset)\b|$)`;
   const directMatch = new RegExp(`${objectType}\\s+(?:named|called)\\s*["']?([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
   if (directMatch) {
     return directMatch;
@@ -202,7 +201,7 @@ function extractObjectName(request: string, objectType: string): string | undefi
     return aboutMatch;
   }
 
-  const forMatch = new RegExp(`\\b(?:for|on|using)\\s+(?:the\\s+)?${objectType}\\b(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
+  const forMatch = new RegExp(`\\b(?:for|on|using|with)\\s+(?:the\\s+|an?\\s+)?${objectType}\\b(?!\\s*[:=])\\s*["']?${NAME_STOP_WORD_LOOKAHEAD}([^"',;]+?)["']?${stopPattern}`, "i").exec(request)?.[1]?.trim();
   return notAName(forMatch);
 }
 
@@ -264,6 +263,7 @@ function extractParams(request: string): RouteParams {
   const quotedValue = extractQuotedValue(request);
   const alignmentName = extractNamedValue(request, "alignment(?:name)?");
   const profileName = extractNamedValue(request, "profile(?:name)?");
+  const assemblyName = extractNamedValue(request, "assembly(?:\\s*name)?") ?? extractObjectName(request, "assembly");
   const surfaceName = extractNamedValue(request, "surface(?:name)?");
   const networkName = extractSimpleNamedObject(request, "network");
   const pipeName = extractSimpleNamedObject(request, "pipe");
@@ -273,8 +273,6 @@ function extractParams(request: string): RouteParams {
   const partsList = extractNamedValue(request, "parts\\s*list");
   const targetType = extractNamedValue(request, "target\\s*type");
   const targetName = extractNamedValue(request, "target(?:name)?");
-  const targetNetwork = extractNamedValue(request, "target\\s*network");
-  const sourceNetwork = extractNamedValue(request, "source\\s*network");
   const newPartName = extractNamedValue(request, "new\\s*part(?:name)?");
   const startPoint = extractPoint3D(request, "start\\s*point");
   const endPoint = extractPoint3D(request, "end\\s*point");
@@ -316,7 +314,9 @@ function extractParams(request: string): RouteParams {
   const profileFromSurfaceName = new RegExp(String.raw`(?:profile)\s+(?:named|called)?\s*${NAME_STOP_WORD_LOOKAHEAD}([a-z0-9_\-]+)`, "i").exec(request)?.[1];
   const normalizedRequest = normalize(request);
   const resolvedQuotedName = quotedValue ?? undefined;
-  const genericObjectName = namedSurface ?? namedAlignment ?? namedCorridor ?? resolvedQuotedName;
+  // A new corridor is never named after the alignment it runs along: without a name of its own, it is asked for.
+  const makesCorridor = /\b(?:create|make|build|add)\s+(?:an?\s+|the\s+)?(?:new\s+)?corridor\b/i.test(request);
+  const genericObjectName = makesCorridor ? namedCorridor : namedSurface ?? namedAlignment ?? namedCorridor ?? resolvedQuotedName;
 
   return {
     name: createSurfaceFromDemName
@@ -326,6 +326,7 @@ function extractParams(request: string): RouteParams {
     alignmentName: alignmentName ?? namedAlignment ?? (normalizedRequest.includes("alignment") ? resolvedQuotedName : undefined),
     corridorName: namedCorridor ?? extractNamedValue(request, "corridor(?:name)?") ?? undefined,
     profileName: profileName ?? namedProfile ?? createLayoutProfileName ?? profileFromSurfaceName ?? undefined,
+    assemblyName: assemblyName ?? undefined,
     surfaceName: surfaceName ?? namedSurface ?? (normalizedRequest.includes("surface") ? resolvedQuotedName : undefined),
     projectFolder: projectFolder ?? undefined,
     shortcutName: shortcutName ?? undefined,
@@ -342,8 +343,6 @@ function extractParams(request: string): RouteParams {
     partsList: partsList ?? undefined,
     targetType: targetType ?? undefined,
     targetName: targetName ?? undefined,
-    targetNetwork: targetNetwork ?? undefined,
-    sourceNetwork: sourceNetwork ?? undefined,
     newPartName: newPartName ?? undefined,
     startPoint: startPoint ?? undefined,
     endPoint: endPoint ?? undefined,

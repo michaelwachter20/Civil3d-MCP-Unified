@@ -2,7 +2,7 @@
 
 Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 
-- Catalog entries: 210
+- Catalog entries: 205
 - Domains: 31
 
 | Tool | Domain | Operations | Plugin methods | Safe retry |
@@ -19,11 +19,10 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_intersection` | alignment | list, get | listIntersections, getIntersection | yes |
 | `civil3d_intersection_get` | alignment | — | getIntersection | yes |
 | `civil3d_intersection_list` | alignment | — | listIntersections | yes |
-| `civil3d_superelevation` | alignment | get, set, set_station, design_check, report | getSuperelevation, setSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport | no |
+| `civil3d_superelevation` | alignment | get, set_station, design_check, report | getSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport | no |
 | `civil3d_superelevation_design_check` | alignment | — | checkSuperelevationDesign | yes |
 | `civil3d_superelevation_get` | alignment | — | getSuperelevation | yes |
 | `civil3d_superelevation_report` | alignment | — | generateSuperelevationReport | no |
-| `civil3d_superelevation_set` | alignment | — | setSuperelevation | no |
 | `civil3d_assembly` | assembly | list, get, create, create_subassembly, edit | listAssemblies, getAssembly, createAssembly, createSubassembly, editAssembly | no |
 | `civil3d_assembly_create` | assembly | — | createAssembly | no |
 | `civil3d_assembly_edit` | assembly | — | editAssembly | no |
@@ -77,7 +76,7 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_parcel_edit` | parcel | — | editParcel | no |
 | `civil3d_parcel_lot_line_adjust` | parcel | — | adjustParcelLotLine | no |
 | `civil3d_parcel_report` | parcel | report, export_report | reportParcels | no |
-| `civil3d_pipe` | pipe | list, get, get_pipe, get_structure, check_interference, create, add_pipe, add_structure, catalog_list, calculate_hgl, hydraulic_analysis, get_structure_properties, size_network, automate_profile_view, add_to_profile_view, list_pressure_networks, get_pressure_network, create_pressure_network, build_pressure_network, delete_pressure_network, assign_pressure_parts_list, set_pressure_cover, validate_pressure_network, export_pressure_network, connect_pressure_networks, add_pressure_pipe, get_pressure_pipe_properties, resize_pressure_pipe, add_pressure_fitting, get_pressure_fitting_properties, add_pressure_appurtenance | listPipeNetworks, getPipeNetwork, getPipe, getStructure, checkPipeNetworkInterference, createPipeNetwork, addPipeToNetwork, addStructureToNetwork, listPipePartsCatalog, calculatePipeNetworkHgl, analyzePipeNetworkHydraulics, getPipeStructureProperties, resizePipeInNetwork, listProfiles, createProfileFromSurface, profileViewCreate, profileViewAddPipeParts, listPressureNetworks, getPressureNetworkInfo, createPressureNetwork, buildPressureNetwork, deletePressureNetwork, assignPressurePartsList, setPressureNetworkCover, validatePressureNetwork, exportPressureNetwork, connectPressureNetworks, addPressurePipe, getPressurePipeProperties, resizePressurePipe, addPressureFitting, getPressureFittingProperties, addPressureAppurtenance | no |
+| `civil3d_pipe` | pipe | list, get, get_pipe, get_structure, check_interference, create, add_pipe, add_structure, catalog_list, calculate_hgl, hydraulic_analysis, get_structure_properties, size_network, automate_profile_view, add_to_profile_view, list_pressure_networks, get_pressure_network, create_pressure_network, build_pressure_network, delete_pressure_network, assign_pressure_parts_list, validate_pressure_network, export_pressure_network, add_pressure_pipe, get_pressure_pipe_properties, resize_pressure_pipe, add_pressure_fitting, get_pressure_fitting_properties, add_pressure_appurtenance | listPipeNetworks, getPipeNetwork, getPipe, getStructure, checkPipeNetworkInterference, createPipeNetwork, addPipeToNetwork, addStructureToNetwork, listPipePartsCatalog, calculatePipeNetworkHgl, analyzePipeNetworkHydraulics, getPipeStructureProperties, resizePipeInNetwork, listProfiles, createProfileFromSurface, profileViewCreate, profileViewAddPipeParts, listPressureNetworks, getPressureNetworkInfo, createPressureNetwork, buildPressureNetwork, deletePressureNetwork, assignPressurePartsList, validatePressureNetwork, exportPressureNetwork, addPressurePipe, getPressurePipeProperties, resizePressurePipe, addPressureFitting, getPressureFittingProperties, addPressureAppurtenance | no |
 | `civil3d_pipe_catalog` | pipe | — | listPipePartsCatalog | yes |
 | `civil3d_pipe_hydraulic_analysis` | pipe | — | analyzePipeNetworkHydraulics | yes |
 | `civil3d_pipe_network` | pipe | list, get, get_pipe, get_structure, check_interference | listPipeNetworks, getPipeNetwork, getPipe, getStructure, checkPipeNetworkInterference | yes |
@@ -90,19 +89,16 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_pressure_fitting_add` | pipe | — | addPressureFitting | no |
 | `civil3d_pressure_fitting_get_properties` | pipe | — | getPressureFittingProperties | yes |
 | `civil3d_pressure_network_assign_parts_list` | pipe | — | assignPressurePartsList | no |
-| `civil3d_pressure_network_connect` | pipe | — | connectPressureNetworks | no |
 | `civil3d_pressure_network_create` | pipe | — | createPressureNetwork | no |
 | `civil3d_pressure_network_delete` | pipe | — | deletePressureNetwork | no |
 | `civil3d_pressure_network_export` | pipe | — | exportPressureNetwork | yes |
 | `civil3d_pressure_network_get_info` | pipe | — | getPressureNetworkInfo | yes |
 | `civil3d_pressure_network_list` | pipe | — | listPressureNetworks | yes |
-| `civil3d_pressure_network_set_cover` | pipe | — | setPressureNetworkCover | no |
 | `civil3d_pressure_network_validate` | pipe | — | validatePressureNetwork | yes |
 | `civil3d_pressure_pipe_add` | pipe | — | addPressurePipe | no |
 | `civil3d_pressure_pipe_get_properties` | pipe | — | getPressurePipeProperties | yes |
 | `civil3d_pressure_pipe_resize` | pipe | — | resizePressurePipe | no |
-| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_set_title_block, plan_profile_sheet_update_alignment, sheet_view_create, sheet_view_set_scale, sheet_publish_pdf, sheet_set_export, view_frames_list | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, setSheetTitleBlock, updatePlanProfileSheetAlignment, createSheetView, setSheetViewScale, publishSheetPdf, exportSheetSet, listViewFrames | no |
-| `civil3d_plan_profile_sheet_update_alignment` | plan_production | — | updatePlanProfileSheetAlignment | no |
+| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_view_create, sheet_view_set_scale, sheet_publish_pdf, sheet_set_export, view_frames_list | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, createSheetView, setSheetViewScale, publishSheetPdf, exportSheetSet, listViewFrames | no |
 | `civil3d_sheet_add` | plan_production | — | addSheet | no |
 | `civil3d_sheet_get_properties` | plan_production | — | getSheetProperties | yes |
 | `civil3d_sheet_publish_pdf` | plan_production | — | publishSheetPdf | no |
@@ -110,7 +106,6 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_sheet_set_export` | plan_production | — | exportSheetSet | no |
 | `civil3d_sheet_set_get_info` | plan_production | — | getSheetSetInfo | yes |
 | `civil3d_sheet_set_list` | plan_production | — | listSheetSets | yes |
-| `civil3d_sheet_set_title_block` | plan_production | — | setSheetTitleBlock | no |
 | `civil3d_sheet_view_create` | plan_production | — | createSheetView | no |
 | `civil3d_sheet_view_set_scale` | plan_production | — | setSheetViewScale | no |
 | `civil3d_health` | plugin | — | getCivil3DHealth | yes |

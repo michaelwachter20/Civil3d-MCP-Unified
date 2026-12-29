@@ -3,7 +3,8 @@
 ## v3.5.0 — 2026-12-29
 
 Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`
-`add_to_profile_view`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`. The plugin changed too, so install
+`add_to_profile_view`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`; working for the first time:
+`civil3d_parcel` `lot_line_adjust`, `civil3d_pipe` `validate_pressure_network`. The plugin changed too, so install
 both parts.
 
 **Fixed**
@@ -72,6 +73,21 @@ both parts.
   change:** explode inside a transaction that is rolled back.
 - **Civil 3D's window no longer flashes** when the AI runs a command that opens one and has its button pressed
   (`acad_command` with `dialog`): the window is answered before it is drawn. If that ever fails, it is shown as usual.
+- **A lot line can be slid to an area.** `civil3d_parcel` `lot_line_adjust` always refused. It now slides the straight line
+  two lots share, staying parallel, until the lot has the area asked for; the other lot gives or takes the difference.
+  Civil 3D's own area is checked, and when the lot can't get there nothing changes and the answer says how far it could go.
+- **A sheet set over several drawings exports to one PDF.** `sheet_set_export` refused a set with sheets in other drawings.
+  Each sheet is now plotted from its own drawing's saved file, and none of them has to be open. It warns about an open
+  drawing with changes that aren't saved.
+- **The pressure network check works.** `validate_pressure_network` always refused. It lists pipe ends joined to nothing,
+  ends that meet but aren't joined and, with `minCoverDepth` or `maxCoverDepth`, pipes outside those limits. It says what
+  it didn't check, and never that a network is "valid".
+- **Tools that could only refuse are no longer listed:** superelevation `set`, `set_pressure_cover`,
+  `connect_pressure_networks`, `sheet_set_title_block` and `plan_profile_sheet_update_alignment`. Civil 3D has no way to do
+  them from outside; the tool descriptions say what to use instead.
+- **"Create a corridor" creates one.** `civil3d_orchestrate` answered with advice on what a corridor needs. It now asks for
+  what is missing and creates it; "what do I need for a corridor" still gives the advice.
+- **Newer packages**, one of them with a security fix (a build tool; it was never part of the release).
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
   superelevation was never designed, and `get` no longer says a road without curves has some; a script that sets a sample line's `LockToStation` is refused in a preview, where it

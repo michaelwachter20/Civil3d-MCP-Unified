@@ -103,6 +103,17 @@ describe("Civil 3D Extras", () => {
     expect(code("Extras/ProfileCommands.cs")).toContain("SelectMany(marks => Meant(document, picked, marks.Key, marks,");
   });
 
+  it("takes a click on a label for its object in that view, but not a label a window caught", () => {
+    // Seen live: a point's dot lies under its own label. A neighbor's long label can cross a window around something else.
+    const commands = code("Extras/SectionCommands.cs");
+    expect(commands).toContain("if (one.SelectionMethod is not (SelectionMethod.Window or SelectionMethod.Crossing or SelectionMethod.Fence)) clicked.Add(one.ObjectId);");
+    expect(commands).toContain("SectionObjects.LabeledBy(transaction, views, picked.Clicked)");
+    expect(commands).toContain("labeled.Contains((mark.View, mark.Source))");
+    const profiles = code("Extras/ProfileCommands.cs");
+    expect(profiles).toContain("ProfileObjects.LabeledBy(document, picked.Clicked)");
+    expect(profiles).toContain("labeled.Contains((mark.View, mark.Shows))");
+  });
+
   it("leaves out what is above or below a view, because Civil 3D stops to ask about it", () => {
     // Seen live: the window waits for the user, and a point outside the view leaves a label at 0,0 behind.
     for (const file of ["SectionObjects.cs", "ProfileObjects.cs"]) expect(code(`Extras/${file}`), file).toMatch(/view\.ElevationMin - 1e-6[^\n]*view\.ElevationMax \+ 1e-6\)\) fits\.Add\(source\);\s*else outside\+\+;/);

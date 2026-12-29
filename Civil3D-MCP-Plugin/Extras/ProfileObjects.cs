@@ -232,6 +232,14 @@ internal static class ProfileObjects
       .Cast<ObjectId>().Select(id => (((Autodesk.Civil.DatabaseServices.Styles.LabelStyle)transaction.GetObject(id, OpenMode.ForRead)).Name, id))
       .OrderBy(style => style.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
+  /// <summary>What the labels among these objects belong to, each in its own view.</summary>
+  public static HashSet<(ObjectId View, ObjectId Shows)> LabeledBy(Document document, HashSet<ObjectId> objects)
+  {
+    if (!objects.Any(id => id.ObjectClass.IsDerivedFrom(LabelClass))) return new();
+    using var transaction = document.TransactionManager.StartOpenCloseTransaction();
+    return Labels(document.Database, transaction).Where(label => objects.Contains(label.Id)).Select(label => (label.View, label.Shows)).ToHashSet();
+  }
+
   private static ObjectId? LabelOf(Document document, ProfileMark mark)
   {
     using var transaction = document.TransactionManager.StartOpenCloseTransaction();

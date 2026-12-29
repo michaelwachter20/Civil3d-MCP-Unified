@@ -52,7 +52,7 @@ describe("PDF publishing says which paper each page went on", () => {
   it("returns each layout's own paper and plot scale per page", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
     expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text });');
-    expect(publisher).toContain("list.Add(new Sheet(layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout)));");
+    expect(publisher).toContain("new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout));");
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
     expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);

@@ -6,12 +6,13 @@
  *
  * A sheet set is a .dst file, handled by the plugin's SheetSetCom: `sheet_set_create` makes one, `sheet_set_list` finds
  * the ones beside the drawing, and `sheet_set_get_info`, `sheet_get_properties`, `sheet_add` and `sheet_set_export` take
- * its path as the name. `sheet_set_export` publishes the same way as `sheet_publish_pdf`: AutoCAD's own batch plot
+ * its path as the name. `sheet_set_export` takes sheets from any number of drawings (each plotted from its saved file) and
+ * publishes the same way as `sheet_publish_pdf`: AutoCAD's own batch plot
  * (-PUBLISH) in the background, each sheet with its own Page Setup, no viewer opened (PdfPublisher.cs, since 3.4.1:
  * the plugin's own plot engine crashed Civil 3D). It answers once the PDF is finished, or after about 100 s with
  * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `sheet_set_title_block`,
- * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported`: Civil 3D has no API
- * for them, so the runtime refuses (CIVIL3D.API_ERROR, saying what to do) without asking approval or calling the plugin.
+ * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported` and are in no exposure: Civil 3D has
+ * no API for them, and the canonical tool's description says what to do instead.
  *
  * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties and view_frames_list are reads. Every other
  * supported action (create, add, view, publish, export) needs an approvalToken.
@@ -48,7 +49,7 @@ const SCALE_NOTE = "The scale as people say it: 40 for 1\" = 40' (a feet drawing
 /**
  * Every argument any `civil3d_plan_production` action takes, all optional except `action`: the one input schema MCP
  * clients see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
- * `plan_profile_sheet_create` is missing from the enum on purpose (see its action below).
+ * The unsupported actions (title block, plan/profile sheets) are missing from the enum on purpose.
  */
 const canonicalPlanProductionInputShape = {
   action: z.enum([
@@ -57,8 +58,6 @@ const canonicalPlanProductionInputShape = {
     "sheet_set_create",
     "sheet_add",
     "sheet_get_properties",
-    "sheet_set_title_block",
-    "plan_profile_sheet_update_alignment",
     "sheet_view_create",
     "sheet_view_set_scale",
     "sheet_publish_pdf",
@@ -71,7 +70,6 @@ const canonicalPlanProductionInputShape = {
   sheetName: z.string().optional(),
   sheetNumber: z.string().optional(),
   layoutName: z.string().optional(),
-  titleBlockPath: z.string().optional(),
   alignmentName: z.string().optional(),
   profileName: z.string().optional(),
   sheetTemplatePath: z.string().optional(),
@@ -329,8 +327,8 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // Not in the canonical tool's supportedActions and has no alias, so only the orchestrator reaches it; unsupported
-    // (the plugin always refuses: there is no documented plan/profile sheet factory), so nothing is sent.
+    // In no exposure, like the other unsupported actions here: the plugin always refuses (there is no documented
+    // plan/profile sheet factory), so nothing is sent.
     plan_profile_sheet_create: {
       action: "plan_profile_sheet_create",
       inputSchema: PlanProfileSheetCreateArgsSchema,
@@ -359,7 +357,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       ),
     },
     // Unsupported (the plugin always refuses): a view frame's alignment is read-only once made, so the runtime's answer
-    // tells the AI to make new view frames instead. sheet_set_title_block is unsupported the same way.
+    // tells the AI to make new view frames instead.
     plan_profile_sheet_update_alignment: {
       action: "plan_profile_sheet_update_alignment",
       inputSchema: PlanProfileSheetUpdateAlignmentArgsSchema,
@@ -419,7 +417,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     // The plugin checks the output path (FileBoundary: export roots, .pdf, no overwrite without `overwrite: true`),
     // then runs AutoCAD's -PUBLISH in the background. sheet_set_export publishes the set's sheets the same way, but
-    // refuses (nothing published) when a sheet to plot is in another drawing or the set has none to plot.
+    // from whichever drawings they are in, and refuses (nothing published) when the set has none to plot.
     sheet_publish_pdf: {
       action: "sheet_publish_pdf",
       inputSchema: SheetPublishPdfArgsSchema,
@@ -463,7 +461,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, updates, and publishes Civil 3D sheet sets, sheets, plan/profile sheets, and sheet views through a single domain tool. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames only with its Create View Frames wizard.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames and plan/profile sheets only with its Create View Frames and Create Sheets wizards, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -471,8 +469,6 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_set_create",
         "sheet_add",
         "sheet_get_properties",
-        "sheet_set_title_block",
-        "plan_profile_sheet_update_alignment",
         "sheet_view_create",
         "sheet_view_set_scale",
         "sheet_publish_pdf",
@@ -555,44 +551,6 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       }),
     },
     {
-      toolName: "civil3d_sheet_set_title_block",
-      displayName: "Civil 3D Sheet Set Title Block",
-      description: "Always refused: Civil 3D has no call that changes the title block of a sheet. Change it by hand on the layout.",
-      inputShape: { sheetSetName: z.string(), sheetName: z.string(), titleBlockPath: z.string() },
-      supportedActions: ["sheet_set_title_block"],
-      resolveAction: (rawArgs) => ({
-        action: "sheet_set_title_block",
-        args: {
-          action: "sheet_set_title_block",
-          sheetSetName: rawArgs.sheetSetName,
-          sheetName: rawArgs.sheetName,
-          titleBlockPath: rawArgs.titleBlockPath,
-        },
-      }),
-    },
-    {
-      toolName: "civil3d_plan_profile_sheet_update_alignment",
-      displayName: "Civil 3D Plan Profile Sheet Update Alignment",
-      description: "Always refused: Civil 3D has no call that changes the alignment of an existing plan/profile sheet. Make the sheets again with Create Sheets.",
-      inputShape: {
-        sheetSetName: z.string(),
-        sheetName: z.string(),
-        alignmentName: z.string(),
-        profileName: z.string().optional(),
-      },
-      supportedActions: ["plan_profile_sheet_update_alignment"],
-      resolveAction: (rawArgs) => ({
-        action: "plan_profile_sheet_update_alignment",
-        args: {
-          action: "plan_profile_sheet_update_alignment",
-          sheetSetName: rawArgs.sheetSetName,
-          sheetName: rawArgs.sheetName,
-          alignmentName: rawArgs.alignmentName,
-          profileName: rawArgs.profileName,
-        },
-      }),
-    },
-    {
       toolName: "civil3d_sheet_view_create",
       displayName: "Civil 3D Sheet View Create",
       description: "Creates a viewport or view on a sheet layout.",
@@ -667,7 +625,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_sheet_set_export",
       displayName: "Civil 3D Sheet Set Export",
-      description: "Exports all sheets in a Plan Production sheet set to a single multi-page PDF.",
+      description: "Exports all sheets of a sheet set to a single multi-page PDF, also when they are in several drawings (each is plotted from its saved file).",
       inputShape: { sheetSetName: z.string(), outputPath: z.string(), overwrite: z.boolean().optional(), plotStyleTable: z.string().optional(), paperSize: z.string().optional() },
       supportedActions: ["sheet_set_export"],
       resolveAction: (rawArgs) => ({

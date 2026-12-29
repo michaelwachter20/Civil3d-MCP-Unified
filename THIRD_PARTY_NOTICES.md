@@ -42,3 +42,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Packages that ship with a release
+
+**In the Civil 3D plugin:** the Roslyn C# compiler, `Microsoft.CodeAnalysis*.dll` (https://github.com/dotnet/roslyn).
+Copyright (c) .NET Foundation and Contributors. MIT License, the text above.
+
+**In the MCP server:** the npm packages listed under `dependencies` in `package.json` and the packages they need, such as
+`@modelcontextprotocol/sdk`, `zod`, `minisearch`, `parse5` and `css-select`. All are under the MIT, ISC, BSD-2-Clause or
+BSD-3-Clause license. Each one's own license and copyright notice is in its folder under `node_modules/`.

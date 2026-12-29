@@ -157,7 +157,7 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 
 **Sections.** A point or block goes into a section view when it is beside the view's sample line, no farther from it than the
 distance you give, and inside the view's offsets; a line goes in where it crosses the sample line. What a view already shows
-isn't added twice. Removing takes only the mark out of the view: the object itself stays where it is, a COGO point included.
+isn't added twice. A click on an object's label counts as a click on its mark. Removing takes only the mark out of the view: the object itself stays where it is, a COGO point included.
 A COGO point or feature line on a locked layer can't be added; Civil 3D doesn't allow it. For COGO points and feature lines
 the screen jumps to each mark for a moment while it is removed, then back. An object above or below a view
 with a fixed elevation range is left out, and the command says how many; an automatic range grows to fit.
@@ -444,13 +444,12 @@ In each table below the first row is the job-area tool listed by default; the ot
 </details>
 
 <details>
-<summary><strong>Superelevation (5 tools)</strong></summary>
+<summary><strong>Superelevation (4 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
 | `civil3d_superelevation` | Reads and reports superelevation; sets values station by station; AASHTO 2018 design check |
 | `civil3d_superelevation_get` | Superelevation data for an alignment |
-| `civil3d_superelevation_set` | Always refused: Civil 3D's API can't run the superelevation wizard. Use the wizard, or `civil3d_superelevation action=set_station` |
 | `civil3d_superelevation_design_check` | Checks lane slopes against a maximum, and runoff and tangent runout lengths against AASHTO 2018 (with `laneWidth`) |
 | `civil3d_superelevation_report` | Formatted superelevation report |
 
@@ -562,7 +561,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_parcel` | Sites and parcels: list, read, create, edit, reports |
 | `civil3d_parcel_create` | Creates parcels from polylines, feature lines or vertices |
 | `civil3d_parcel_edit` | Changes name, style, label style, description |
-| `civil3d_parcel_lot_line_adjust` | Always refused: Civil 3D has no API for it. Use Parcel Layout Tools (Slide Line) |
+| `civil3d_parcel_lot_line_adjust` | Slides the straight lot line two lots share until a lot has a target area |
 | `civil3d_parcel_report` | Parcel report, or writes it to a file (`export_report`, approval) |
 
 </details>
@@ -585,7 +584,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 </details>
 
 <details>
-<summary><strong>Pressure Networks (15 tools)</strong></summary>
+<summary><strong>Pressure Networks (13 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
@@ -594,10 +593,8 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_pressure_network_get_info` | Details of a pressure network |
 | `civil3d_pressure_network_delete` | Deletes a pressure network and its parts |
 | `civil3d_pressure_network_assign_parts_list` | Assigns a parts list |
-| `civil3d_pressure_network_set_cover` | Always refused: Civil 3D has no cover setting for a whole network |
-| `civil3d_pressure_network_validate` | Always refused: read the network with `civil3d_pressure_network_get_info` and check it against your criteria |
+| `civil3d_pressure_network_validate` | Finds pipe ends joined to nothing and, with the cover limits you give, pipes that are too shallow or too deep |
 | `civil3d_pressure_network_export` | Exports network data as JSON |
-| `civil3d_pressure_network_connect` | Always refused: networks can't be merged through the API. Use Civil 3D's Connect command |
 | `civil3d_pressure_pipe_add` | Adds a pressure pipe |
 | `civil3d_pressure_pipe_get_properties` | Properties of a pressure pipe |
 | `civil3d_pressure_pipe_resize` | Changes a pressure pipe's size |
@@ -636,7 +633,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 </details>
 
 <details>
-<summary><strong>Plan Production (12 tools)</strong></summary>
+<summary><strong>Plan Production (10 tools)</strong></summary>
 
 | Tool | Description |
 |------|-------------|
@@ -644,14 +641,12 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |
-| `civil3d_sheet_set_export` | Exports all sheets to one PDF |
-| `civil3d_sheet_set_title_block` | Always refused: the title block is a block on the sheet's layout. Insert or swap it there |
+| `civil3d_sheet_set_export` | Exports all sheets to one PDF, also when they are in several drawings |
 | `civil3d_sheet_add` | Adds a sheet to a sheet set |
 | `civil3d_sheet_get_properties` | Properties of a sheet |
 | `civil3d_sheet_publish_pdf` | Publishes layouts to PDF, each on the paper of its size; reports each page's paper, plot scale and size read back from the PDF |
 | `civil3d_sheet_view_create` | Creates a locked viewport on a layout (in the middle of the sheet unless placed) |
 | `civil3d_sheet_view_set_scale` | Changes a viewport's scale (and locks it) |
-| `civil3d_plan_profile_sheet_update_alignment` | Always refused: a view frame's alignment can't be changed. Make new view frames |
 
 </details>
 

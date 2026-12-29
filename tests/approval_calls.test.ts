@@ -26,6 +26,7 @@ import { PROJECT_DOMAIN_DEFINITION } from "../src/tools/domains/projectDomain.js
 import { STANDARDS_DOMAIN_DEFINITION } from "../src/tools/domains/standardsDomain.js";
 import { SURFACE_DOMAIN_DEFINITION } from "../src/tools/domains/surfaceDomain.js";
 import { WORKFLOW_DOMAIN_DEFINITION } from "../src/tools/domains/workflowDomain.js";
+import { MIGRATED_DOMAIN_DEFINITIONS } from "../src/tools/toolManifest.js";
 
 /** Whether this call of `action` (raw arguments, validated as the runtime does) would need an approvalToken. */
 function needsApproval(definition: DomainToolDefinition, action: string, args: Record<string, unknown>): boolean {
@@ -84,13 +85,25 @@ describe("through the runtime", () => {
   });
 
   it("refuses an unsupported action with CIVIL3D.API_ERROR, without approval and without calling the plugin", async () => {
-    const result = await getToolHandler("civil3d_plan_production")!({
+    // No real tool offers one (next test), so a made-up tool does.
+    const [canonical] = PLAN_PRODUCTION_DOMAIN_DEFINITION.exposures;
+    captureDomainToolHandlers({
+      ...PLAN_PRODUCTION_DOMAIN_DEFINITION,
+      exposures: [{ ...canonical, toolName: "test_unsupported", supportedActions: ["sheet_set_title_block"] }],
+    });
+    const result = await getToolHandler("test_unsupported")!({
       action: "sheet_set_title_block", sheetSetName: "C:/Plans/Set.dst", sheetName: "C-101", titleBlockPath: "C:/tb.dwg",
     });
     expect(result.isError).toBe(true);
     expect(result.errorCode).toBe("CIVIL3D.API_ERROR");
     expect(result.content[0].text).toMatch(/title block/);
     expect(sendCommandMock).not.toHaveBeenCalled();
+  });
+
+  it("offers no action that always refuses", () => {
+    const offered = MIGRATED_DOMAIN_DEFINITIONS.flatMap((definition) => definition.exposures.flatMap((exposure) =>
+      exposure.supportedActions.filter((action) => definition.actions[action]?.unsupported).map((action) => `${exposure.toolName} ${action}`)));
+    expect(offered).toEqual([]);
   });
 
   it("answers a missing token with CIVIL3D.APPROVAL_REQUIRED and a refused one with CIVIL3D.APPROVAL_INVALID", async () => {

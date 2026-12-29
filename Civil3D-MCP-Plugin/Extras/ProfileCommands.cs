@@ -128,12 +128,15 @@ public sealed partial class ExtrasCommands
   });
 
   /// <summary>As <see cref="Chosen"/> for profile views. One ProfileProjection draws an object in several views, so the mark
-  /// that was picked says which one is meant; picked in plan it is all of them.</summary>
+  /// or label that was picked says which one is meant; picked in plan it is all of them.</summary>
   private static (List<ProfileMark> Shown, bool WholeViews) ChosenInProfiles(Document document, Picked picked)
   {
     var views = AllProfileViews(document);
     var shown = ProfileMarks.Find(document, picked.Objects, views).GroupBy(mark => mark.Shows)
       .SelectMany(marks => Meant(document, picked, marks.Key, marks, mark => (mark.View, mark.Size, mark.Spots))).ToList();
+    var labeled = ProfileObjects.LabeledBy(document, picked.Clicked);
+    shown.AddRange(ProfileMarks.Find(document, labeled.Select(one => one.Shows).ToHashSet(), views).Where(mark => labeled.Contains((mark.View, mark.Shows))));
+    shown = shown.DistinctBy(mark => (mark.View, mark.Shows)).ToList();
     return shown.Count > 0 ? (shown, false) : (ProfileMarks.Find(document, null, views.Where(picked.Objects.Contains).ToList()), true);
   }
 

@@ -176,8 +176,8 @@ Part 5 of this plan used to list what a review expected to fail. All of it is fi
 
 | Still open | Why |
 |---|---|
-| Grading groups, `lot_line_adjust` | No route found: neither the .NET API nor COM offers them, and the tools say so |
-| `sheet_set_title_block`, `plan_profile_sheet_update_alignment` | Refused, plainly: a title block is a block on the layout, and a view frame's alignment is read-only |
+| Grading groups | No route found: neither the .NET API nor COM offers them, and the tool says so |
+| A sheet's title block, a plan/profile sheet's alignment | Not offered since 3.5.0: a title block is a block on the layout, and a view frame's alignment is read-only |
 | Survey network adjustment, LandXML import, shortcut promote | No call in the interface: the tools say so |
 | Merging pressure networks | `AddPipe` doesn't move a part: it lists it in both networks, so the tool refuses |
 | A drawing held by a real second user (3.27) | Passed on a held copy with a made-up `.dwl`, not with two people |

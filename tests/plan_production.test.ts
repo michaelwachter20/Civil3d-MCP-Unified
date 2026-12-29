@@ -1,7 +1,7 @@
 // Guards the intended input and response shapes (zod) of the sheet set, sheet and plan/profile sheet tool actions.
 // The schemas are the REAL ones from src/tools/domains/planProductionDomain.ts: input through each alias tool as a
-// call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). plan_profile_sheet_create
-// is in no tool, so its action schema is used directly. Pure schema tests: no Civil 3D, no plugin.
+// call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). plan_profile_sheet_create,
+// plan_profile_sheet_update_alignment and sheet_set_title_block are in no tool, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION as PLAN } from "../src/tools/domains/planProductionDomain.js";
@@ -11,9 +11,9 @@ const SheetSetCreateInputSchema = toolInput("civil3d_sheet_set_create");
 const SheetSetGetInfoInputSchema = toolInput("civil3d_sheet_set_get_info");
 const SheetAddInputSchema = toolInput("civil3d_sheet_add");
 const SheetGetPropertiesInputSchema = toolInput("civil3d_sheet_get_properties");
-const SheetSetTitleBlockInputSchema = toolInput("civil3d_sheet_set_title_block");
+const SheetSetTitleBlockInputSchema = actionInput(PLAN, "sheet_set_title_block");
 const PlanProfileSheetCreateInputSchema = actionInput(PLAN, "plan_profile_sheet_create");
-const PlanProfileSheetUpdateAlignmentInputSchema = toolInput("civil3d_plan_profile_sheet_update_alignment");
+const PlanProfileSheetUpdateAlignmentInputSchema = actionInput(PLAN, "plan_profile_sheet_update_alignment");
 const SheetViewCreateInputSchema = toolInput("civil3d_sheet_view_create");
 const SheetViewSetScaleInputSchema = toolInput("civil3d_sheet_view_set_scale");
 const PublishPdfInputSchema = toolInput("civil3d_sheet_publish_pdf");
