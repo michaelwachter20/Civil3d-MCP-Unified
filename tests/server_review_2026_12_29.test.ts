@@ -115,6 +115,17 @@ describe("pipes drawn in a profile view", () => {
   });
 });
 
+describe("a ground profile that comes out empty", () => {
+  it("is passed on by automate_profile_view", async () => {
+    const warning = "Surface 'EG' has no elevations along this line, so profile 'EG_CL' is empty.";
+    sendCommandMock.mockImplementation(async (method: string) => method === "getPipeNetwork"
+      ? { name: "Storm", units: "feet", pipes: [], structures: [], referenceAlignment: "CL", referenceSurface: "EG" }
+      : method === "listProfiles" ? { profiles: [] } : method === "createProfileFromSurface" ? { created: true, warning } : { ok: true });
+    const view = { networkName: "Storm", profileViewName: "PV-1", insertX: 0, insertY: 0 };
+    expect(await run(PIPE_DOMAIN_DEFINITION, "automate_profile_view", view)).toMatchObject({ profileName: "EG_CL", profileWarning: warning });
+  });
+});
+
 describe("arguments that reach the plugin", () => {
   it("edit_pvis, the band profiles, region_edit and the point filters", async () => {
     await run(PROFILE_DOMAIN_DEFINITION, "edit_pvis", { alignmentName: "CL", profileName: "FG", edits: [{ station: 200, raiseBy: 0.5 }] });

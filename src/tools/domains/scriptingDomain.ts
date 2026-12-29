@@ -74,7 +74,7 @@ const TimeoutSecondsSchema = z.number().int().min(1).max(1_800).optional().descr
  * runs: a refusal (CIVIL3D.DRAWING_NOT_SAVED) leaves the drawing as it was.
  */
 const RequireSavedSchema = z.boolean().optional().describe(
-  "When true, run only if the drawing has no unsaved changes (zooming doesn't count); otherwise nothing runs and the " +
+  "When true, run only if the drawing has no unsaved changes (a zoom counts on a sheet, not in model space); otherwise nothing runs and the " +
   "answer is CIVIL3D.DRAWING_NOT_SAVED: ask the user to save, then call again. Use it before a long or risky change, so " +
   "a freeze or crash can't cost unsaved work. Defaults to the value of backup.");
 const BackupSchema = z.boolean().optional().describe(

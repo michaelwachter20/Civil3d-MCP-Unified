@@ -301,6 +301,10 @@ public sealed class ScriptContext
           newView.ElevationMin = v.ElevationMin;
           newView.ElevationMax = v.ElevationMax;
         }
+
+        // Last: setting OffsetLeft keeps the view's left edge, so it moves the origin sideways (10 ft on a view narrower
+        // than its sample line, seen on 2027).
+        newView.Location = v.Location;
       }
     }
   }

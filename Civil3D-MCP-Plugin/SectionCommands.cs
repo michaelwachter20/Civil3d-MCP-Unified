@@ -800,6 +800,7 @@ public static class SectionCommands
     using var rangeOptions = new SectionViewGroupCreationRangeOptions(group.ObjectId);
     if (leftOffset.HasValue)
     {
+      rangeOptions.UseUserSpecifiedOffset = true; // without it Civil 3D takes the range and ignores it (seen on 2027)
       rangeOptions.SetOffsetRange(leftOffset.Value, rightOffset!.Value);
     }
     var placementOptions = new SectionViewGroupCreationPlacementOptions();

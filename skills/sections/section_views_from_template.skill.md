@@ -61,6 +61,8 @@ to show the settings. Make the rest so each lands exactly where the sheet expect
   Simplest: sample first, then create the sample lines. Section point counts are only valid in a later run.
 - `SectionView.Create(name, sampleLineId, location)` makes a view with automatic ranges and the default style; set
   `StyleId`, `Layer`, and turn off automatic ranges before setting them.
+- Set `Location` last. Setting `OffsetLeft` keeps the view's left edge where it is, so on a view whose range differs from
+  its sample line's width the origin slides sideways by the difference.
 - The script checks the existing template view sits on its anchor, which proves the order (station <-> anchor) before
   anything is created.
 
@@ -115,6 +117,7 @@ if (!dryRun) {
     v.Layer = template.Layer;
     v.IsOffsetRangeAutomatic = false; v.OffsetLeft = template.OffsetLeft; v.OffsetRight = template.OffsetRight;
     v.IsElevationRangeAutomatic = false; v.ElevationMin = template.ElevationMin; v.ElevationMax = template.ElevationMax;
+    v.Location = new Point3d(p.at.X, p.at.Y, 0);   // last: setting OffsetLeft moves the origin
     created.Add($"{v.Name} at {v.Location.X:0.00},{v.Location.Y:0.00}");
   }
   var all = plan.Select(p => p.at).ToList();

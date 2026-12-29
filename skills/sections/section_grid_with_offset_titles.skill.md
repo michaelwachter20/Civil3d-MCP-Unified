@@ -89,6 +89,7 @@ for (int i = 0; i < lines.Count; i++) {
   v.StyleId = styleId; v.Layer = Args.GetString("viewLayer");
   v.IsOffsetRangeAutomatic = false; v.OffsetLeft = Math.Round(minO, 2); v.OffsetRight = Math.Round(maxO, 2);
   v.IsElevationRangeAutomatic = false; v.ElevationMin = elMin; v.ElevationMax = elMax;
+  v.Location = origin;   // last: setting OffsetLeft moves the origin
   // offset of this sample line (its ditch-centerline point) from the project centerline
   double cx = 0, cy = 0; ditch.PointLocation(sl.Station, 0, ref cx, ref cy);
   double mst = 0, moff = 0; main.StationOffset(cx, cy, ref mst, ref moff);

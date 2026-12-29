@@ -34,7 +34,11 @@ both parts.
   shared and places an offset assembly's points where they are.
 - **A changed subassembly parameter names the corridors to rebuild.**
 - **A ground profile that comes out empty says so.** Where the surface isn't under the alignment, `create_from_surface`
-  answered "created" for a profile without heights; it now warns.
+  answered "created" for a profile without heights; it now warns, and `automate_profile_view` passes the warning on.
+- **Section views keep the offsets and the place asked for.** `civil3d_section` `view_create` ignored `leftOffset` and
+  `rightOffset`: the views took the sample lines' full width. `SetSectionSources` and the two built-in skills that make
+  section views set a view's offset range after its place, which moved it sideways when the range differed from the
+  sample line's width. **A saved script that copies a section view's offsets needs `Location` set last too.**
 - **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose

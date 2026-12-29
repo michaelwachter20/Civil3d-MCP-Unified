@@ -921,10 +921,12 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         const profileList = await appClient.sendCommand("listProfiles", { alignmentName }) as { profiles?: Array<{ name: string; type?: string }> };
         const existing = (profileList.profiles ?? []).find((profile) => profile.name.toLowerCase() === profileName.toLowerCase());
 
+        let profileWarning: string | null = null; // a ground profile that came out empty
         if (!existing) {
           if (!args.createSurfaceProfileIfMissing) throw invalidInput(`Profile '${profileName}' does not exist and automatic creation is disabled.`);
           if (!surfaceName) throw invalidInput("No surface was supplied or found on the pipe network, so the EG profile cannot be created.");
-          await appClient.sendCommand("createProfileFromSurface", { alignmentName, profileName, surfaceName });
+          const made = await appClient.sendCommand("createProfileFromSurface", { alignmentName, profileName, surfaceName }) as { warning?: string | null };
+          profileWarning = made?.warning ?? null;
         }
 
         const profileView = await appClient.sendCommand("profileViewCreate", {
@@ -942,7 +944,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
           ? await appClient.sendCommand("profileViewAddPipeParts", { networkName: args.networkName, profileViewName: args.profileViewName, ...partsToDraw(args) })
           : null;
 
-        return { networkName: args.networkName, alignmentName, surfaceName: surfaceName ?? null, profileName, profileView, partsDrawn };
+        return { networkName: args.networkName, alignmentName, surfaceName: surfaceName ?? null, profileName, profileWarning, profileView, partsDrawn };
       }),
     },
     // Draws chosen parts of a gravity network in an existing profile view, with labels (ProfileViewPartCommands.cs):
