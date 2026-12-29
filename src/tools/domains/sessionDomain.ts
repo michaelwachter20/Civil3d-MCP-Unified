@@ -25,11 +25,13 @@ export const SESSION_DOMAIN_DEFINITION: DomainToolDefinition = {
         const chosen = chosenSession();
         return {
           sessions: sessions.map(describeSession),
-          chosenSessionNumber: chosen ?? null,
-          inUse: chosen ?? (sessions.length === 1 ? sessions[0].sessionNumber : null),
+          chosenSessionNumber: chosen?.sessionNumber ?? null,
+          inUse: chosen ? (chosen.closed ? null : chosen.sessionNumber) : sessions.length === 1 ? sessions[0].sessionNumber : null,
           sessionsFolder: sessionsDirectory(),
           note: sessions.length === 0
             ? "No Civil 3D window has the AI connection on. Ask the user to turn it on (Civil 3D MCP ribbon tab, or C3DMCPSTART)."
+            : chosen?.closed
+              ? `The Civil 3D window chosen as session ${chosen.sessionNumber} has closed or turned its AI connection off; a session with that number now is another window. Ask the user which one to use, then action=use.`
             : sessions.length > 1 && chosen === undefined
               ? "Several Civil 3D windows have the AI connection on: ask the user which session number to work in (it's on the Civil 3D MCP ribbon tab), then action=use."
               : null,
@@ -67,7 +69,8 @@ export const SESSION_DOMAIN_DEFINITION: DomainToolDefinition = {
       description:
         "Chooses which Civil 3D window to work in. Every Civil 3D window that turns the AI connection on is a numbered " +
         "session (shown on its Civil 3D MCP ribbon tab: 'Session 2 - port 8081'). action=list shows the running sessions " +
-        "and which one is in use; action=use (sessionNumber) makes every later call go to that session. With one session " +
+        "and which one is in use; action=use (sessionNumber) makes every later call go to that window, until it closes " +
+        "(then ask the user again, even when another window has its number). With one session " +
         "it's used automatically; with several, calls are refused until the user says which, so ask them. When a session " +
         "has a password (set by the user on its ribbon tab; calls then answer CIVIL3D.PASSWORD_REQUIRED), ask the user " +
         "for it and call action=unlock (password) once; never write the password into notes, skills, files or other tools. " +

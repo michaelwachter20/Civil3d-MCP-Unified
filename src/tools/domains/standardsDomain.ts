@@ -21,6 +21,9 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
  */
 
 /** A plan point {x, y} in drawing units: where a surface spot label goes. */
+const HandleSchema = z.string().regex(/^[0-9A-Fa-f]{1,16}$/, "a handle is hexadecimal");
+const OBJECT_HANDLE_NOTE = "label_list / label_add: the object's handle, only when several objects have the name (the refusal lists them with their handles)";
+
 const LabelPointSchema = z.object({
   x: z.number(),
   y: z.number(),
@@ -82,6 +85,7 @@ const canonicalStandardsInputShape = {
   component: z.string().optional().describe("label_set_text: which text component (needed when the label has several)"),
   objectType: z.string().optional(),
   objectName: z.string().optional(),
+  objectHandle: HandleSchema.optional().describe(OBJECT_HANDLE_NOTE),
   labelType: z.string().optional().describe("label_add: label_set (alignment/profile; replaces its label groups), station_labels (alignment/profile, every increment), station (one label), spot_elevation (surface), or a pipe/structure label"),
   labelStyle: z.string().optional(),
   increment: z.number().positive().optional().describe("label_add station_labels: distance between major station labels"),
@@ -111,6 +115,7 @@ const LabelListArgsSchema = z.object({
   action: z.literal("label_list"),
   objectType: LabelListObjectTypeSchema,
   objectName: z.string(),
+  objectHandle: HandleSchema.optional(),
 });
 
 /**
@@ -124,6 +129,7 @@ const LabelAddArgsSchema = z.object({
   action: z.literal("label_add"),
   objectType: z.string(),
   objectName: z.string(),
+  objectHandle: HandleSchema.optional(),
   labelType: z.string(),
   labelStyle: z.string().optional(),
   station: z.number().optional(),
@@ -235,6 +241,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("listLabels", {
           objectType: args.objectType,
           objectName: args.objectName,
+          objectHandle: args.objectHandle,
         }),
       ),
     },
@@ -250,6 +257,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("addLabel", {
           objectType: args.objectType,
           objectName: args.objectName,
+          objectHandle: args.objectHandle,
           labelType: args.labelType,
           labelStyle: args.labelStyle,
           station: args.station,
@@ -432,6 +440,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
         action: z.enum(["list", "add", "list_styles"]),
         objectType: z.string(),
         objectName: z.string().optional(),
+        objectHandle: HandleSchema.optional().describe(OBJECT_HANDLE_NOTE),
         labelType: z.string().optional(),
         labelStyle: z.string().optional(),
         station: z.number().optional().describe("Station for alignment or profile station labels (a profile station label needs a profile view of that profile)"),
@@ -450,12 +459,13 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
               ? "label_add"
               : "label_list_styles",
         args: rawArgs.action === "list"
-          ? { action: "label_list", objectType: rawArgs.objectType, objectName: rawArgs.objectName }
+          ? { action: "label_list", objectType: rawArgs.objectType, objectName: rawArgs.objectName, objectHandle: rawArgs.objectHandle }
           : rawArgs.action === "add"
             ? {
               action: "label_add",
               objectType: rawArgs.objectType,
               objectName: rawArgs.objectName,
+              objectHandle: rawArgs.objectHandle,
               labelType: rawArgs.labelType,
               labelStyle: rawArgs.labelStyle,
               station: rawArgs.station,

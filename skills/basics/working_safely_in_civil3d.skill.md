@@ -17,7 +17,8 @@ practices and the user's own skills. Follow them as you follow this skill; they 
 - The user must turn the AI connection on in Civil 3D (ribbon **Civil 3D MCP → AI Connection**, or `C3DMCPSTART`).
   Each Civil 3D window that has it on is a numbered session ("Session 2 - port 8081" on its ribbon tab). With one
   session it is used automatically; when several are on, calls are refused until you ask the user which session to
-  work in and call `civil3d_session action=use` with that number. If calls answer `CIVIL3D.PASSWORD_REQUIRED`, the
+  work in and call `civil3d_session action=use` with that number. The choice is that window, not the number: when it has
+  closed, calls are refused, and you ask the user again. If calls answer `CIVIL3D.PASSWORD_REQUIRED`, the
   user has set a password on that session's ribbon tab: ask them for it and call `civil3d_session action=unlock`
   once. Never write the password into notes, lessons, skills, scripts or files.
   If tools report that Civil 3D can't be reached, ask them to turn it on rather than retrying.

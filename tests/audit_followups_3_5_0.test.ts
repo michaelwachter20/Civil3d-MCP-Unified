@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HYDROLOGY_DOMAIN_DEFINITION } from "../src/tools/domains/hydrologyDomain.js";
+import { STANDARDS_DOMAIN_DEFINITION } from "../src/tools/domains/standardsDomain.js";
 
 const root = join(import.meta.dirname, "..");
 const plugin = (file: string) => readFileSync(join(root, "Civil3D-MCP-Plugin", file), "utf8").replaceAll("\r\n", "\n");
@@ -49,6 +50,27 @@ describe("label measuring in skills", () => {
       }
     }
     expect(measuring).toBeGreaterThanOrEqual(6);
+  });
+
+  it("asks which object to label when several have the name", () => {
+    const labels = readFileSync(join(root, "Civil3D-MCP-Plugin/LabelCommands.cs"), "utf8");
+    // Every object found is collected, then one is picked or the call is refused; nothing returns the first one found.
+    expect(labels.match(/found\.Add\(\(/g)).toHaveLength(2);
+    expect(labels.match(/return OnlyMatch\(transaction, /g)).toHaveLength(2);
+    expect(labels.match(/ResolveTargetObject\(civilDoc, transaction, objectType, objectName, OpenMode\.ForRead, objectHandle\)/g)).toHaveLength(2);
+  });
+
+  it("passes objectHandle on to the plugin from both label tools", () => {
+    const both = ["civil3d_standards", "civil3d_label"].map((name) => STANDARDS_DOMAIN_DEFINITION.exposures.find((exposure) => exposure.toolName === name)!);
+    const args = { objectType: "profile", objectName: "EG", objectHandle: "1A2B", labelType: "label_set" };
+    for (const [exposure, list, add] of [[both[0], "label_list", "label_add"], [both[1], "list", "add"]] as const) {
+      for (const action of [list, add]) {
+        const resolved = exposure.resolveAction({ ...args, action });
+        const parsed = STANDARDS_DOMAIN_DEFINITION.actions[resolved.action].inputSchema.parse(resolved.args) as { objectHandle?: string };
+        expect(parsed.objectHandle).toBe("1A2B");
+      }
+    }
+    expect(() => STANDARDS_DOMAIN_DEFINITION.actions.label_add.inputSchema.parse({ ...args, action: "label_add", objectHandle: "EG" })).toThrow(/hexadecimal/);
   });
 
   it("never picks a label on a locked layer to move", () => {

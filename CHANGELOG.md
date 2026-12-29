@@ -57,6 +57,11 @@ both parts.
   Decision sight distance is marked as a rough stand-in.
 - **Read only covers sheet sets too.** The AI could still create a sheet set file or add a sheet to one with AI
   Permissions on Read only.
+- **The session you choose is a window, not a number.** When the chosen Civil 3D window closed and another one took its
+  number, calls went on in the other window. Now they are refused, and the AI asks which one to use. After restarting a
+  Civil 3D you had chosen, choose it again.
+- **Labels no longer go on the wrong object when a name repeats.** `label_add` and `label_list` took the first profile,
+  pipe or structure with the name. They now list where each one is and ask; `objectHandle` says which.
 - **Scripts can no longer open the Duplicate Point Number window**, which held up everything until someone answered it.
   `CogoPoints.SetPointNumber` and `ImportPoints` are refused in a script: set the point's own `PointNumber` (a plain error
   when the number is taken) and bring files in with `civil3d_point import_file`.

@@ -4,7 +4,9 @@
  * %LOCALAPPDATA%\Civil3DMcpPlugin\sessions\<process id>.json, with its session number, port and a random key that every
  * request must carry. ConnectionManager.ts asks `resolveTarget` for the host, port and key of each call.
  *
- * Choosing: a session chosen with civil3d_session action=use comes first. With none chosen, CIVIL3D_PORT forces one port
+ * Choosing: a session chosen with civil3d_session action=use comes first, and it means that Civil 3D window (its process),
+ * not the number: numbers are reused, and a window opened later must not get calls meant for the one the user picked. With
+ * none chosen, CIVIL3D_PORT forces one port
  * (the key is taken from the session on that port when there is one). Without it, the only running session
  * is used, and with several the call is refused (CIVIL3D.SESSION_REQUIRED, listing them) so the AI asks the user
  * which. With no session file at all the old default, 127.0.0.1:8080 without a key, is tried (an older plugin).
@@ -38,7 +40,8 @@ export interface ConnectionTarget {
   sessionNumber?: number;
 }
 
-let chosenSessionNumber: number | undefined;
+/** The chosen Civil 3D window, and the number it had when chosen (for messages once it is gone). */
+let chosenWindow: { processId: number; sessionNumber: number } | undefined;
 
 /** Grants from unlocking password-protected sessions, by session key; in memory only, gone when the server stops. */
 const grants = new Map<string, string>();
@@ -125,11 +128,11 @@ export function describeSession(session: Civil3DSession) {
     passwordRequired: session.passwordRequired ?? false,
     // Only meaningful while a password is set; a grant kept from before a Clear says nothing.
     unlocked: (session.passwordRequired ?? false) && grants.has(session.key),
-    chosen: session.sessionNumber === chosenSessionNumber,
+    chosen: session.processId === chosenWindow?.processId,
   };
 }
 
-/** Pins this server's calls to one session (civil3d_session action=use). CIVIL3D.OBJECT_NOT_FOUND when it isn't running. */
+/** Pins this server's calls to one session's window (civil3d_session action=use). CIVIL3D.OBJECT_NOT_FOUND when it isn't running. */
 export function chooseSession(sessionNumber: number): Civil3DSession {
   const session = listSessions().find((candidate) => candidate.sessionNumber === sessionNumber);
   if (!session) {
@@ -139,18 +142,22 @@ export function chooseSession(sessionNumber: number): Civil3DSession {
       "The session number is on the Civil 3D MCP ribbon tab of each Civil 3D window."), { code: "CIVIL3D.OBJECT_NOT_FOUND" });
   }
 
-  chosenSessionNumber = sessionNumber;
+  chosenWindow = { processId: session.processId, sessionNumber };
   return session;
 }
 
-/** The chosen session number, if any (tests and civil3d_session action=list). */
-export function chosenSession(): number | undefined {
-  return chosenSessionNumber;
+/** The chosen session, if any (civil3d_session action=list): its number now, or the one it had with `closed` true when
+ * that window has closed or turned its connection off. */
+export function chosenSession(): { sessionNumber: number; closed: boolean } | undefined {
+  if (!chosenWindow) return undefined;
+  const { processId, sessionNumber } = chosenWindow;
+  const session = listSessions().find((candidate) => candidate.processId === processId);
+  return session ? { sessionNumber: session.sessionNumber, closed: false } : { sessionNumber, closed: true };
 }
 
 /** Forgets the chosen session and every grant (tests). */
 export function resetChosenSession(): void {
-  chosenSessionNumber = undefined;
+  chosenWindow = undefined;
   grants.clear();
 }
 
@@ -169,16 +176,19 @@ function resolveSessionTarget(): ConnectionTarget {
 
   // A session the user chose (civil3d_session action=use) comes before a fixed CIVIL3D_PORT: the Claude Desktop
   // extension used to set CIVIL3D_PORT=8080 always, which pinned it to session 1 whatever the user picked.
-  if (chosenSessionNumber === undefined && forcedPort !== undefined && Number.isInteger(forcedPort)) {
+  if (chosenWindow === undefined && forcedPort !== undefined && Number.isInteger(forcedPort)) {
     const session = sessions.find((candidate) => candidate.port === forcedPort);
     return { host, port: forcedPort, key: session?.key, sessionNumber: session?.sessionNumber };
   }
 
-  if (chosenSessionNumber !== undefined) {
-    const session = sessions.find((candidate) => candidate.sessionNumber === chosenSessionNumber);
+  if (chosenWindow !== undefined) {
+    const { processId, sessionNumber } = chosenWindow;
+    const session = sessions.find((candidate) => candidate.processId === processId);
     if (!session) {
+      const reused = sessions.some((candidate) => candidate.sessionNumber === sessionNumber);
       throw withOutcome(new Civil3DRpcError(
-        `The chosen Civil 3D session ${chosenSessionNumber} has closed or turned its AI connection off. ` +
+        `The chosen Civil 3D session ${sessionNumber} has closed or turned its AI connection off. ` +
+        (reused ? `The session ${sessionNumber} running now is a different Civil 3D window. ` : "") +
         `Running sessions: ${sessions.map((candidate) => candidate.sessionNumber).join(", ") || "none"}. ` +
         "Ask the user which one to use (civil3d_session action=use).",
         "CIVIL3D.UNAVAILABLE", -32001), "not_started");

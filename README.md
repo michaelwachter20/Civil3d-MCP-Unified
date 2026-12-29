@@ -160,7 +160,8 @@ Code servers with `/mcp`.
 Each Civil 3D window that turns the connection on is a numbered session on its own port (Session 1 on 8080,
 Session 2 on 8081, up to Session 10 on 8089), shown on its ribbon tab. The MCP server finds the sessions by itself
 from their session files: with one, it is used automatically; with several, the AI asks you which number to work in
-and calls `civil3d_session action=use`. That choice wins over a `CIVIL3D_PORT` set for the server. A test copy of
+and calls `civil3d_session action=use`. The choice sticks to that window: when it closes, the AI asks again, even if
+another window now has the same number. It wins over a `CIVIL3D_PORT` set for the server. A test copy of
 the plugin can run in a second Civil 3D next to your working one.
 
 ### While it works

@@ -64,11 +64,34 @@ describe("finding Civil 3D sessions", () => {
 
   it("uses the chosen session, and says so when it has closed", () => {
     writeSession(1, 8080);
-    writeSession(2, 8081);
+    writeSession(2, 8081, process.ppid);
     chooseSession(2);
     expect(resolveTarget()).toMatchObject({ port: 8081, key: key("2") });
-    rmSync(join(folder, `${process.pid}2.json`));
+    rmSync(join(folder, `${process.ppid}2.json`));
     expect(() => resolveTarget()).toThrow(/session 2 has closed/);
+  });
+
+  it("never moves on to another window that took the chosen number", async () => {
+    writeSession(2, 8081, process.ppid);
+    chooseSession(2);
+    rmSync(join(folder, `${process.ppid}2.json`));
+    writeSession(2, 8081, process.pid, key("9"));
+    expect(() => resolveTarget()).toThrow(/session 2 running now is a different Civil 3D window/);
+    try { resolveTarget(); } catch (error) { expect(error).toMatchObject({ code: "CIVIL3D.UNAVAILABLE", outcome: "not_started" }); }
+    const list = await SESSION_DOMAIN_DEFINITION.actions.session_list.execute({ action: "session_list" }) as { inUse: number | null; note: string; sessions: { chosen: boolean }[] };
+    expect(list.inUse).toBeNull();
+    expect(list.note).toMatch(/another window/);
+    expect(list.sessions[0].chosen).toBe(false);
+    chooseSession(2);
+    expect(resolveTarget()).toMatchObject({ key: key("9") });
+  });
+
+  it("follows the chosen window when its connection restarts under another number", () => {
+    writeSession(2, 8081, process.ppid);
+    chooseSession(2);
+    rmSync(join(folder, `${process.ppid}2.json`));
+    writeSession(1, 8080, process.ppid, key("5"));
+    expect(resolveTarget()).toMatchObject({ port: 8080, key: key("5"), sessionNumber: 1 });
   });
 
   it("lets CIVIL3D_PORT force a port and still sends that session's key", () => {

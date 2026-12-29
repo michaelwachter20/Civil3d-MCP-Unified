@@ -65,17 +65,19 @@ public static class LabelCommands
 
   /// <summary>The labels attached to object <c>objectName</c> of <c>objectType</c> (both required; alignment,
   /// profile, surface, pipe, structure or pipe_network), with their type, style and text (the override when one is
-  /// set). Read only. An unknown type is CIVIL3D.INVALID_INPUT; an unknown object is CIVIL3D.OBJECT_NOT_FOUND. Labels
+  /// set). Read only. An unknown type is CIVIL3D.INVALID_INPUT; an unknown object is CIVIL3D.OBJECT_NOT_FOUND. A name
+  /// several objects have needs <c>objectHandle</c> (see <see cref="ResolveTargetObject"/>). Labels
   /// come from whichever of GetLabelIds/LabelIds/Labels the object has, so an object with none gives an empty list.
   /// </summary>
   public static Task<object?> ListLabelsAsync(JsonObject? parameters)
   {
     var objectType = PluginRuntime.GetRequiredString(parameters, "objectType");
     var objectName = PluginRuntime.GetRequiredString(parameters, "objectName");
+    var objectHandle = PluginRuntime.GetOptionalString(parameters, "objectHandle");
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead);
+      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead, objectHandle);
       // Profiles and surfaces have no label list of their own, so labels are also found by the object they label.
       var labels = GetLabelIds(target)
         .Concat(LabelsOfFeature(database, transaction, target.ObjectId))
@@ -113,7 +115,8 @@ public static class LabelCommands
   /// alignment, styled from the profile view Station Elevation label styles), surface <c>spot_elevation</c> / <c>spot</c> (needs
   /// <c>point</c> {x, y}), and pipe or structure labels (any <c>labelType</c>; a pipe label sits at mid-length, a
   /// structure label at the structure). Anything else is CIVIL3D.INVALID_INPUT listing what is supported.
-  /// <c>objectType</c>, <c>objectName</c> and <c>labelType</c> are required. With no <c>labelStyle</c> the
+  /// <c>objectType</c>, <c>objectName</c> and <c>labelType</c> are required; a name several objects have also needs
+  /// <c>objectHandle</c>, and is refused without it (see <see cref="ResolveTargetObject"/>). With no <c>labelStyle</c> the
   /// collection's first style is used; a <c>labelStyle</c> that isn't there is CIVIL3D.OBJECT_NOT_FOUND listing the
   /// names that are. A missing station or point, a station off the alignment or profile, or a profile whose alignment
   /// has no profile view, is CIVIL3D.INVALID_INPUT; an unknown object, or no marker style for a label that needs one,
@@ -124,6 +127,7 @@ public static class LabelCommands
   {
     var objectType = PluginRuntime.GetRequiredString(parameters, "objectType");
     var objectName = PluginRuntime.GetRequiredString(parameters, "objectName");
+    var objectHandle = PluginRuntime.GetOptionalString(parameters, "objectHandle");
     var labelType = PluginRuntime.GetRequiredString(parameters, "labelType");
     var labelStyle = PluginRuntime.GetOptionalString(parameters, "labelStyle");
 
@@ -132,7 +136,7 @@ public static class LabelCommands
       // Read only: a label is a new object of its own, so the labelled object stays as it is, which also lets labels
       // go on data-shortcut references (the usual case in sheet drawings; opening a reference for write fails). Only
       // assigning a label set changes the object, and is opened for write there.
-      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead);
+      var target = ResolveTargetObject(civilDoc, transaction, objectType, objectName, OpenMode.ForRead, objectHandle);
       void ForLabelSet()
       {
         if (target is Autodesk.Civil.DatabaseServices.Entity { IsReferenceObject: true })
@@ -370,9 +374,48 @@ public static class LabelCommands
     });
   }
 
-  /// <summary>Finds the object to label by type and name (case-insensitive). A profile is searched across every
-  /// alignment, so the first profile with that name wins when two alignments have one.</summary>
-  private static DBObject ResolveTargetObject(object civilDoc, Transaction transaction, string objectType, string objectName, OpenMode openMode)
+  /// <summary>
+  /// Finds the object to label by type and name (case-insensitive). Two alignments can each have a profile "EG", and two
+  /// networks a "Pipe - (1)": such a name is CIVIL3D.INVALID_INPUT listing where each one is with its handle (until
+  /// 2026-12-29 the first one found was labelled without a word), and <paramref name="objectHandle"/> then says which. A
+  /// handle that isn't the named object's is CIVIL3D.OBJECT_NOT_FOUND.
+  /// </summary>
+  private static DBObject ResolveTargetObject(object civilDoc, Transaction transaction, string objectType, string objectName, OpenMode openMode, string? objectHandle)
+  {
+    var target = FindTargetObject(civilDoc, transaction, objectType, objectName, openMode, objectHandle);
+    if (!string.IsNullOrWhiteSpace(objectHandle) && !SameHandle(target.ObjectId, objectHandle!))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+        $"The {objectType} named '{objectName}' has handle {target.Handle}, not {objectHandle}. Leave objectHandle out unless several objects have the name.");
+    }
+
+    return target;
+  }
+
+  private static bool SameHandle(ObjectId id, string handle) => string.Equals(id.Handle.ToString(), handle.Trim(), StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>The one object among <paramref name="found"/>, narrowed by <paramref name="objectHandle"/> when several
+  /// share the name; null when there is none. Several left is CIVIL3D.INVALID_INPUT listing them.</summary>
+  private static DBObject? OnlyMatch(Transaction transaction, string what, string objectName, List<(ObjectId Id, string Where)> found, OpenMode openMode, string? objectHandle)
+  {
+    var matches = found.DistinctBy(item => item.Id).ToList();
+    if (matches.Count > 1 && !string.IsNullOrWhiteSpace(objectHandle)
+      && matches.Where(item => SameHandle(item.Id, objectHandle!)).ToList() is { Count: 1 } chosen)
+    {
+      matches = chosen;
+    }
+
+    if (matches.Count > 1)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+        $"{matches.Count} {what}s are named '{objectName}': {string.Join("; ", matches.Take(10).Select(item => $"{item.Where} (handle {item.Id.Handle})"))}{(matches.Count > 10 ? "; ..." : "")}. "
+        + "Ask the user which one unless they already said, then repeat the call with its handle as objectHandle. Nothing was changed.");
+    }
+
+    return matches.Count == 0 ? null : CivilObjectUtils.GetRequiredObject<DBObject>(transaction, matches[0].Id, openMode);
+  }
+
+  private static DBObject FindTargetObject(object civilDoc, Transaction transaction, string objectType, string objectName, OpenMode openMode, string? objectHandle)
   {
     if (string.Equals(objectType, "alignment", StringComparison.OrdinalIgnoreCase))
     {
@@ -381,20 +424,21 @@ public static class LabelCommands
 
     if (string.Equals(objectType, "profile", StringComparison.OrdinalIgnoreCase))
     {
+      var found = new List<(ObjectId Id, string Where)>();
       foreach (ObjectId alignmentId in ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).GetAlignmentIds())
       {
         var alignment = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, alignmentId, OpenMode.ForRead);
         foreach (ObjectId profileId in alignment.GetProfileIds())
         {
-          var profile = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, profileId, openMode);
+          var profile = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, profileId, OpenMode.ForRead);
           if (string.Equals(CivilObjectUtils.GetName(profile), objectName, StringComparison.OrdinalIgnoreCase))
           {
-            return profile;
+            found.Add((profileId, $"on alignment '{alignment.Name}'"));
           }
         }
       }
 
-      throw LookupUtils.NotFound("Profile", objectName,
+      return OnlyMatch(transaction, "profile", objectName, found, openMode, objectHandle) ?? throw LookupUtils.NotFound("Profile", objectName,
         ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).GetAlignmentIds().Cast<ObjectId>().SelectMany(id => LookupUtils.NamesOf(transaction,
           CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, id, OpenMode.ForRead).GetProfileIds())), "on any alignment");
     }
@@ -406,12 +450,12 @@ public static class LabelCommands
 
     if (string.Equals(objectType, "pipe", StringComparison.OrdinalIgnoreCase))
     {
-      return ResolvePipeObject(civilDoc, transaction, objectName, openMode, true);
+      return ResolvePipeObject(civilDoc, transaction, objectName, openMode, true, objectHandle);
     }
 
     if (string.Equals(objectType, "structure", StringComparison.OrdinalIgnoreCase))
     {
-      return ResolvePipeObject(civilDoc, transaction, objectName, openMode, false);
+      return ResolvePipeObject(civilDoc, transaction, objectName, openMode, false, objectHandle);
     }
 
     if (string.Equals(objectType, "pipe_network", StringComparison.OrdinalIgnoreCase))
@@ -438,24 +482,25 @@ public static class LabelCommands
     throw LookupUtils.NotFound("Pipe network", objectName, LookupUtils.NamesOf(transaction, GetPipeNetworkIds(civilDoc)));
   }
 
-  /// <summary>The first pipe (<paramref name="pipe"/> true) or structure with this name in any gravity network, or
-  /// CIVIL3D.OBJECT_NOT_FOUND. Names can repeat across networks; the first match wins.</summary>
-  private static DBObject ResolvePipeObject(object civilDoc, Transaction transaction, string objectName, OpenMode openMode, bool pipe)
+  /// <summary>The pipe (<paramref name="pipe"/> true) or structure with this name in any gravity network, or
+  /// CIVIL3D.OBJECT_NOT_FOUND. Names can repeat across networks: see <see cref="OnlyMatch"/>.</summary>
+  private static DBObject ResolvePipeObject(object civilDoc, Transaction transaction, string objectName, OpenMode openMode, bool pipe, string? objectHandle)
   {
+    var found = new List<(ObjectId Id, string Where)>();
     foreach (var networkId in GetPipeNetworkIds(civilDoc))
     {
       var network = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, networkId, OpenMode.ForRead);
       foreach (var objectId in GetPipeRelatedObjectIds(network, pipe))
       {
-        var dbObject = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, objectId, openMode);
+        var dbObject = CivilObjectUtils.GetRequiredObject<DBObject>(transaction, objectId, OpenMode.ForRead);
         if (string.Equals(CivilObjectUtils.GetName(dbObject), objectName, StringComparison.OrdinalIgnoreCase))
         {
-          return dbObject;
+          found.Add((objectId, $"in network '{CivilObjectUtils.GetName(network)}'"));
         }
       }
     }
 
-    throw LookupUtils.NotFound(pipe ? "Pipe" : "Structure", objectName, GetPipeNetworkIds(civilDoc).SelectMany(id => LookupUtils.NamesOf(transaction,
+    return OnlyMatch(transaction, pipe ? "pipe" : "structure", objectName, found, openMode, objectHandle) ?? throw LookupUtils.NotFound(pipe ? "Pipe" : "Structure", objectName, GetPipeNetworkIds(civilDoc).SelectMany(id => LookupUtils.NamesOf(transaction,
       GetPipeRelatedObjectIds(CivilObjectUtils.GetRequiredObject<DBObject>(transaction, id, OpenMode.ForRead), pipe))), "in any pipe network");
   }
 
