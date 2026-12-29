@@ -201,7 +201,8 @@ public sealed class ScriptContext
 
   /// <summary>
   /// Turns sampling on for the named sources of a sample line group (surfaces, corridors, ...) and optionally sets
-  /// their section style; sources not named are left as they are. Opens the group for write first (see
+  /// their section style; sources not named are left as they are. A name that is also in an attached xref means the
+  /// drawing's own object (<see cref="SectionCommands.SourcesToSample"/>). Opens the group for write first (see
   /// <see cref="SectionSources"/>). Like the dialog's "move to sampled" arrows, a source that is already sampled is
   /// unsampled and sampled again. Sample lines that existed before a source was sampled may still get no section
   /// data through the API; with <paramref name="rebuildExistingLines"/> those lines are recreated (same name,
@@ -218,15 +219,14 @@ public sealed class ScriptContext
     var names = new HashSet<string>(sampledNames, StringComparer.OrdinalIgnoreCase);
     var group = Get<Autodesk.Civil.DatabaseServices.SampleLineGroup>(sampleLineGroupId, OpenMode.ForWrite);
     var changed = false;
-    foreach (Autodesk.Civil.DatabaseServices.SectionSource source in group.GetSectionSources())
+    var sources = group.GetSectionSources().Cast<Autodesk.Civil.DatabaseServices.SectionSource>().ToList();
+    var wanted = SectionCommands.SourcesToSample(
+      sources.Select(source => source.SourceId),
+      id => Get<DBObject>(id) is Autodesk.Civil.DatabaseServices.Entity civilEntity ? civilEntity.Name : null,
+      names, Database);
+    foreach (var source in sources)
     {
-      if (source.SourceId.IsNull)
-      {
-        continue;
-      }
-
-      var name = Get<DBObject>(source.SourceId) is Autodesk.Civil.DatabaseServices.Entity civilEntity ? civilEntity.Name : null;
-      if (name == null || !names.Contains(name))
+      if (!wanted.Contains(source.SourceId))
       {
         continue;
       }

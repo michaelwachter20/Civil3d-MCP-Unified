@@ -75,11 +75,27 @@ public static class SectionCommands
   }
 
   /// <summary>
+  /// The section sources meant by <paramref name="names"/>. A group's sources include those of attached xrefs, under the
+  /// same plain names, so a surface that is in the drawing and in an xref was sampled twice and its section drawn twice
+  /// (live 2026-12-29): the drawing's own object is taken, and an xref's only when the drawing has none by that name.
+  /// </summary>
+  internal static HashSet<ObjectId> SourcesToSample(IEnumerable<ObjectId> sourceIds, Func<ObjectId, string?> nameOf, IReadOnlySet<string> names, Database drawing)
+  {
+    var matches = sourceIds.Where(id => !id.IsNull)
+      .Select(id => (Id: id, Name: nameOf(id), Own: id.Database == drawing))
+      .Where(match => match.Name != null && names.Contains(match.Name))
+      .ToList();
+    var ownNames = matches.Where(match => match.Own).Select(match => match.Name!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return matches.Where(match => match.Own || !ownNames.Contains(match.Name!)).Select(match => match.Id).ToHashSet();
+  }
+
+  /// <summary>
   /// Creates a new sample line group <c>groupName</c> on <c>alignmentName</c> and one sample line per station, each
   /// a straight line from <c>leftWidth</c> left of the alignment to <c>rightWidth</c> right of it (drawing units,
   /// both positive). Stations come from <c>stations</c> (an array, duplicates dropped, sorted) or else every
   /// <c>interval</c> from the alignment's start; with neither it refuses with CIVIL3D.INVALID_INPUT. <c>surfaces</c>
-  /// (optional names) limits which section sources are sampled; without it every source is sampled. Sample lines are
+  /// (optional names) limits which section sources are sampled (see <see cref="SourcesToSample"/> for a name an xref has
+  /// too); without it every source is sampled. Sample lines are
   /// named after the group plus "SL-" and the station (e.g. "Elm SLG SL-1250", StationMath.SampleLineName(group,
   /// station)). Writes to the drawing in one undo step. Throws CIVIL3D.OBJECT_NOT_FOUND (alignment, or a named surface
   /// that isn't a section source), CIVIL3D.INVALID_INPUT (no width, neither stations nor interval, a station off the
@@ -104,11 +120,12 @@ public static class SectionCommands
       var requestedSurfaces = (PluginRuntime.GetParameter(parameters, "surfaces") as JsonArray)?.Select(node => node?.GetValue<string>()).Where(value => !string.IsNullOrWhiteSpace(value)).Cast<string>().ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
       var sourceNames = new List<string>();
+      string? NameOf(ObjectId id) => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead));
+      var wanted = SourcesToSample(sectionSources.Cast<SectionSource>().Select(source => source.SourceId), NameOf, requestedSurfaces, database);
       foreach (SectionSource source in sectionSources)
       {
-        var sourceObject = transaction.GetObject(source.SourceId, OpenMode.ForRead);
-        var sourceName = CivilObjectUtils.GetName(sourceObject);
-        source.IsSampled = requestedSurfaces.Count == 0 || (sourceName != null && requestedSurfaces.Contains(sourceName));
+        var sourceName = NameOf(source.SourceId);
+        source.IsSampled = requestedSurfaces.Count == 0 || wanted.Contains(source.SourceId);
         if (source.IsSampled)
         {
           // Dynamic, so the sections follow later surface edits instead of staying as first sampled.

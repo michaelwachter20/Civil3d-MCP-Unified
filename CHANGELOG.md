@@ -39,6 +39,9 @@ both parts.
   `rightOffset`: the views took the sample lines' full width. `SetSectionSources` and the two built-in skills that make
   section views set a view's offset range after its place, which moved it sideways when the range differed from the
   sample line's width. **A saved script that copies a section view's offsets needs `Location` set last too.**
+- **A surface that is also in an attached xref is sampled once.** Naming a surface in `create_sample_lines` or
+  `SetSectionSources` sampled the xref's surface of the same name too, so sections had its line twice. The drawing's own
+  surface is used now; an xref's is used when the drawing has none by that name.
 - **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
