@@ -114,6 +114,16 @@ describe("Civil 3D Extras", () => {
     expect(code("Extras/ViewObjects.cs")).toMatch(/Start\(LimitsTitle, LimitsButton, 1\)\)\s*using \(DialogButtonPresser\.Start\(windowTitle, "OK", 1\)\)/);
   });
 
+  it("says which lines a profile view can't show, instead of counting them as added", () => {
+    // Seen live: Civil 3D draws a line only from a corner inside the view, and not to a corner past the alignment's end.
+    const source = code("Extras/ProfileObjects.cs");
+    expect(source).toMatch(/if \(inside\.Count > 0 && !inside\.Contains\(true\)\)\s*\{\s*through\+\+;\s*continue;/);
+    expect(source).toContain("inside[i] && along.Corners[i + 1] == null || inside[i + 1] && along.Corners[i] == null");
+    const commands = code("Extras/ProfileCommands.cs");
+    expect(commands).toContain("if (missing.Through > 0)");
+    expect(commands).toContain("if (missing.Cut > 0)");
+  });
+
   it("attaches a dimension only where it already is, and leaves nothing half done", () => {
     const source = code("Extras/DimensionLinks.cs");
     expect(source).toContain("private const double SameSpot = 1e-6;");

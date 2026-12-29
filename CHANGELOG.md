@@ -91,7 +91,8 @@ both parts.
   at a question.
 - **Objects in profile views too** (Civil 3D Extras, Profiles panel). The same three buttons for every profile view whose
   alignment the objects are near; an object can leave one view and stay in the others. Civil 3D has no labels for feature
-  lines and survey figures in profile views.
+  lines and survey figures in profile views, and shows no line that runs through a view without a corner in it: the
+  command says so instead of counting it.
 - **Dimensions that follow** (Civil 3D Extras). **Attach Dimensions** attaches linear, aligned and ordinate dimensions to
   the lines and polylines they sit on, which .NET has no call for. **Check Dimensions** finds the ones that aren't attached.
 - **Pipes in a profile view:** `civil3d_pipe` `add_to_profile_view` draws a run (from one structure to another), named

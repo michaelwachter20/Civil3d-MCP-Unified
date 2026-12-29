@@ -258,7 +258,7 @@ public sealed partial class ExtrasCommands
     }
 
     document.Editor.WriteMessage($"\nAdded {Count(added, "object")} in {Count(done, view)}{(stopped ? $"; stopped before the other {plans.Count - done}" : string.Empty)}.");
-    Say(document.Editor, "Civil 3D didn't add everything here (something may be partly above or below the view):", missing);
+    Say(document.Editor, "Civil 3D didn't add everything here (its own message above may say why; something may be partly outside the view):", missing);
   }
 
   /// <summary>Counted per view: the same object can be inside one and above another.</summary>

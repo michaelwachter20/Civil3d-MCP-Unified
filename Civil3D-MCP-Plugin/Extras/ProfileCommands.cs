@@ -39,21 +39,24 @@ public sealed partial class ExtrasCommands
 
     var there = ProfileMarks.Find(document, objects, views);
     List<ViewPlan> plans;
-    int outside;
+    NotShown missing;
     using (var transaction = document.TransactionManager.StartTransaction())
     {
-      plans = ProfileObjects.Plan(transaction, views, objects, there, _profileReach, out outside);
+      plans = ProfileObjects.Plan(transaction, views, objects, there, _profileReach, out missing);
       transaction.Commit();
     }
 
-    SayOutside(editor, outside, "profile view");
+    SayOutside(editor, missing.Outside, "profile view");
+    if (missing.Through > 0) editor.WriteMessage($"\nLeft out {Count(missing.Through, "placement")} of a line that runs through a profile view without a corner inside it: Civil 3D shows a line only where it has one. Add a corner or elevation point on the line inside the view, then add it again.");
     if (plans.Count == 0)
     {
+      if (missing != new NotShown(0, 0, 0)) return;
       editor.WriteMessage($"\nNothing to add: none of them is within {_profileReach:0.##} of the alignment and inside its profile view, or they are shown there already.");
       return;
     }
 
     AddAll(document, plans, plan => ProfileObjects.Add(document, plan), "profile view");
+    if (missing.Cut > 0) editor.WriteMessage($"\n{Count(missing.Cut, "placement")} of a line that goes past the end of the alignment: Civil 3D doesn't draw the part from its last corner to there. Add a corner on the line just before that end to show all of it.");
   });
 
   /// <summary>C3DPROFILEREMOVE: takes objects out of profile views; the objects themselves stay.</summary>

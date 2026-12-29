@@ -11,6 +11,11 @@ using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;
 
 namespace Civil3DMcpPlugin.Extras;
 
+/// <summary>What Civil 3D doesn't show, counted per view. <paramref name="Outside"/>: left out, above or below the view.
+/// <paramref name="Through"/>: left out, a line with no corner inside the view. <paramref name="Cut"/>: added, but a part of
+/// the line that leads past an end of the alignment isn't drawn.</summary>
+internal sealed record NotShown(int Outside, int Through, int Cut);
+
 internal static class ProfileObjects
 {
   private const string Command = "_.PROJECTOBJECTSTOPROF";
@@ -27,44 +32,56 @@ internal static class ProfileObjects
   /// <summary>
   /// Which of the objects go in which views: any part of it within <paramref name="reach"/> of the view's alignment, inside
   /// the view's stations. Leaves out what a view already shows (<paramref name="there"/>), and counts in
-  /// <paramref name="outside"/> what is above or below a view whose elevations are fixed: Civil 3D asks about those in a
+  /// <paramref name="missing"/> what is above or below a view whose elevations are fixed: Civil 3D asks about those in a
   /// window of its own, and leaves a label at 0,0 behind for a point past either end. A view with automatic elevations
-  /// grows to fit what is added (all seen live).
+  /// grows to fit what is added. A line is drawn only from a corner inside the view, to corners beside the alignment: one
+  /// that runs right through without a corner is refused, and isn't drawn even when the view was wider while it was added
+  /// (all seen live).
   /// </summary>
-  public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, IEnumerable<ProfileMark> there, double reach, out int outside)
+  public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, IEnumerable<ProfileMark> there, double reach, out NotShown missing)
   {
-    outside = 0;
+    int outside = 0, through = 0, cut = 0;
     var plans = new List<ViewPlan>();
     var shown = there.Select(mark => (mark.View, mark.Source)).ToHashSet();
-    var paths = objects.Select(id => (Id: id, Path: Path((Entity)transaction.GetObject(id, OpenMode.ForRead)))).ToList();
+    var paths = objects.Select(id => (Entity)transaction.GetObject(id, OpenMode.ForRead)).Select(entity => (Id: entity.ObjectId, Path: Path(entity), Corners: Corners(entity))).ToList();
     // The views of an alignment share the stations: working one out goes through all its curves.
-    var stations = new Dictionary<(ObjectId Alignment, ObjectId Source), List<(double Station, double Elevation)>>();
+    var stations = new Dictionary<(ObjectId Alignment, ObjectId Source), (List<(double Station, double Elevation)> Near, List<double?> Corners)>();
     foreach (var id in views)
     {
       var view = (ProfileView)transaction.GetObject(id, OpenMode.ForRead);
       var alignment = (Alignment)transaction.GetObject(view.AlignmentId, OpenMode.ForRead);
       var grows = view.ElevationRangeMode == ElevationRangeType.Automatic;
       var fits = new List<ObjectId>();
-      foreach (var (source, path) in paths)
+      foreach (var (source, path, corners) in paths)
       {
         if (HostApplicationServices.Current.UserBreak()) throw new OperationCanceledException();
         if (shown.Contains((id, source))) continue;
-        if (!stations.TryGetValue((alignment.ObjectId, source), out var near))
+        if (!stations.TryGetValue((alignment.ObjectId, source), out var along))
         {
-          near = path.Select(point => (At: ProfileMarks.Along(alignment, point), point.Z)).Where(one => one.At is { } at && Math.Abs(at.Offset) <= reach)
+          var near = path.Select(point => (At: ProfileMarks.Along(alignment, point), point.Z)).Where(one => one.At is { } at && Math.Abs(at.Offset) <= reach)
             .Select(one => (one.At!.Value.Station, one.Z)).ToList();
-          stations[(alignment.ObjectId, source)] = near;
+          along = (near, corners.Select(point => ProfileMarks.Along(alignment, point)?.Station).ToList());
+          stations[(alignment.ObjectId, source)] = along;
         }
 
-        var beside = near.Where(one => one.Station >= view.StationStart - 1e-6 && one.Station <= view.StationEnd + 1e-6).ToList();
+        var beside = along.Near.Where(one => one.Station >= view.StationStart - 1e-6 && one.Station <= view.StationEnd + 1e-6).ToList();
         if (beside.Count == 0) continue;
+        var inside = along.Corners.Select(station => station >= view.StationStart && station <= view.StationEnd).ToList();
+        if (inside.Count > 0 && !inside.Contains(true))
+        {
+          through++;
+          continue;
+        }
+
         if (grows || beside.Any(one => one.Elevation >= view.ElevationMin - 1e-6 && one.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
         else outside++;
+        if (fits.Contains(source) && Enumerable.Range(0, Math.Max(inside.Count - 1, 0)).Any(i => inside[i] && along.Corners[i + 1] == null || inside[i + 1] && along.Corners[i] == null)) cut++;
       }
 
       if (fits.Count > 0) plans.Add(new ViewPlan(id, view.Name, fits.ToArray()));
     }
 
+    missing = new NotShown(outside, through, cut);
     return plans;
   }
 
@@ -252,6 +269,14 @@ internal static class ProfileObjects
     label.StyleId = style;
     return true;
   }
+
+  /// <summary>A line's corners and elevation points in order; none for anything that isn't a line.</summary>
+  private static List<Point3d> Corners(Entity entity) => entity switch
+  {
+    Polyline3d line => Enumerable.Range(0, (int)Math.Round(line.EndParam) + 1).Select(i => line.GetPointAtParameter(i)).ToList(),
+    FeatureLine line => line.GetPoints(Autodesk.Civil.FeatureLinePointType.AllPoints).Cast<Point3d>().ToList(),
+    _ => new List<Point3d>(),
+  };
 
   /// <summary>Points along an object, to see where it is beside an alignment.</summary>
   private static List<Point3d> Path(Entity entity)

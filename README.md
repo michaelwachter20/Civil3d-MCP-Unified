@@ -164,7 +164,8 @@ with a fixed elevation range is left out, and the command says how many; an auto
 
 **Profiles.** An object goes into a profile view when any part of it is within the distance you give of the view's alignment
 and inside the view's stations. The rest works as for section views, but Civil 3D has no labels for feature lines and survey
-figures in profile views. Taking an object out of one profile view
+figures in profile views. It also shows a line only where the line has a corner (or a feature line an elevation point) inside
+the view, and not the part that leads past an end of the alignment; the command says when that happens. Taking an object out of one profile view
 leaves it in the others (select in one view at a time); the screen jumps to the mark for a moment then too, and also while COGO points are labeled.
 
 **Dimensions.** Linear, aligned and ordinate dimensions can be attached to lines and polylines in the same space. A
