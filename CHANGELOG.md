@@ -7,13 +7,15 @@
 - **Objects in profile views without the clicking** (Civil 3D Extras, new Profiles panel). **Add Objects** shows points,
   blocks, 3D polylines, feature lines, survey figures and solids in every profile view whose alignment they are near, from
   one selection. **Remove Objects** takes them out of one view or of all of them, and **Object Labels** adds, restyles or
-  removes their labels.
+  removes their labels. Civil 3D has no labels for feature lines and survey figures in profile views.
 
 **Fixed**
 
-- **Adding objects to section views no longer stops at a question.** An object above or below a view made Civil 3D open
-  "Projected/Crossing Objects Outside of View Limits" and wait. Such objects are now left out, and the command says how
-  many.
+- **Adding objects to section views no longer stops at a question.** An object above or below a view with a fixed elevation
+  range made Civil 3D open "Projected/Crossing Objects Outside of View Limits" and wait. Such objects are now left out, and
+  the command says how many. A view with an automatic range still grows to fit.
+- **Removing an object in one section view leaves it in the others.** A COGO point, feature line or survey figure selected
+  by its mark in one view was taken out of every view, and its labels were added or removed in all of them.
 
 ## v3.5.0 — 2026-12-29
 

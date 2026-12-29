@@ -159,13 +159,13 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 distance you give, and inside the view's offsets; a line goes in where it crosses the sample line. What a view already shows
 isn't added twice. Removing takes only the mark out of the view: the object itself stays where it is, a COGO point included.
 A COGO point or feature line on a locked layer can't be added; Civil 3D doesn't allow it. For COGO points and feature lines
-the screen jumps to each mark for a moment while it is removed, then back. An object above or below the view's elevations is
-left out, and the command says how many.
+the screen jumps to each mark for a moment while it is removed, then back. An object above or below a view
+with a fixed elevation range is left out, and the command says how many; an automatic range grows to fit.
 
 **Profiles.** An object goes into a profile view when any part of it is within the distance you give of the view's alignment
-and inside the view's stations and elevations. The rest works as for section views. Taking an object out of one profile view
-leaves it in the others; the screen jumps to the mark for a moment then too, and also while COGO points and feature lines are
-labeled.
+and inside the view's stations. The rest works as for section views, but Civil 3D has no labels for feature lines and survey
+figures in profile views. Taking an object out of one profile view
+leaves it in the others (select in one view at a time); the screen jumps to the mark for a moment then too, and also while COGO points are labeled.
 
 **Dimensions.** Linear, aligned and ordinate dimensions can be attached to lines and polylines in the same space. A
 dimension is attached only when its points are exactly on an end or corner already, so what it measures doesn't change;

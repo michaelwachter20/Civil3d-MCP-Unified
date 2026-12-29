@@ -129,32 +129,39 @@ public sealed partial class ExtrasCommands
     SayAdded(editor, result);
   });
 
-  /// <summary>Selected objects, and for those picked by their mark in a section view, where: a COGO point's mark selects the
-  /// point itself, so this tells which of its views was meant.</summary>
-  private sealed record Picked(List<ObjectId> Objects, Dictionary<ObjectId, Box2> Marks);
+  /// <summary>Selected objects, and for those picked by their mark in a view, that mark's number (MarkPicker.MarkerAt): the
+  /// mark selects the object itself, or what draws it in every view, and Civil 3D doesn't say where it was picked.</summary>
+  private sealed record Picked(List<ObjectId> Objects, Dictionary<ObjectId, IntPtr> Marks);
 
-  /// <summary>As <see cref="Select"/>, with where marks were picked.</summary>
+  /// <summary>As <see cref="Select"/>, with which marks were picked.</summary>
   private static Picked? SelectMarks(Editor editor, string prompt, Func<SelectedObject, bool> isMark)
   {
     var picked = editor.GetSelection(new PromptSelectionOptions { MessageForAdding = $"\n{prompt}: ", RejectObjectsOnLockedLayers = false });
     if (picked.Status is PromptStatus.Error or PromptStatus.None) return new Picked(new(), new());
     if (picked.Status != PromptStatus.OK) return null;
-    var marks = new Dictionary<ObjectId, Box2>();
+    var marks = new Dictionary<ObjectId, IntPtr>();
     foreach (SelectedObject one in picked.Value)
     {
-      if (!isMark(one)) continue;
-      var at = one switch
-      {
-        PickPointSelectedObject click => new[] { click.PickPoint.PointOnLine },
-        CrossingOrWindowSelectedObject window => window.GetPickPoints().Select(corner => corner.PointOnLine).ToArray(),
-        _ => Array.Empty<Point3d>(),
-      };
-      if (at.Length > 0) marks[one.ObjectId] = Box2.Of(at.Select(point => new P2(point.X, point.Y)));
+      if (one.GraphicsSystemMarkerPtr != IntPtr.Zero && isMark(one)) marks[one.ObjectId] = one.GraphicsSystemMarkerPtr;
     }
 
     return new Picked(picked.Value.GetObjectIds().ToList(), marks);
   }
 
+  /// <summary>Of one object's marks, those in the view it was picked in; all of them when it was picked in plan. Never a
+  /// guess: when the view can't be told, nothing is done.</summary>
+  private static List<T> Meant<T>(Document document, Picked picked, ObjectId id, IEnumerable<T> marks, Func<T, (ObjectId View, double Size, IReadOnlyList<Point3d> Spots)> about)
+  {
+    var views = marks.GroupBy(mark => about(mark).View).ToList();
+    if (views.Count < 2 || !picked.Marks.TryGetValue(id, out var marker)) return views.SelectMany(view => view).ToList();
+    var meant = new List<T>();
+    MarkPicker.KeepView(document.Editor, () =>
+    {
+      if (views.FirstOrDefault(view => view.Any(mark => MarkPicker.MarkerAt(document.Editor, id, about(mark).Size, about(mark).Spots) == marker)) is { } view) meant.AddRange(view);
+    });
+    if (meant.Count == 0) throw new InvalidOperationException("Civil 3D doesn't say which view one of the objects was selected in, and it is shown in several. Nothing was changed. Zoom in and click its mark, or select the object itself in plan to mean every view.");
+    return meant;
+  }
   /// <summary>
   /// The shown objects a selection means: marks in the views, or the objects themselves wherever they are shown. A window
   /// around marks always catches the section view too, so views count only when nothing else was selected.
@@ -167,8 +174,7 @@ public sealed partial class ExtrasCommands
     var own = picked.Objects.Where(id => SectionMarks.KeepsItsOwn(transaction.GetObject(id, OpenMode.ForRead))).ToList();
     foreach (var marks in SectionMarks.Find(document, own, views).GroupBy(mark => mark.Source))
     {
-      var meant = picked.Marks.TryGetValue(marks.Key, out var at) ? marks.Where(mark => at.Touches(Around(mark.Box))).ToList() : new List<SectionMark>();
-      shown.AddRange((meant.Count > 0 ? meant : marks.ToList()).Select(AsShown));
+      shown.AddRange(Meant(document, picked, marks.Key, marks, mark => (mark.View, mark.Size, mark.Spots)).Select(AsShown));
     }
 
     return shown.Count > 0 ? (shown, false) : (AllShown(document, transaction, views.Where(chosen.Contains).ToList()), true);
@@ -182,8 +188,6 @@ public sealed partial class ExtrasCommands
   }
 
   private static ShownObject AsShown(SectionMark mark) => new(mark.Source, mark.Source, mark.View, mark);
-
-  private static Box2 Around(Extents3d mark) => ProfileMarks.BoxOf(mark).Grown((mark.MaxPoint - mark.MinPoint).Length * 0.25);
 
   private static bool InModel(Document document)
   {
@@ -260,7 +264,7 @@ public sealed partial class ExtrasCommands
   /// <summary>Counted per view: the same object can be inside one and above another.</summary>
   private static void SayOutside(Editor editor, int outside, string view)
   {
-    if (outside > 0) editor.WriteMessage($"\nLeft out {Count(outside, "placement")} above or below a {view}. To show them, widen that view's elevation range in its properties.");
+    if (outside > 0) editor.WriteMessage($"\nLeft out {Count(outside, "placement")} above or below a {view} whose elevation range is fixed. To show them, widen the range or set it to automatic in the view's properties.");
   }
 
   private static void SayAdded(Editor editor, (int Added, int Had, int Failed) labels)

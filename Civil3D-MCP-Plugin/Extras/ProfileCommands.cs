@@ -109,7 +109,9 @@ public sealed partial class ExtrasCommands
 
     if (what == "Add")
     {
-      SayAdded(editor, ProfileObjects.AddLabels(document, shown, style));
+      var result = ProfileObjects.AddLabels(document, shown, style);
+      SayAdded(editor, (result.Added, result.Had, result.Failed));
+      if (result.Lines > 0) editor.WriteMessage($"\nLeft {Count(result.Lines, "feature line or survey figure mark")} without a label: Civil 3D has none for those in profile views. Its Station Elevation labels can mark a point on one.");
       return;
     }
 
@@ -122,25 +124,13 @@ public sealed partial class ExtrasCommands
     SayLocked(editor, locked);
   });
 
-  /// <summary>As <see cref="Chosen"/> for profile views. One ProfileProjection draws an object in several views, so where it
-  /// was picked says which one is meant; without a place (picked in plan) it is all of them.</summary>
+  /// <summary>As <see cref="Chosen"/> for profile views. One ProfileProjection draws an object in several views, so the mark
+  /// that was picked says which one is meant; picked in plan it is all of them.</summary>
   private static (List<ProfileMark> Shown, bool WholeViews) ChosenInProfiles(Document document, Picked picked)
   {
     var views = AllProfileViews(document);
-    var shown = new List<ProfileMark>();
-    foreach (var marks in ProfileMarks.Find(document, picked.Objects, views).GroupBy(mark => mark.Shows))
-    {
-      if (!picked.Marks.TryGetValue(marks.Key, out var at))
-      {
-        shown.AddRange(marks);
-        continue;
-      }
-
-      var meant = marks.Where(mark => at.Touches(Around(mark.Box))).ToList();
-      // Clicked just beside it, as on a dot: the nearest one, never all of them.
-      shown.AddRange(meant.Count > 0 ? meant : new List<ProfileMark> { marks.MinBy(mark => (ProfileMarks.BoxOf(mark.Box).Center - at.Center).Length)! });
-    }
-
+    var shown = ProfileMarks.Find(document, picked.Objects, views).GroupBy(mark => mark.Shows)
+      .SelectMany(marks => Meant(document, picked, marks.Key, marks, mark => (mark.View, mark.Size, mark.Spots))).ToList();
     return shown.Count > 0 ? (shown, false) : (ProfileMarks.Find(document, null, views.Where(picked.Objects.Contains).ToList()), true);
   }
 

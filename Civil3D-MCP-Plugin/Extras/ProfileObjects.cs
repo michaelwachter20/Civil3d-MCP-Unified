@@ -17,6 +17,7 @@ internal static class ProfileObjects
   private const string WindowTitle = "Project Objects To Profile View";
   private const string LabelCommand = "_.AECCADDPROJECTIONLABEL";
   private static readonly RXClass LabelClass = RXObject.GetClass(typeof(ProfileProjectionLabel));
+  private static readonly RXClass PointClass = RXObject.GetClass(typeof(CogoPoint));
 
   /// <summary>Every profile view in the drawing, or those of <paramref name="chosen"/> that are profile views.</summary>
   public static List<ObjectId> Views(Database database, Transaction transaction, IEnumerable<ObjectId>? chosen = null) =>
@@ -24,9 +25,10 @@ internal static class ProfileObjects
 
   /// <summary>
   /// Which of the objects go in which views: any part of it within <paramref name="reach"/> of the view's alignment, inside
-  /// the view's stations and elevations. Leaves out what a view already shows (<paramref name="there"/>), and counts in
-  /// <paramref name="outside"/> what is above or below it: Civil 3D asks about those in a window of its own, and leaves a
-  /// label at 0,0 behind for a point past either end (both seen live).
+  /// the view's stations. Leaves out what a view already shows (<paramref name="there"/>), and counts in
+  /// <paramref name="outside"/> what is above or below a view whose elevations are fixed: Civil 3D asks about those in a
+  /// window of its own, and leaves a label at 0,0 behind for a point past either end. A view with automatic elevations
+  /// grows to fit what is added (all seen live).
   /// </summary>
   public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, IEnumerable<ProfileMark> there, double reach, out int outside)
   {
@@ -40,6 +42,7 @@ internal static class ProfileObjects
     {
       var view = (ProfileView)transaction.GetObject(id, OpenMode.ForRead);
       var alignment = (Alignment)transaction.GetObject(view.AlignmentId, OpenMode.ForRead);
+      var grows = view.ElevationRangeMode == ElevationRangeType.Automatic;
       var fits = new List<ObjectId>();
       foreach (var (source, path) in paths)
       {
@@ -54,7 +57,7 @@ internal static class ProfileObjects
 
         var beside = near.Where(one => one.Station >= view.StationStart - 1e-6 && one.Station <= view.StationEnd + 1e-6).ToList();
         if (beside.Count == 0) continue;
-        if (beside.Any(one => one.Elevation >= view.ElevationMin - 1e-6 && one.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
+        if (grows || beside.Any(one => one.Elevation >= view.ElevationMin - 1e-6 && one.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
         else outside++;
       }
 
@@ -104,11 +107,12 @@ internal static class ProfileObjects
     return (marks.Count - locked - left, locked, left);
   }
 
-  /// <summary>Adds a label to every shown object that has none, in the given style. Call it with no transaction open:
-  /// for COGO points, feature lines and survey figures only Civil 3D's own command can.</summary>
-  public static (int Added, int Had, int Failed) AddLabels(Document document, IReadOnlyCollection<ProfileMark> marks, ObjectId style)
+  /// <summary>Adds a label to every shown object that has none, in the given style. Call it with no transaction open: for
+  /// COGO points only Civil 3D's own command can. It has none for feature lines and survey figures (Autodesk's support
+  /// article says so, and a pick on one adds nothing): those are counted in <c>Lines</c>.</summary>
+  public static (int Added, int Had, int Failed, int Lines) AddLabels(Document document, IReadOnlyCollection<ProfileMark> marks, ObjectId style)
   {
-    int added = 0, had = 0, failed = 0;
+    int added = 0, had = 0, failed = 0, lines = 0;
     var byCommand = new List<ProfileMark>();
     using (var transaction = document.TransactionManager.StartTransaction())
     {
@@ -116,6 +120,7 @@ internal static class ProfileObjects
       foreach (var mark in marks)
       {
         if (labeled.Contains((mark.View, mark.Shows))) had++;
+        else if (mark.KeepsItsOwn && !mark.Source.ObjectClass.IsDerivedFrom(PointClass)) lines++;
         else if (mark.KeepsItsOwn) byCommand.Add(mark);
         else
         {
@@ -127,7 +132,7 @@ internal static class ProfileObjects
       transaction.Commit();
     }
 
-    if (byCommand.Count == 0) return (added, had, failed);
+    if (byCommand.Count == 0) return (added, had, failed, lines);
     MarkPicker.KeepView(document.Editor, () =>
     {
       foreach (var mark in byCommand)
@@ -154,7 +159,7 @@ internal static class ProfileObjects
       transaction.Commit();
     }
 
-    return (added, had, failed);
+    return (added, had, failed, lines);
   }
 
   /// <summary>Changes the style of the marks' labels.</summary>

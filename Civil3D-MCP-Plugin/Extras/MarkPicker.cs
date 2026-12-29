@@ -48,6 +48,23 @@ internal static class MarkPicker
     return false;
   }
 
+  /// <summary>The number Civil 3D's graphics give an object's mark at these spots: the same object has another one in every
+  /// view (seen live). Zero when no pick there hits it. Leaves the view zoomed in.</summary>
+  public static IntPtr MarkerAt(Editor editor, ObjectId id, double size, IReadOnlyList<Point3d> spots)
+  {
+    var toUser = editor.CurrentUserCoordinateSystem.Inverse();
+    foreach (var spot in spots)
+    {
+      var half = Zoom(editor, spot, size);
+      var at = spot.TransformBy(toUser);
+      var there = editor.SelectCrossingWindow(new Point3d(at.X - half, at.Y - half, at.Z), new Point3d(at.X + half, at.Y + half, at.Z));
+      if (there.Status != PromptStatus.OK) continue;
+      if (there.Value.Cast<SelectedObject>().FirstOrDefault(one => one.ObjectId == id) is { } hit && hit.GraphicsSystemMarkerPtr != IntPtr.Zero) return hit.GraphicsSystemMarkerPtr;
+    }
+
+    return IntPtr.Zero;
+  }
+
   /// <summary>Does work that zooms, and shows the user's view again afterwards.</summary>
   public static void KeepView(Editor editor, Action work)
   {

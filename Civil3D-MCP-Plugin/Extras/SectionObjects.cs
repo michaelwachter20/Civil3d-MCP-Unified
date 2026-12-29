@@ -51,7 +51,8 @@ internal static class SectionObjects
   /// <summary>
   /// Which of the objects go in which views: a point or block within <paramref name="reach"/> of the view's sample line and
   /// beside it, a line that crosses it, inside the view's offsets. Leaves out what a view already shows, and counts in
-  /// <paramref name="outside"/> what is above or below it: Civil 3D asks about those in a window of its own.
+  /// <paramref name="outside"/> what is above or below a view whose elevations are fixed: Civil 3D asks about those in a
+  /// window of its own. A view with automatic elevations grows to fit what is added (seen live).
   /// </summary>
   public static List<ViewPlan> Plan(Transaction transaction, IEnumerable<ObjectId> views, IReadOnlyCollection<ObjectId> objects, double reach, out int outside)
   {
@@ -78,7 +79,7 @@ internal static class SectionObjects
         var entity = (Entity)transaction.GetObject(source, OpenMode.ForRead);
         var beside = Spots(entity, path, center, reach).Where(spot => spot.Offset >= view.OffsetLeft - 1e-6 && spot.Offset <= view.OffsetRight + 1e-6).ToList();
         if (beside.Count == 0 || SectionMarks.KeepsItsOwn(entity) && SectionMarks.IsShown(view.Database, id, source) == true) continue;
-        if (beside.Any(spot => spot.Elevation >= view.ElevationMin - 1e-6 && spot.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
+        if (view.IsElevationRangeAutomatic || beside.Any(spot => spot.Elevation >= view.ElevationMin - 1e-6 && spot.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
         else outside++;
       }
 

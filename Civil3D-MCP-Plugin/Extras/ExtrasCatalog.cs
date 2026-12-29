@@ -72,7 +72,8 @@ internal static class ExtrasCatalog
       "remove it from every view, or select whole views. The objects themselves stay in the drawing.",
       ExtrasIcon.ProfileRemove),
     new ExtrasTool("Profiles", "Object\nLabels", "C3DPROFILELABELS",
-      "Adds, restyles or removes the labels of added objects in profile views, for many objects at once.",
+      "Adds, restyles or removes the labels of added objects in profile views, for many objects at once. Civil 3D has no " +
+      "labels for feature lines and survey figures there.",
       ExtrasIcon.ProfileLabels),
     new ExtrasTool("Dimensions", "Attach\nDimensions", "C3DDIMATTACH",
       "Attaches dimensions to the lines and polylines they sit on, so they follow when those change. Only where a dimension is " +

@@ -16,7 +16,11 @@ using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;
 namespace Civil3DMcpPlugin.Extras;
 
 /// <summary>An object's mark in one section view: how big it is drawn and points on its lines.</summary>
-internal sealed record SectionMark(ObjectId Source, ObjectId View, Extents3d Box, IReadOnlyList<Point3d> Spots);
+internal sealed record SectionMark(ObjectId Source, ObjectId View, Extents3d Box, IReadOnlyList<Point3d> Spots)
+{
+  /// <summary>How much of the drawing to have around a pick on it.</summary>
+  public double Size => Math.Max(Box.MaxPoint.X - Box.MinPoint.X, Box.MaxPoint.Y - Box.MinPoint.Y) * 1.6;
+}
 
 internal static class SectionMarks
 {
@@ -87,10 +91,9 @@ internal static class SectionMarks
       {
         // Marks drawn on top of each other can come out when all of them are to go.
         var wanted = marks.Where(other => other.View == mark.View).Select(other => other.Source).ToHashSet();
-        var size = Math.Max(mark.Box.MaxPoint.X - mark.Box.MinPoint.X, mark.Box.MaxPoint.Y - mark.Box.MinPoint.Y) * 1.6;
         bool Gone() => IsShown(document.Database, mark.View, mark.Source) != true;
         if (IsShown(document.Database, mark.View, mark.Source) == false) continue; // gone with a pick for one under it
-        if (!MarkPicker.Run(document, RemoveCommand, size, mark.Spots, one => Judge(one, wanted), Gone)) left.Add(mark);
+        if (!MarkPicker.Run(document, RemoveCommand, mark.Size, mark.Spots, one => Judge(one, wanted), Gone)) left.Add(mark);
       }
     });
     return left;

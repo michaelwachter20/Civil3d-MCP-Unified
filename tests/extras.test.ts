@@ -84,9 +84,21 @@ describe("Civil 3D Extras", () => {
     expect(code("Extras/ProfileMarks.cs")).toContain("IsMark(one) || Own(one.ObjectId) ? IsMark(one) && wanted.Contains(one.ObjectId) : null");
   });
 
+  it("takes an object out of the one view it was picked in, never guessing which", () => {
+    // Civil 3D gives a mark's number but no place (seen live): taking that for "every view" emptied them all.
+    const commands = code("Extras/SectionCommands.cs");
+    expect(commands).toContain("if (one.GraphicsSystemMarkerPtr != IntPtr.Zero && isMark(one)) marks[one.ObjectId] = one.GraphicsSystemMarkerPtr;");
+    expect(commands).toMatch(/if \(meant\.Count == 0\) throw new InvalidOperationException\(/);
+    expect(commands).toContain("shown.AddRange(Meant(document, picked, marks.Key, marks,");
+    expect(code("Extras/ProfileCommands.cs")).toContain("SelectMany(marks => Meant(document, picked, marks.Key, marks,");
+  });
+
   it("leaves out what is above or below a view, because Civil 3D stops to ask about it", () => {
     // Seen live: the window waits for the user, and a point outside the view leaves a label at 0,0 behind.
     for (const file of ["SectionObjects.cs", "ProfileObjects.cs"]) expect(code(`Extras/${file}`), file).toMatch(/view\.ElevationMin - 1e-6[^\n]*view\.ElevationMax \+ 1e-6\)\) fits\.Add\(source\);\s*else outside\+\+;/);
+    // A view with automatic elevations grows to fit instead, and doesn't ask (seen live).
+    expect(code("Extras/SectionObjects.cs")).toContain("if (view.IsElevationRangeAutomatic || beside.Any(");
+    expect(code("Extras/ProfileObjects.cs")).toMatch(/grows = view\.ElevationRangeMode == ElevationRangeType\.Automatic;[\s\S]*if \(grows \|\| beside\.Any\(/);
     expect(code("Extras/ViewObjects.cs")).toMatch(/Start\(LimitsTitle, LimitsButton, 1\)\)\s*using \(DialogButtonPresser\.Start\(windowTitle, "OK", 1\)\)/);
   });
 
