@@ -66,6 +66,8 @@ both parts.
 - **Scripts can no longer open the Duplicate Point Number window**, which held up everything until someone answered it.
   `CogoPoints.SetPointNumber` and `ImportPoints` are refused in a script: set the point's own `PointNumber` (a plain error
   when the number is taken) and bring files in with `civil3d_point import_file`.
+- **An undo after undoing a lot takes back the right change.** Civil 3D adds an empty undo step of its own after a lot or lot
+  line is undone, so the next undo took back nothing.
 - **A save under a new name no longer warns about unsaved changes.** Civil 3D leaves its own mark on after one, though the
   file has everything.
 - **A PDF that comes out short says why** when a layout has no printer or paper in its Page Setup: AutoCAD leaves it out

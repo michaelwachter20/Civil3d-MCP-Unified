@@ -55,10 +55,18 @@ internal static class UndoGuard
     public required List<ObjectId> Erased { get; init; }
     /// <summary>How many objects that were already there the undone steps changed: whether those are back isn't known.</summary>
     public required int Changed { get; init; }
+    /// <summary>The oldest undone change, whether an empty step may be in the way of it, and the areas of the lots it changed
+    /// as they were before the undo (only for a lot line slide undone on its own: that always changes them).</summary>
+    public Step? Oldest { get; init; }
+    public bool EmptyStepPossible { get; set; }
+    public Dictionary<ObjectId, double> Areas { get; init; } = new();
+    public bool Lots { get; init; }
     public bool Done { get; set; }
     public Dictionary<string, object?>? Result { get; set; }
   }
 
+  private static readonly Autodesk.AutoCAD.Runtime.RXClass LotClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.Parcel));
+  private static readonly Autodesk.AutoCAD.Runtime.RXClass LotLineClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.ParcelSegment));
   private static int _nextCheckId;
 
   private sealed class State
@@ -72,6 +80,7 @@ internal static class UndoGuard
     public Database? Watched;                 // the database whose events are hooked, held so it isn't collected
     public UndoCheck? Check;                  // the last queued AI undo's check
     public bool CheckArmed;                   // our queued UNDO has started; check it when it ends
+    public bool EmptyStep;                    // the last AI undo took back lots, and Civil 3D added an empty step of its own
   }
 
   // Commands that are part of the AI's own runs (command context itself, undo grouping) or not drawing work.
@@ -110,9 +119,9 @@ internal static class UndoGuard
     {
       var state = For(document);
       document.CommandWillStart += (_, e) => OnCommandStart(state, e.GlobalCommandName);
-      document.CommandEnded += (_, e) => OnCommandEnd(state, e.GlobalCommandName);
-      document.CommandCancelled += (_, e) => OnCommandEnd(state, e.GlobalCommandName);
-      document.CommandFailed += (_, e) => OnCommandEnd(state, e.GlobalCommandName);
+      document.CommandEnded += (_, e) => OnCommandEnd(document, state, e.GlobalCommandName);
+      document.CommandCancelled += (_, e) => OnCommandEnd(document, state, e.GlobalCommandName);
+      document.CommandFailed += (_, e) => OnCommandEnd(document, state, e.GlobalCommandName);
       var database = document.Database;
       // Held for as long as the drawing is open: the events below are subscribed on this managed object, and if it
       // were collected they could stop firing, so user edits would no longer be counted and approval tokens would
@@ -152,7 +161,7 @@ internal static class UndoGuard
     End(state, name is "U" or "UNDO" or "REDO" or "MREDO" ? "an undo or redo in Civil 3D" : $"the {name} command");
   }
 
-  private static void OnCommandEnd(State state, string command)
+  private static void OnCommandEnd(Document document, State state, string command)
   {
     if (state.Running == null && Bare(command) == "UNDO")
     {
@@ -160,10 +169,54 @@ internal static class UndoGuard
       if (state.CheckArmed && state.Check is { Done: false } check)
       {
         state.CheckArmed = false;
+        if (check.EmptyStepPossible && NothingTakenBack(state, check))
+        {
+          // The step Civil 3D added was undone in place of the AI's oldest one, which is next.
+          check.EmptyStepPossible = false;
+          state.OurQueuedUndos++;
+          document.SendStringToExecute("_.UNDO 1 ", true, false, false);
+          return;
+        }
+
+        // Still there when this undo took back only what came after it.
+        state.EmptyStep = check.Lots || check.EmptyStepPossible;
         RunCheck(check);
       }
     }
   }
+
+  /// <summary>
+  /// Whether the oldest of the undone changes is still all there. After an undo that takes back lots or lot lines, Civil 3D
+  /// adds one empty undo step (seen live 2026-12-29, every time, for lots only), so the next undo stops one short. Undoing
+  /// one more is safe only with this proof that the AI's own step is still to come.
+  /// </summary>
+  private static bool NothingTakenBack(State state, UndoCheck check)
+  {
+    try
+    {
+      if (check.Oldest is not { } step) return false;
+      if (step.Added.Count + step.Erased.Count > 0)
+        return step.Added.All(id => id.IsValid && !id.IsErased) && step.Erased.All(id => id.IsValid && id.IsErased);
+      return check.Areas.Count > 0 && LotAreas(state.Watched!, check.Areas.Keys) is var now && check.Areas.All(one => now.TryGetValue(one.Key, out var area) && Math.Abs(area - one.Value) <= Math.Abs(one.Value) * 1e-9);
+    }
+    catch (Exception)
+    {
+      return false;
+    }
+  }
+
+  private static Dictionary<ObjectId, double> LotAreas(Database database, IEnumerable<ObjectId> ids)
+  {
+    var areas = new Dictionary<ObjectId, double>();
+    using var reader = database.TransactionManager.StartOpenCloseTransaction();
+    foreach (var id in ids.Where(id => id.IsValid && !id.IsErased && IsLot(id)))
+      if (reader.GetObject(id, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.Parcel lot) areas[id] = lot.Area;
+    reader.Commit();
+    return areas;
+  }
+
+  private static bool IsLot(ObjectId id) =>
+    id.IsValid && (id.ObjectClass.IsDerivedFrom(LotClass) || id.ObjectClass.IsDerivedFrom(LotLineClass));
 
   /// <summary>Remembers an object an AI run added or erased (Entities and table entries; up to TrackedPerStep each).
   /// An object the same run added and then erased is neither.</summary>
@@ -306,6 +359,7 @@ internal static class UndoGuard
   {
     if (state.Steps.Count > 0 || state.EndedBy == null) state.EndedBy = why;
     state.Steps.Clear();
+    state.EmptyStep = false;
   }
 
   /// <summary>An AI run in command context is about to start in <paramref name="document"/> (main thread).</summary>
@@ -439,6 +493,10 @@ internal static class UndoGuard
       Added = undone.SelectMany(step => step.Added).Distinct().ToList(),
       Erased = undone.SelectMany(step => step.Erased).Distinct().ToList(),
       Changed = undone.SelectMany(step => step.Changed).Except(undone.SelectMany(step => step.Created)).Count(),
+      Oldest = undone.FirstOrDefault(),
+      EmptyStepPossible = state.EmptyStep,
+      Areas = undone is [{ Method: "adjustParcelLotLine" } slide] ? LotAreas(document.Database, slide.Changed) : new(),
+      Lots = undone.Any(step => step.Created.Concat(step.Changed).Concat(step.Erased).Any(IsLot)),
     };
     state.CheckArmed = false;
     state.Steps.RemoveRange(state.Steps.Count - groups, groups);

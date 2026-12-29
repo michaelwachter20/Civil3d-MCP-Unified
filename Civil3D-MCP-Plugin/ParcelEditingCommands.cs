@@ -374,7 +374,8 @@ public static class ParcelEditingCommands
   /// gives or takes the difference. <c>lotLineHandle</c> says which line; without it the lot must have only one such line.
   /// The ends follow the lots' other lines (LotLineMath). There is no call for this in .NET or COM, but a lot line has
   /// grips, and moving them resizes the lots and keeps their names (seen live 2026-12-29). Lots made one at a time each have
-  /// their own copy of the line: the copies move together (left behind, one makes a sliver lot). Civil 3D's area is checked,
+  /// their own copy of the line: one stays (the one with labels) and slides, the others are deleted, and the answer says so
+  /// (duplicateLinesRemoved). Civil 3D's area is checked,
   /// and anything but the two lots changing as planned takes it all back. Returns both lots' areas before and after, in
   /// the drawing's square units, and how far the line moved.
   /// </summary>
@@ -418,13 +419,30 @@ public static class ParcelEditingCommands
       var (copies, neighborId, from, to) = shared[0];
       var neighbor = (Parcel)transaction.GetObject(neighborId, OpenMode.ForRead);
       var (lotBefore, neighborBefore, count) = (lot.Area, neighbor.Area, lots.Count);
-      var (lotName, neighborName, moved) = (lot.Name, neighbor.Name, 0.0);
+      var (lotName, neighborName, moved, removed) = (lot.Name, neighbor.Name, 0.0, 0);
       if (Math.Abs(target - lotBefore) > tolerance)
       {
         foreach (var line in copies)
         {
           CivilObjectUtils.RequireEditable(line, transaction);
           line.UpgradeOpen();
+        }
+
+        if (copies.Count > 1)
+        {
+          // Moved one after the other, the strip between the copies is a lot of its own for a moment, and joining it back
+          // can cost the neighbor its name and labels (seen live, moving left). One copy bounds both lots just as well.
+          var labeled = Labeled(database, transaction, copies);
+          if (labeled.Count > 1)
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+              $"{copies.Count} lot lines lie on each other between '{lotName}' and '{neighborName}', and more than one has labels ({string.Join(", ", labeled.Select(line => line.Handle))}). They can't slide together: ask the user which one to delete. Nothing was changed.");
+          }
+
+          var kept = labeled.Count == 1 ? labeled[0] : copies[0];
+          foreach (var line in copies.Where(line => line != kept)) line.Erase();
+          removed = copies.Count - 1;
+          copies = new List<ParcelSegment> { kept };
         }
 
         // Planned from the lots' lines, then checked against Civil 3D's own area: curves need a second, tiny slide.
@@ -483,7 +501,10 @@ public static class ParcelEditingCommands
           ["start"] = new Dictionary<string, object?> { ["x"] = from.X, ["y"] = from.Y },
           ["end"] = new Dictionary<string, object?> { ["x"] = to.X, ["y"] = to.Y },
         },
-        ["note"] = moved == 0 ? "The lot already has this area, within the tolerance: nothing was changed." : null,
+        ["duplicateLinesRemoved"] = removed > 0 ? removed : null,
+        ["note"] = moved == 0 ? "The lot already has this area, within the tolerance: nothing was changed."
+          : removed > 0 ? "Another lot line lay exactly on this one (lots drawn separately each have their own). It was deleted: one line bounds both lots. Tell the user."
+          : null,
       };
     });
   }
@@ -512,6 +533,15 @@ public static class ParcelEditingCommands
     }
 
     return found;
+  }
+
+  /// <summary>Which of the lines have a label.</summary>
+  private static List<ParcelSegment> Labeled(Database database, Transaction transaction, List<ParcelSegment> lines)
+  {
+    var labelClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Label));
+    var owners = ((BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead)).Cast<ObjectId>()
+      .Where(id => id.ObjectClass.IsDerivedFrom(labelClass)).Select(id => ((Label)transaction.GetObject(id, OpenMode.ForRead)).FeatureId).ToHashSet();
+    return lines.Where(line => owners.Contains(line.ObjectId)).ToList();
   }
 
   /// <summary>The lines and arcs of a lot's boundary, or of a lot line, one per parameter.</summary>

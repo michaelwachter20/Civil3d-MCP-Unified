@@ -347,7 +347,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel",
       displayName: "Civil 3D Parcel",
-      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust slides the straight lot line two lots share, staying parallel, until parcelName has targetAreaSqFt (square feet); the lot on the other side gives or takes the difference, and lotLineHandle picks the line when there are several (the refusal lists them). Parcels need a site: create_site makes one when list_sites shows none.",
+      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust slides the straight lot line two lots share, staying parallel, until parcelName has targetAreaSqFt (square feet); the lot on the other side gives or takes the difference, and lotLineHandle picks the line when there are several (the refusal lists them). When two lot lines lie exactly on each other (lots drawn separately), one is deleted and the answer says so (duplicateLinesRemoved). Parcels need a site: create_site makes one when list_sites shows none.",
       inputShape: canonicalParcelInputShape,
       supportedActions: ["list_sites", "create_site", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
       resolveAction: (rawArgs) => ({
