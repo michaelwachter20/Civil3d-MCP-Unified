@@ -101,7 +101,7 @@ internal static class AiPermissions
     if (Level == AiPermissionLevel.ReadOnly)
     {
       throw new JsonRpcDispatchException("CIVIL3D.PERMISSION_DENIED",
-        "The user has set the AI to Read only on the Civil 3D MCP ribbon tab, so no drawing may be changed. Nothing ran. " +
+        "The user has set the AI to Read only on the Civil 3D MCP ribbon tab, so no drawing or sheet set may be changed. Nothing ran. " +
         "Reading still works; ask the user to raise the level if the change is wanted.");
     }
   }

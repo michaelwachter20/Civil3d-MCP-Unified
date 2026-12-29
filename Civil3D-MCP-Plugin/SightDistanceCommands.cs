@@ -36,7 +36,8 @@ public static class SightDistanceCommands
   /// passing/psd, decision/dsd), <c>grade</c> (percent, negative downhill), <c>perceptionReactionTime</c> (default
   /// 2.5 s), <c>frictionCoefficient</c>, and optionally <c>alignmentName</c> + <c>profileName</c> + <c>checkStation</c>
   /// to check the K of the vertical curve at that station. Returns the distance in feet and metres and the minimum K
-  /// values. Decision distance is a rough 3.5 x stopping, labelled so. Read-only. An unknown alignment or profile is
+  /// values, and a <c>note</c> when the speed is off the end of a table used. Decision distance is a rough 3.5 x stopping,
+  /// labelled so. Read-only. An unknown alignment or profile is
   /// thrown (CIVIL3D.OBJECT_NOT_FOUND / INVALID_INPUT); any other failed station check is reported as
   /// <c>stationCheckError</c>. <c>checkStation</c> is a raw (measured) station.
   /// </summary>
@@ -71,6 +72,8 @@ public static class SightDistanceCommands
       double requiredFeet;
       string sightTypeLabel;
       string source;
+      var notes = new List<string>();
+      if (ProfileEditCommands.MinimumKNote(designSpeed, metric: !mph) is { } kNote) notes.Add(kNote);
       switch (sightType.ToLowerInvariant())
       {
         case "passing":
@@ -78,6 +81,7 @@ public static class SightDistanceCommands
           requiredFeet = SightMath.PassingDistanceFeet(speedMph);
           sightTypeLabel = "Passing Sight Distance (PSD)";
           source = "AASHTO Green Book passing sight distance table";
+          if (SightMath.PassingOffTableNote(speedMph) is { } passingNote) notes.Add(passingNote);
           break;
         case "decision":
         case "dsd":
@@ -85,6 +89,7 @@ public static class SightDistanceCommands
           requiredFeet = stoppingFeet * 3.5;
           sightTypeLabel = "Decision Sight Distance (DSD)";
           source = "Rough rule: 3.5 x stopping sight distance, not AASHTO's table";
+          notes.Add("Decision sight distance here is a rough stand-in (3.5 x stopping). AASHTO's own values depend on the avoidance maneuver: look them up in its table for a design.");
           break;
         default:
           requiredFeet = stoppingFeet;
@@ -106,6 +111,7 @@ public static class SightDistanceCommands
         ["minimumKValueCrest"] = kcrest,
         ["minimumKValueSag"] = ksag,
         ["standard"] = source,
+        ["note"] = notes.Count == 0 ? null : string.Join(" ", notes),
       };
 
       // If alignment + profile provided, check at the requested station
@@ -179,7 +185,7 @@ public static class SightDistanceCommands
   /// AASHTO minimum for <c>designSpeed</c> (FAIL under 75% of it, else WARN), the minimum in the drawing's length units
   /// (ProfileEditCommands.DrawingLengthUnits). Reads <c>alignmentName</c>, <c>profileName</c>, <c>designSpeed</c>
   /// (required) and <c>speedUnits</c>. <c>compliant</c> is null, with a <c>note</c>, when the range has no vertical
-  /// curve. Read-only. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment; CIVIL3D.INVALID_INPUT for an unknown profile
+  /// curve; a speed off the end of AASHTO's K table is noted too. Read-only. CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment; CIVIL3D.INVALID_INPUT for an unknown profile
   /// (naming the alignment's profiles), a range that is reversed or off the alignment, an interval or speed that isn't
   /// positive, or an interval giving more than <see cref="MaxStationsChecked"/> stations.
   /// </summary>
@@ -240,7 +246,8 @@ public static class SightDistanceCommands
       }
 
       var curves = ReadVerticalCurves(transaction, profileId);
-      var (tableSag, tableCrest) = ProfileEditCommands.MinimumK(metricDrawing ? speedKmh : speedKmh / KmhPerMph, metricDrawing);
+      var tableSpeed = metricDrawing ? speedKmh : speedKmh / KmhPerMph;
+      var (tableSag, tableCrest) = ProfileEditCommands.MinimumK(tableSpeed, metricDrawing);
       var ksagMin = SightMath.KInDrawingUnits(tableSag, metricDrawing, units.PerMetre);
       var kcrestMin = SightMath.KInDrawingUnits(tableCrest, metricDrawing, units.PerMetre);
       var violations = new List<Dictionary<string, object?>>();
@@ -302,7 +309,9 @@ public static class SightDistanceCommands
         ["violationCount"] = violations.Count,
         ["curvesChecked"] = curvesChecked,
         ["compliant"] = curvesChecked == 0 ? null : violations.Count == 0,
-        ["note"] = curvesChecked == 0 ? "The profile has no vertical curves in this range, so there was no K to check." : null,
+        ["note"] = curvesChecked == 0
+          ? "The profile has no vertical curves in this range, so there was no K to check."
+          : ProfileEditCommands.MinimumKNote(tableSpeed, metricDrawing),
         ["violations"] = violations,
       };
     });

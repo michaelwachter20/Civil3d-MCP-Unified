@@ -99,6 +99,9 @@ sheet, see `declutter_point_labels`.
 ## Gotchas
 - Civil labels and COGO point labels only explode (into throwaway copies; the point is untouched) in the write context: run through `civil3d_execute` or a saved-script
   run, never `civil3d_query`. `dryRun` throws at the end with the report so everything rolls back.
+- Exploding a label leaves a few hidden blocks in the drawing unless the transaction is rolled back, and a label on a
+  locked layer explodes to nothing: the script explodes inside `RolledBack(...)`, which sees to both. Do the same in new
+  code.
 - Measure in the sheet's own viewport: MSPACE in that viewport so CANNOSCALE is the sheet scale (1"=1' in paper
   space makes every label the wrong size). After looking at the sheet in paper space, go back to MSPACE first.
 - `view_image` refuses a window on a twisted view; zoom in paper space (sheet inches) instead - never zoom inside
@@ -135,6 +138,10 @@ sheet, see `declutter_point_labels`.
 // dryRun (default true) reports and rolls everything back. Run with civil3d_execute/script run: Civil labels and COGO
 // points only explode in the write context.
 // Positions are shared by every sheet; visibility is the union of the given viewports (a label shown on any sheet counts).
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 if (!Document.Name.EndsWith(Args.GetString("drawing"), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Active drawing is " + Document.Name);
 var vps = Args.GetStringList("viewports").Select(h => Get<Viewport>(FromHandle(h))).ToList();
 var vp = vps[0];
@@ -313,7 +320,7 @@ void Walk(Autodesk.AutoCAD.DatabaseServices.Entity e, G g, int depth) {
     else if (o is Polyline pl) for (int i = 0; i + 1 < pl.NumberOfVertices; i++) g.Segs.Add((S(pl.GetPoint3dAt(i)), S(pl.GetPoint3dAt(i + 1))));
     else if (o is Line ln) { var a = S(ln.StartPoint); var b = S(ln.EndPoint); if (g.Pt != null && (depth >= 2 || a.GetDistanceTo(b) < 0.06)) g.Marker.Add((a, b)); else g.Segs.Add((a, b)); }
     o.Dispose(); } }
-G ExplodePt(Pt p) { var g = new G { Pt = p, P = p.P, Name = $"{p.Num} ({p.Desc})" }; Walk(Get<CogoPoint>(p.Id), g, 0); g.Bounds(); return g; }
+G ExplodePt(Pt p) { var g = new G { Pt = p, P = p.P, Name = $"{p.Num} ({p.Desc})" }; var cp = Get<CogoPoint>(p.Id); RolledBack(() => Walk(cp, g, 0)); g.Bounds(); return g; }
 foreach (var p in shown) geo.Add(ExplodePt(p));
 foreach (ObjectId id in ModelSpace) {
   var e = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id);
@@ -321,7 +328,7 @@ foreach (ObjectId id in ModelSpace) {
   Point2d c; try { var ex = e.GeometricExtents; c = S(new Point3d((ex.MinPoint.X + ex.MaxPoint.X) / 2, (ex.MinPoint.Y + ex.MaxPoint.Y) / 2, 0)); } catch { continue; }
   if (Math.Abs(c.X - vp.CenterPoint.X) > vp.Width / 2 + 1 || Math.Abs(c.Y - vp.CenterPoint.Y) > vp.Height / 2 + 1) continue;
   var g = new G { Name = e is MText mt0 ? "text '" + mt0.Text + "'" : "callout '" + ((MLeader)e).MText.Text.Trim() + "'", Ml = e is MLeader ? id : ObjectId.Null };
-  if (e is MLeader) Walk(e, g, 0); else { var bp = ((MText)e).GetBoundingPoints().Cast<Point3d>().Select(S).ToArray(); g.Quads.Add(new[] { bp[0], bp[1], bp[3], bp[2] }); }
+  if (e is MLeader) RolledBack(() => Walk(e, g, 0)); else { var bp = ((MText)e).GetBoundingPoints().Cast<Point3d>().Select(S).ToArray(); g.Quads.Add(new[] { bp[0], bp[1], bp[3], bp[2] }); }
   g.Bounds(); geo.Add(g);
 }
 var lineGeo = new G { Name = "lines" }; foreach (var s in lineSegs) lineGeo.Lines.Add((s.a, s.b));
@@ -408,11 +415,11 @@ foreach (var cg in geo.Where(g => g.Ml != ObjectId.Null).ToList()) {
     double cost = Math.Sqrt(dx * dx + dy * dy); if (best != null && cost >= best.Value.cost) continue;
     var v = W(new Point2d(s0.X + dx, s0.Y + dy), p0.Z) - W(s0, p0.Z);
     using (var cl = (MLeader)ml.Clone()) { cl.MoveMLeader(v, MoveType.MoveContentAndDoglegPoints); if (S(cl.GetFirstVertex(0)).GetDistanceTo(arrow) > 1e-4) continue;
-      var tg = new G { Name = cg.Name }; Walk(cl, tg, 0); tg.Bounds(); if (CalloutHits(tg, arrow) == 0) best = (cost, v); }
+      var tg = new G { Name = cg.Name }; RolledBack(() => Walk(cl, tg, 0)); tg.Bounds(); if (CalloutHits(tg, arrow) == 0) best = (cost, v); }
   }
   if (best == null) { calloutLog.Add(cg.Name + ": no clear spot within 0.6\""); continue; }
   var mw = Get<MLeader>(cg.Ml, OpenMode.ForWrite); mw.MoveMLeader(best.Value.v, MoveType.MoveContentAndDoglegPoints);
-  var ng = new G { Name = cg.Name, Ml = cg.Ml }; Walk(mw, ng, 0); ng.Bounds(); geo[geo.IndexOf(cg)] = ng;
+  var ng = new G { Name = cg.Name, Ml = cg.Ml }; RolledBack(() => Walk(mw, ng, 0)); ng.Bounds(); geo[geo.IndexOf(cg)] = ng;
   calloutLog.Add($"{cg.Name}: text moved {best.Value.cost:0.00}\"");
 }
 

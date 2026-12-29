@@ -25,7 +25,8 @@ public static class DetentionCommands
   /// calculateDetentionBasinSize: required storage for peak <c>inflow</c> and allowed <c>outflow</c> (required) over
   /// <c>stormDuration</c> minutes (default 60) by <c>method</c> modified_rational (default) or triangular_hydrograph
   /// (half of it), a trapezoidal basin with <c>bottomWidth</c>, length twice that, <c>sideSlope</c> z:1 (default 3)
-  /// and <c>freeboardDepth</c>, and an orifice for the outflow at full-depth head.
+  /// and <c>freeboardDepth</c>, and a round orifice at the basin's bottom for the outflow at full depth, its head measured
+  /// to its centre (DesignMath.OrificeAtBottom); its sizes are null, with a note, when no opening under the water passes it.
   /// Units follow the drawing (CivilObjectUtils.LinearUnits): in a feet drawing flows are cfs, lengths feet and the
   /// orifice is given in inches (defaults: bottom width 10 ft, freeboard 1 ft); in any other drawing flows are m³/s,
   /// lengths meters and the orifice in millimeters (defaults 3 m and 0.3 m). The storage is given in cubic feet,
@@ -110,19 +111,31 @@ public static class DetentionCommands
     double topLength = basinLength + 2.0 * sideSlope * basinDepth;
     double totalDepth = basinDepth + freeboardDepth;
 
-    // Orifice sizing: Q = Cd * A * sqrt(2*g*h), g in the drawing's units, design head = full basin depth.
+    // Orifice sizing: Q = Cd * A * sqrt(2*g*h), g in the drawing's units, h from full depth to the opening's centre.
     const double cd = 0.6;
-    double headH = basinDepth;
-    var (orificeArea, orificeDiameter) = DesignMath.OrificeSize(outflow, headH, cd, PipeMath.Gravity(linearUnits));
+    var sized = DesignMath.OrificeAtBottom(outflow, basinDepth, cd, PipeMath.Gravity(linearUnits));
 
     var orifice = new Dictionary<string, object?>
     {
       ["designFlow"] = outflow,
       ["dischargeCoefficient"] = cd,
-      ["designHead"] = Math.Round(headH, 2),
+      ["designHead"] = sized is { } head ? Math.Round(head.Head, 2) : null,
     };
-    if (feet)
+    if (sized is not { } opening)
     {
+      foreach (var size in feet
+        ? new[] { "requiredAreaSqFt", "requiredDiameterInches", "recommendedDiameterInches" }
+        : new[] { "requiredAreaSqM", "requiredDiameterMm", "recommendedDiameterMm" })
+      {
+        orifice[size] = null;
+      }
+
+      orifice["note"] = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"No single round opening that stays under the full {basinDepth:0.##} {(feet ? "ft" : "m")} of water passes {outflow:0.###} {(feet ? "cfs" : "m³/s")}. Use several openings, a weir or a riser, or a deeper basin.");
+    }
+    else if (feet)
+    {
+      var (orificeArea, orificeDiameter, _) = opening;
       var orificeDiameterIn = orificeDiameter * 12.0;
       orifice["requiredAreaSqFt"] = Math.Round(orificeArea, 4);
       orifice["requiredDiameterInches"] = Math.Round(orificeDiameterIn, 2);
@@ -130,6 +143,7 @@ public static class DetentionCommands
     }
     else
     {
+      var (orificeArea, orificeDiameter, _) = opening;
       var orificeDiameterMm = orificeDiameter * 1000.0;
       orifice["requiredAreaSqM"] = Math.Round(orificeArea, 5);
       orifice["requiredDiameterMm"] = Math.Round(orificeDiameterMm, 1);
@@ -162,7 +176,7 @@ public static class DetentionCommands
       {
         "Storage volume uses simplified Modified Rational Method — confirm with routing software for permit submittals.",
         "Basin dimensions assume trapezoidal cross-section with L = 2W plan ratio.",
-        "Orifice size based on full-depth head — verify with stage-discharge routing.",
+        "Orifice at the basin's bottom, sized at full depth with the head measured to its centre — verify with stage-discharge routing.",
         "Add freeboard to design depth before specifying construction drawings.",
       },
     };
@@ -176,7 +190,8 @@ public static class DetentionCommands
   /// the cumulative volume (conic formula) at each stage, stopping where a contour runs off the surface or the basin
   /// spills. Optional <c>basinX</c>/<c>basinY</c> (a point inside the basin, together) measure only the contour around
   /// it; without them every closed contour on the surface is summed. In a feet drawing each stage also gets the outlet discharge (<c>outletType</c> orifice with
-  /// <c>outletDiameter</c> in inches, or weir with <c>weirLength</c>; <c>dischargeCoefficient</c> default 0.6 / 3.33).
+  /// <c>outletDiameter</c> in inches, its bottom at <c>bottomElevation</c> and its head measured to its centre, or weir with
+  /// <c>weirLength</c>; <c>dischargeCoefficient</c> default 0.6 / 3.33).
   /// Leaves the drawing unchanged. CIVIL3D.INVALID_INPUT for top &lt;= bottom, a non-positive increment or a surface that
   /// isn't TIN; CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
@@ -240,6 +255,12 @@ public static class DetentionCommands
           ? "Every closed contour on the whole surface at a stage is counted, and the first contour anywhere that runs off the surface ends the table: on a surface with more than the basin, send basinX and basinY (a point inside the basin) to measure only the contour around it."
           : "Only the largest closed contour around basinX, basinY is measured at each stage.",
       };
+      if (!metric && outletDiameter is { } opening && !string.Equals(outletType, "weir", StringComparison.OrdinalIgnoreCase))
+      {
+        notes.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+          $"The orifice's bottom is taken at {bottomElevation:0.###} and its head to its centre, so it passes nothing below {bottomElevation + opening / 24.0:0.###}. Below its top, {bottomElevation + opening / 12.0:0.###}, it isn't covered and the discharge is rough."));
+      }
+
       double previousArea = 0, previousElevation = bottomElevation, volume = 0;
 
       for (var step = 0; step <= steps; step++)
@@ -365,7 +386,8 @@ public static class DetentionCommands
     return inside;
   }
 
-  /// <summary>Flow through the outlet at a head in feet, in cfs; null without the size it needs.</summary>
+  /// <summary>Flow through the outlet in cfs with the water <paramref name="head"/> feet over its bottom; null without the
+  /// size it needs.</summary>
   private static double? Discharge(string outletType, double? diameterInches, double? weirLength, double coefficient, double head)
   {
     if (string.Equals(outletType, "weir", StringComparison.OrdinalIgnoreCase))
@@ -378,9 +400,7 @@ public static class DetentionCommands
       return null;
     }
 
-    var feet = inches / 12.0;
-    var orificeArea = Math.PI * feet * feet / 4.0;
-    return Math.Round(coefficient * orificeArea * Math.Sqrt(2.0 * 32.2 * Math.Max(head, 0)), 3);
+    return Math.Round(DesignMath.OrificeFlow(inches / 12.0, head, coefficient, 32.2), 3);
   }
 
 }

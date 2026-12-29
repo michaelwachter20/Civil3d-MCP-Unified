@@ -195,6 +195,11 @@ public static class DesignCheckChecks
     Assert(SightMath.MeetsK(79.99999999999999, 80) && !SightMath.MeetsK(79.99, 80) && SightMath.MeetsK(double.PositiveInfinity, 80), "MeetsK allows only rounding.");
 
     // Stopping distance on a grade past what the formula is for is refused, not negative.
+    // A speed off the end of a table takes its last row, and has to say so.
+    Assert(SightMath.OffTableNote(80, 15, 80, "mph", "minimum K") == null && SightMath.OffTableNote(80.4, 15, 80, "mph", "minimum K") == null
+           && SightMath.OffTableNote(85, 15, 80, "mph", "minimum K")!.Contains("too little") && SightMath.OffTableNote(10, 15, 80, "mph", "minimum K")!.Contains("more than"),
+      "Off the table is said, on it isn't.");
+    Assert(SightMath.PassingOffTableNote(80) == null && SightMath.PassingOffTableNote(90)!.Contains("80 mph"), "Passing distance past 80 mph is said.");
     ExpectInvalidInput(() => SightMath.StoppingFeet(40, -40), "A -40 % grade is refused.");
     ExpectInvalidInput(() => SightMath.StoppingMetres(80, 25), "A 25 % grade is refused.");
     Assert(SightMath.StoppingMetres(80, -9) > SightMath.StoppingMetres(80, 0), "A 9 % downgrade still works and is longer.");

@@ -68,7 +68,10 @@ hand - and the user wants them clean and uniform, not "smallest random shift".
   as a clash, not only leaders through text.
 
 ## Exact geometry
-- In-memory `Entity.Explode` (copies only - the drawing is never changed by exploding): a Civil label explodes to a
+- In-memory `Entity.Explode` gives copies, and the label itself stays as it is, but **each Civil label or point leaves a
+  few hidden blocks in the drawing unless the transaction is rolled back** (100 labels: about 400), and a label on a
+  locked layer explodes to nothing. The scripts explode inside `RolledBack(...)`, which takes the transaction back and
+  unlocks the locked layers for just that long; do the same in new code. A Civil label explodes to a
   block reference -> border lines, MText, Leader; an MLeader -> MText, landing line, leader polyline from the
   arrowhead, arrow solid. The check and fix scripts below estimate point label boxes from the label style (text
   height and X offset, plotted feet x 12 / viewport scale) and treat each label's leader as one straight line from
@@ -97,8 +100,12 @@ hand - and the user wants them clean and uniform, not "smallest random shift".
 // annotation-exact-check: exact in-memory geometry of everything that labels the ACTIVE plan sheet viewport.
 // Station/offset labels -> border box + text quads + Leader polyline; point labels -> text quads + leader; MLeaders ->
 // text quads + leader polylines. Reports text/box overlaps, leader x leader crossings, leader through text, and
-// labels running off the sheet edge. Nothing is changed (explode returns throwaway copies). Write mode is needed only
+// labels running off the sheet edge. Nothing is changed (what exploding leaves is rolled back). Write mode is needed only
 // because Civil 3D labels explode to nothing in a read-only run.
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 var av = Get<Viewport>(Editor.CurrentViewportObjectId); if (av.Number < 2) throw new InvalidOperationException("Activate the plan sheet's viewport first (LAYOUT, then MSPACE).");
 var can = (string)Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("CANNOSCALE"); if (can != av.AnnotationScale.Name) throw new InvalidOperationException("Annotation scale " + can + " does not match the viewport - re-enter the viewport.");
 var m = (Matrix3d.Rotation(-av.TwistAngle, av.ViewDirection, av.ViewTarget) * Matrix3d.Displacement(av.ViewTarget - Point3d.Origin) * Matrix3d.PlaneToWorld(av.ViewDirection)).Inverse();
@@ -123,8 +130,9 @@ foreach (ObjectId id in ModelSpace) { var e = Get<Autodesk.AutoCAD.DatabaseServi
   else if (e is CogoPoint cp) { if (!shown.Contains(cp.PointNumber) || !Near(D(cp.Location))) continue; name = $"point label {Where(cp.Location)} ({cp.PointNumber})"; }
   else if (e is MLeader ml) { if (ml.ContentType != ContentType.MTextContent || !Near(D(ml.MText.Location))) continue; name = $"mleader '{ml.MText.Text.Trim()}' ({id.Handle})"; }
   else continue;
-  var col = new DBObjectCollection(); try { e.Explode(col); } catch { } if (col.Count == 0) throw new InvalidOperationException(name + " explodes empty - run this in write mode (civil3d_execute / script run).");
-  var quads = new List<Point2d[]>(); var segs = new List<(Point2d, Point2d)>(); var border = new List<Point2d>(); Walk(col, 0, quads, segs, border);
+  var col = new DBObjectCollection(); var quads = new List<Point2d[]>(); var segs = new List<(Point2d, Point2d)>(); var border = new List<Point2d>(); 
+  RolledBack(() => { try { e.Explode(col); } catch { } if (col.Count == 0) throw new InvalidOperationException(name + " explodes empty - run this in write mode (civil3d_execute / script run).");
+    Walk(col, 0, quads, segs, border); });
   if (border.Count >= 4 && e is StationOffsetLabel) { double x0 = border.Min(q => q.X), x1 = border.Max(q => q.X), y0 = border.Min(q => q.Y), y1 = border.Max(q => q.Y); quads.Add(new[] { new Point2d(x0, y0), new Point2d(x1, y0), new Point2d(x1, y1), new Point2d(x0, y1) }); }
   items.Add((name, quads, segs)); }
 bool PtIn(Point2d p, Point2d[] q) { bool s = false; for (int i = 0, j = 3; i < 4; j = i++) if (((q[i].Y > p.Y) != (q[j].Y > p.Y)) && (p.X < (q[j].X - q[i].X) * (p.Y - q[i].Y) / (q[j].Y - q[i].Y) + q[i].X)) s = !s; return s; }
@@ -147,6 +155,10 @@ return new { viewport = av.Handle.ToString(), measured = items.Count, clashes = 
 // Read-only: every annotation clash on plan sheets, in sheet (DCS) coordinates, using exact in-memory Explode for
 // station/offset labels and MLeaders, calibrated boxes for point labels, extents for MText.
 // Items: box (text/border) + lines (leaders). Clash = two boxes overlap, or a line of one item crosses the box of another.
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 int from = Args.GetInt("fromTab"), to = Args.GetInt("toTab"); var vpLayer = Args.GetString("viewportLayer"); double gap = Args.GetDouble("margin", 1);
 double ptH = 0, ptX = 0;
 var dict = Get<DBDictionary>(Database.LayoutDictionaryId); var lt = Get<LayerTable>(Database.LayerTableId);
@@ -154,7 +166,7 @@ bool On(string n) { var r = Get<LayerTableRecord>(lt[n]); return !r.IsFrozen && 
 // MLeaders whose own leader line runs through their own text (model-space leaders on the measured sheets and every
 // paper-space leader, e.g. on a cover/location map). Text box = the glyphs (GetBoundingPoints), not the MText frame;
 // the landing line into the text is not counted.
-List<string> SelfThrough(MLeader ml, Func<Point3d, Point2d> D) { var r = new List<string>(); var parts = new DBObjectCollection(); try { ml.Explode(parts); } catch { return r; }
+List<string> SelfThrough(MLeader ml, Func<Point3d, Point2d> D) { var r = new List<string>(); var parts = new DBObjectCollection(); try { RolledBack(() => ml.Explode(parts)); } catch { return r; }
   List<Point2d> box = null; var segs = new List<(Point2d a, Point2d b)>();
   foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in parts) { if (o is MText mt) box = mt.GetBoundingPoints().Cast<Point3d>().Select(D).ToList(); else if (o is Polyline p2) for (int i = 0; i + 1 < p2.NumberOfVertices; i++) segs.Add((D(p2.GetPoint3dAt(i)), D(p2.GetPoint3dAt(i + 1)))); o.Dispose(); }
   if (box == null) return r; double x0 = box.Min(p => p.X), x1 = box.Max(p => p.X), y0 = box.Min(p => p.Y), y1 = box.Max(p => p.Y); double tol = Math.Min(x1 - x0, y1 - y0) * 0.05;
@@ -172,7 +184,7 @@ double styleH = 0.0016667, styleX = 0.0020833;
   if (!lsid.IsNull) { var ls = Get<Autodesk.Civil.DatabaseServices.Styles.LabelStyle>(lsid); foreach (ObjectId cid in ls.GetComponents(Autodesk.Civil.DatabaseServices.Styles.LabelStyleComponentType.Text)) { var c = Get<Autodesk.Civil.DatabaseServices.Styles.LabelStyleTextComponent>(cid); styleH = c.Text.Height.Value; styleX = c.Text.XOffset.Value; break; } } }ptH = styleH * 12 / av.CustomScale; ptX = styleX * 12 / av.CustomScale;
 // Civil 3D labels only explode in the write (command) context; in a read-only run they come back empty. Stop then
 // rather than treating labels as having no size.
-{ foreach (ObjectId pid in ModelSpace) { var pe = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(pid); if (!(pe is Autodesk.Civil.DatabaseServices.Label)) continue; var pp = new DBObjectCollection(); try { pe.Explode(pp); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
+{ foreach (ObjectId pid in ModelSpace) { var pe = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(pid); if (!(pe is Autodesk.Civil.DatabaseServices.Label)) continue; var pp = new DBObjectCollection(); try { RolledBack(() => pe.Explode(pp)); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
     if (empty) throw new InvalidOperationException("Civil 3D labels explode to nothing in this context - run this script with civil3d_execute (write mode; a dry run changes nothing)."); break; } }
 // every plan viewport (any twist): a label running off one sheet is fine when another sheet shows all of it
 var allVps = new List<(string name, Matrix3d m, Point2d c, double hw, double hh)>();
@@ -187,12 +199,12 @@ string WhollyOn(Autodesk.AutoCAD.DatabaseServices.Entity e0, string notOn) { var
   var items = new List<(string name, double x0, double y0, double x1, double y1, List<(Point2d a, Point2d b)> lines)>();
   void AddBox(string name, IEnumerable<Point2d> pts, List<(Point2d, Point2d)> lines) { var l = pts.ToList(); if (l.Count == 0) return; items.Add((name, l.Min(p => p.X), l.Min(p => p.Y), l.Max(p => p.X), l.Max(p => p.Y), lines)); }
   foreach (ObjectId id in ModelSpace) { var e = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id); if (!On(e.Layer) || frozen.Contains(e.Layer)) continue;
-    if (e is StationOffsetLabel sl) { if (!InView(sl.LabelLocation)) continue; var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)> { (D(sl.AnchorInfo.Location), D(sl.LabelLocation)) }; var l1 = new DBObjectCollection(); sl.Explode(l1);
-      foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in l1) { if (o is BlockReference br) { var l2 = new DBObjectCollection(); br.Explode(l2); foreach (Autodesk.AutoCAD.DatabaseServices.DBObject q in l2) { if (q is Line ln) { pts.Add(D(ln.StartPoint)); pts.Add(D(ln.EndPoint)); } else if (q is MText mt) { var ex = mt.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } q.Dispose(); } } o.Dispose(); }
+    if (e is StationOffsetLabel sl) { if (!InView(sl.LabelLocation)) continue; var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)> { (D(sl.AnchorInfo.Location), D(sl.LabelLocation)) }; var l1 = new DBObjectCollection(); RolledBack(() => { sl.Explode(l1);
+      foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in l1) { if (o is BlockReference br) { var l2 = new DBObjectCollection(); br.Explode(l2); foreach (Autodesk.AutoCAD.DatabaseServices.DBObject q in l2) { if (q is Line ln) { pts.Add(D(ln.StartPoint)); pts.Add(D(ln.EndPoint)); } else if (q is MText mt) { var ex = mt.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } q.Dispose(); } } o.Dispose(); } });
       AddBox($"label {sl.Handle}", pts, lines); continue; }
     if (e is CogoPoint cp) { if (!shown.Contains(cp.PointNumber) || !InView(cp.Location)) continue; var L = D(cp.LabelLocation); var P = D(cp.Location); string t = $"{cp.Elevation:0.00}'"; double w = t.Length * ptH * 0.85;
       AddBox($"elev {cp.PointNumber}", new[] { new Point2d(L.X + ptX, L.Y - ptH * 0.7), new Point2d(L.X + ptX + w, L.Y + ptH * 0.7) }, cp.IsLabelDragged ? new List<(Point2d, Point2d)> { (P, L) } : new List<(Point2d, Point2d)>()); continue; }
-    if (e is MLeader ml && ml.ContentType == ContentType.MTextContent) { if (!InView(ml.MText.Location)) continue; var parts = new DBObjectCollection(); ml.Explode(parts); var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)>();
+    if (e is MLeader ml && ml.ContentType == ContentType.MTextContent) { if (!InView(ml.MText.Location)) continue; var parts = new DBObjectCollection(); RolledBack(() => ml.Explode(parts)); var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)>();
       foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in parts) { if (o is MText t) { var ex = t.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } else if (o is Polyline pl) { for (int i = 0; i + 1 < pl.NumberOfVertices; i++) lines.Add((D(pl.GetPoint3dAt(i)), D(pl.GetPoint3dAt(i + 1)))); } else if (o is Line ln) lines.Add((D(ln.StartPoint), D(ln.EndPoint))); o.Dispose(); }
       AddBox($"mleader {ml.Handle} '{ml.MText.Text.Trim()}'", pts, lines); continue; }
     if (e is MText mx) { if (!InView(mx.Location)) continue; var ex = mx.GeometricExtents; AddBox($"mtext {mx.Handle} '{mx.Text}'", new[] { D(ex.MinPoint), D(ex.MaxPoint) }, new List<(Point2d, Point2d)>()); } }
@@ -223,6 +235,10 @@ return rows;
 //  2. MLeader pairs (texts in "pairTexts"): every pair gets the same text offsets from its arrowhead ("offsets");
 //     if blocked, the pair slides along its lines (same distance for both) to the nearest clear spot.
 // Everything is checked against all labels, elevation labels, leaders and MText on the sheet. Labels/leaders only.
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 var dryRun = Args.GetBool("dryRun", true); int from = Args.GetInt("fromTab"), to = Args.GetInt("toTab"); var vpLayer = Args.GetString("viewportLayer"); double gap = Args.GetDouble("margin", 1.5);
 var pairTexts = Args.Has("pairTexts") ? Args.GetStringList("pairTexts").ToList() : new List<string>(); if (pairTexts.Count != 0 && (pairTexts.Count != 2 || !Args.Has("offsets"))) throw new InvalidOperationException("Give both texts of the leader pair in pairTexts, and their offsets.");
 var offs = pairTexts.Count > 0 ? Args.Get<List<List<double>>>("offsets") : null; double ptH = 0, ptX = 0;
@@ -248,7 +264,7 @@ double styleH = 0.0016667, styleX = 0.0020833;
   if (!lsid.IsNull) { var ls = Get<Autodesk.Civil.DatabaseServices.Styles.LabelStyle>(lsid); foreach (ObjectId cid in ls.GetComponents(Autodesk.Civil.DatabaseServices.Styles.LabelStyleComponentType.Text)) { var c = Get<Autodesk.Civil.DatabaseServices.Styles.LabelStyleTextComponent>(cid); styleH = c.Text.Height.Value; styleX = c.Text.XOffset.Value; break; } } }ptH = styleH * 12 / av.CustomScale; ptX = styleX * 12 / av.CustomScale;
 // Civil 3D labels only explode in the write (command) context; in a read-only run they come back empty. Stop then
 // rather than treating labels as having no size.
-{ foreach (ObjectId pid in ModelSpace) { var pe = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(pid); if (!(pe is Autodesk.Civil.DatabaseServices.Label)) continue; var pp = new DBObjectCollection(); try { pe.Explode(pp); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
+{ foreach (ObjectId pid in ModelSpace) { var pe = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(pid); if (!(pe is Autodesk.Civil.DatabaseServices.Label)) continue; var pp = new DBObjectCollection(); try { RolledBack(() => pe.Explode(pp)); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
     if (empty) throw new InvalidOperationException("Civil 3D labels explode to nothing in this context - run this script with civil3d_execute (write mode; a dry run changes nothing)."); break; } }foreach (DBDictionaryEntry en in dict) { var lay = Get<Layout>(en.Value); if (lay.ModelType || lay.TabOrder < from || lay.TabOrder > to) continue;
   Viewport v = null; foreach (ObjectId id in Get<BlockTableRecord>(lay.BlockTableRecordId)) if (Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id) is Viewport vp && vp.Layer == vpLayer) v = vp; if (v == null) continue; if (!SameView(v)) { rows.Add($"sheet {lay.LayoutName}: skipped - its viewport twist/scale differs from the active one (activate a viewport like it to check this sheet)"); continue; }
   var m = (Matrix3d.Rotation(-v.TwistAngle, v.ViewDirection, v.ViewTarget) * Matrix3d.Displacement(v.ViewTarget - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse(); var mi = m.Inverse();
@@ -258,12 +274,12 @@ double styleH = 0.0016667, styleX = 0.0020833;
   // item: box + lines; kind; for labels: anchor; for mleaders: tip + text location
   var it = new List<(ObjectId id, string kind, string name, double x0, double y0, double x1, double y1, List<(Point2d a, Point2d b)> lines, Point2d anchor, Point2d loc)>();
   foreach (ObjectId id in ModelSpace) { var e = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id); if (!On(e.Layer) || frozen.Contains(e.Layer)) continue;
-    if (e is StationOffsetLabel sl && Near(sl.LabelLocation)) { var pts = new List<Point2d>(); var l1 = new DBObjectCollection(); sl.Explode(l1);
-      foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in l1) { if (o is BlockReference br) { var l2 = new DBObjectCollection(); br.Explode(l2); foreach (Autodesk.AutoCAD.DatabaseServices.DBObject q in l2) { if (q is Line ln) { pts.Add(D(ln.StartPoint)); pts.Add(D(ln.EndPoint)); } else if (q is MText mt) { var ex = mt.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } q.Dispose(); } } o.Dispose(); }
+    if (e is StationOffsetLabel sl && Near(sl.LabelLocation)) { var pts = new List<Point2d>(); var l1 = new DBObjectCollection(); RolledBack(() => { sl.Explode(l1);
+      foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in l1) { if (o is BlockReference br) { var l2 = new DBObjectCollection(); br.Explode(l2); foreach (Autodesk.AutoCAD.DatabaseServices.DBObject q in l2) { if (q is Line ln) { pts.Add(D(ln.StartPoint)); pts.Add(D(ln.EndPoint)); } else if (q is MText mt) { var ex = mt.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } q.Dispose(); } } o.Dispose(); } });
       if (pts.Count == 0) continue; var A = D(sl.AnchorInfo.Location); var L = D(sl.LabelLocation); it.Add((id, "label", $"label {sl.Handle}", pts.Min(p => p.X), pts.Min(p => p.Y), pts.Max(p => p.X), pts.Max(p => p.Y), new List<(Point2d, Point2d)> { (A, L) }, A, L)); continue; }
     if (e is CogoPoint cp && shown.Contains(cp.PointNumber) && Near(cp.Location)) { var L = D(cp.LabelLocation); var P = D(cp.Location); double w = ($"{cp.Elevation:0.00}'").Length * ptH * 0.85;
       it.Add((id, "elev", $"elev {cp.PointNumber}", L.X + ptX, L.Y - ptH * 0.7, L.X + ptX + w, L.Y + ptH * 0.7, cp.IsLabelDragged ? new List<(Point2d, Point2d)> { (P, L) } : new List<(Point2d, Point2d)>(), P, L)); continue; }
-    if (e is MLeader ml && ml.ContentType == ContentType.MTextContent && Near(ml.MText.Location)) { var parts = new DBObjectCollection(); ml.Explode(parts); var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)>();
+    if (e is MLeader ml && ml.ContentType == ContentType.MTextContent && Near(ml.MText.Location)) { var parts = new DBObjectCollection(); RolledBack(() => ml.Explode(parts)); var pts = new List<Point2d>(); var lines = new List<(Point2d, Point2d)>();
       foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in parts) { if (o is MText t) { var ex = t.GeometricExtents; pts.Add(D(ex.MinPoint)); pts.Add(D(ex.MaxPoint)); } else if (o is Polyline pl) { for (int i = 0; i + 1 < pl.NumberOfVertices; i++) lines.Add((D(pl.GetPoint3dAt(i)), D(pl.GetPoint3dAt(i + 1)))); } else if (o is Line ln) lines.Add((D(ln.StartPoint), D(ln.EndPoint))); o.Dispose(); }
       var li = ml.GetLeaderIndexes(); var lns = ml.GetLeaderLineIndexes((int)li[0]); it.Add((id, "mleader", $"mleader {ml.Handle} '{ml.MText.Text.Trim()}'", pts.Min(p => p.X), pts.Min(p => p.Y), pts.Max(p => p.X), pts.Max(p => p.Y), lines, D(ml.GetFirstVertex((int)lns[0])), D(ml.MText.Location))); continue; }
     if (e is MText mx && Near(mx.Location)) { var ex = mx.GeometricExtents; var a = D(ex.MinPoint); var b = D(ex.MaxPoint); it.Add((id, "mtext", $"mtext {mx.Handle}", Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), new List<(Point2d, Point2d)>(), a, a)); } }

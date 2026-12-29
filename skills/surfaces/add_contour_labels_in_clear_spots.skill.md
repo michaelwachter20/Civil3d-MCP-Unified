@@ -120,6 +120,10 @@ label line across exactly one contour.
 // text, lines, alignments and their labels, sample lines, other contours, other new labels).
 // Contours are traced from the surface's visible triangles at the style's minor interval. Each label is a
 // contour label group with a short hidden label line across exactly one contour.
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 var surfName = Args.GetString("surface");
 var styleName = Args.GetString("labelStyle");                 // used for major, minor and user contours
 var spacingIn = Args.GetDouble("spacingIn", 3.0);             // min distance along one contour between its labels
@@ -212,7 +216,7 @@ foreach (ObjectId id in ms) {
   }
   if (e is SampleLine sl) { var vs = sl.Vertices; for (int i = 1; i < vs.Count; i++) AddSeg(new Point2d(vs[i - 1].Location.X, vs[i - 1].Location.Y), new Point2d(vs[i].Location.X, vs[i].Location.Y), -1); continue; }
   if (dxf.StartsWith("AECC_") && !(e is Autodesk.AutoCAD.DatabaseServices.Curve)) { AddBox(new Point2d(ex.MinPoint.X, ex.MinPoint.Y), new Point2d(ex.MaxPoint.X, ex.MaxPoint.Y)); continue; }
-  AddEntity(e, 0);
+  if (e is Autodesk.AutoCAD.DatabaseServices.Curve) AddEntity(e, 0); else RolledBack(() => AddEntity(e, 0));
 }
 
 // ---- obstacles: COGO point markers and labels as shown (same geometry as the declutter script) ----

@@ -2,7 +2,8 @@
 // layout viewports and PDF publishing.
 // JSON-RPC methods: listSheetSets, getSheetSetInfo, getSheetProperties, createSheetSet, addSheet (sheet set .dst files
 // through SheetSetCom, run with CivilExecution.OnActiveDocumentAsync: main thread, host gate, no transaction, no
-// drawing change); createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
+// drawing change; the two that write the .dst ask AiPermissions themselves, since only WriteAsync does it for them);
+// createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step; a scale of 0 or less, or an unclear viewport, is refused); publishSheetPdf, exportSheetSet (WriteAsync around PdfPublisher; also reached through
 // the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock, createPlanProfileSheet,
 // updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for them; nothing changes);
@@ -99,10 +100,12 @@ public static class PlanProductionCommands
   /// <c>layoutNames</c> and <c>overwrite</c> (default false) optional. Writes the file; the drawing is not changed.
   /// Throws CIVIL3D.INVALID_INPUT for an unsaved drawing or one with unsaved changes (when layouts are named; checked
   /// before the file is written), CIVIL3D.OBJECT_NOT_FOUND for a missing layout, CIVIL3D.CONFLICT for a set open in
-  /// Sheet Set Manager, and FileBoundary's errors (an existing file without overwrite included).
+  /// Sheet Set Manager, CIVIL3D.PERMISSION_DENIED at Read only, and FileBoundary's errors (an existing file without
+  /// overwrite included).
   /// </summary>
   public static Task<object?> CreateSheetSetAsync(JsonObject? parameters)
   {
+    AiPermissions.RequireDrawingWrite(); // a sheet set is a project file: Read only covers it too
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var description = PluginRuntime.GetOptionalString(parameters, "description");
     var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
@@ -116,6 +119,7 @@ public static class PlanProductionCommands
 
     return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       RequireSheetLayouts(doc, layoutNames);
       // 2026-12-03 review: sheets are read from the saved file, so a layout made since the last save failed only after
       // CreateDatabase had already written (or overwritten) the .dst. Refused before anything is written.
@@ -142,6 +146,7 @@ public static class PlanProductionCommands
   /// </summary>
   public static Task<object?> AddSheetAsync(JsonObject? parameters)
   {
+    AiPermissions.RequireDrawingWrite(); // a sheet set is a project file: Read only covers it too
     var sheetSetPath = SheetSetFileToChange(PluginRuntime.GetRequiredString(parameters, "sheetSetName"));
     var sheetName = PluginRuntime.GetRequiredString(parameters, "sheetName");
     var sheetNumber = PluginRuntime.GetOptionalString(parameters, "sheetNumber");
@@ -149,6 +154,7 @@ public static class PlanProductionCommands
 
     return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       RequireSheetLayouts(doc, [layoutName]);
       return SheetSetCom.AddSheet(sheetSetPath, sheetName, sheetNumber, doc.Name, layoutName);
     });

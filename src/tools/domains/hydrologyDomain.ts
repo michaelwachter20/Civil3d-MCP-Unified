@@ -117,6 +117,8 @@ const HydrologyWatershedResponseSchema = z.object({
     elevation: z.number(),
   })),
   approximateArea: z.number(),
+  /** Set when the watershed runs past the search square, so the area is too small. */
+  note: z.string().nullish(),
   units: z.object({
     horizontal: z.string(),
     vertical: z.string(),
@@ -135,6 +137,8 @@ const HydrologyCatchmentAreaResponseSchema = z.object({
   maxDistance: z.number(),
   contributingCellCount: z.number(),
   catchmentArea: z.number(),
+  /** Set when the catchment runs past maxDistance, so the area is too small. */
+  note: z.string().nullish(),
   elevationStatistics: z.object({
     minimum: z.number(),
     maximum: z.number(),

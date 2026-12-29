@@ -90,6 +90,17 @@ public static class NetworkMathChecks
       "Modified Rational storage and its triangular half.");
     var (area, diameter) = DesignMath.OrificeSize(1.0, 2.0, 0.6, 9.80665);
     Assert(Math.Abs(area - 0.26611) < 1e-4 && Math.Abs(diameter - 0.58209) < 1e-4, $"Metric orifice: area {area}, diameter {diameter}.");
+    // An opening at the bottom has its head to its centre: 0.5 ft wide under 4 ft of water has 3.75 ft of head, area
+    // 0.19635 sq ft, so 0.6 x 0.19635 x sqrt(2 x 32.2 x 3.75) = 1.8308 cfs; and sizing for that flow gives it back.
+    Assert(Math.Abs(DesignMath.OrificeFlow(0.5, 4, 0.6, 32.2) - 1.8308) < 1e-4, $"Orifice flow: {DesignMath.OrificeFlow(0.5, 4, 0.6, 32.2)}.");
+    var sized = DesignMath.OrificeAtBottom(1.8308, 4, 0.6, 32.2)!.Value;
+    Assert(Math.Abs(sized.Diameter - 0.5) < 1e-4 && Math.Abs(sized.Area - 0.19635) < 1e-4 && Math.Abs(sized.Head - 3.75) < 1e-4, $"Orifice at the bottom: {sized}.");
+    Assert(DesignMath.OrificeFlow(1, 0.5, 0.6, 32.2) == 0 && DesignMath.OrificeFlow(1, 0.2, 0.6, 32.2) == 0, "No flow with the water at or below the centre.");
+    // The most a covered opening passes under 2 ft: 2 ft wide, 1 ft of head, 0.6 x 3.14159 x sqrt(64.4) = 15.127 cfs.
+    Assert(DesignMath.OrificeAtBottom(15.1, 2, 0.6, 32.2) is { } largest && largest.Diameter < 2 && DesignMath.OrificeAtBottom(15.2, 2, 0.6, 32.2) == null,
+      "A flow no covered opening passes has no size.");
+    Assert(DesignMath.OrificeAtBottom(0, 4, 0.6, 32.2) is { Diameter: 0, Head: 4 }, "No outflow, no opening.");
+
     Assert(Math.Abs(DesignMath.CubicMetersToCubicFeet(DesignMath.CubicFeetToCubicMeters(1234.5)) - 1234.5) < 1e-9
            && Math.Abs(DesignMath.CubicFeetToCubicMeters(35.3146667) - 1) < 1e-6, "Cubic feet and cubic meters convert both ways.");
 

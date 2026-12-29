@@ -539,7 +539,7 @@ public static class HydrologyCommands
   /// those points, so <c>approximateArea</c> overstates a watershed with a concave outline, and nothing beyond the
   /// search square is found. Read only; stops when the request is cancelled. CIVIL3D.INVALID_INPUT for a non-positive
   /// spacing or radius, or more than <see cref="MaxTracedCells"/> grid points,
-  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown surface. <c>note</c> says when the watershed runs past the search square.
   /// </summary>
   public static Task<object?> DelineateWatershedAsync(JsonObject? parameters)
   {
@@ -568,7 +568,8 @@ public static class HydrologyCommands
       
       var watershedPoints = new List<Dictionary<string, object?>>();
       var contributingPoints = new HashSet<(double x, double y)>();
-      
+      var unfinished = 0;
+
       var minX = outletX - searchRadius;
       var maxX = outletX + searchRadius;
       var minY = outletY - searchRadius;
@@ -597,6 +598,10 @@ public static class HydrologyCommands
           if (flowPath.ReachesOutlet)
           {
             contributingPoints.Add((testX, testY));
+          }
+          else if (flowPath.Steps >= 500)
+          {
+            unfinished++;
           }
         }
       }
@@ -629,6 +634,7 @@ public static class HydrologyCommands
         ["contributingPointCount"] = contributingPoints.Count,
         ["boundaryPoints"] = boundaryCoordinates,
         ["approximateArea"] = area,
+        ["note"] = CutShortNote(surface, contributingPoints, outletX, outletY, searchRadius, gridSpacing, unfinished, "searchRadius", "gridSpacing", "watershed"),
         ["units"] = new Dictionary<string, object?>
         {
           ["horizontal"] = CivilObjectUtils.LinearUnits(database),
@@ -643,7 +649,8 @@ public static class HydrologyCommands
   /// Catchment area of an outlet as the number of contributing grid cells times the cell area: the same tracing as
   /// DelineateWatershedAsync on a <c>sampleSpacing</c> grid (default 15) within <c>maxDistance</c> (default 200) of the
   /// outlet, plus the contributing points' elevation range. Counting cells gives a better area than the watershed's
-  /// convex hull; the area is in drawing units squared. Read only; stops when the request is cancelled.
+  /// convex hull; the area is in drawing units squared. <c>note</c> says when the catchment runs past
+  /// <c>maxDistance</c>, so the area is too small. Read only; stops when the request is cancelled.
   /// CIVIL3D.INVALID_INPUT for a non-positive spacing or distance, or more than <see cref="MaxTracedCells"/> grid points, CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
   public static Task<object?> CalculateCatchmentAreaAsync(JsonObject? parameters)
@@ -672,6 +679,7 @@ public static class HydrologyCommands
       var outletElevation = GetSurfaceElevation(surface, outletX, outletY);
 
       var contributingCells = new List<(double x, double y, double elevation)>();
+      var unfinished = 0;
       var minX = outletX - maxDistance;
       var maxX = outletX + maxDistance;
       var minY = outletY - maxDistance;
@@ -697,6 +705,10 @@ public static class HydrologyCommands
           {
             contributingCells.Add((sampleX, sampleY, elevation));
           }
+          else if (flowResult.Steps >= 300)
+          {
+            unfinished++;
+          }
         }
       }
 
@@ -716,6 +728,7 @@ public static class HydrologyCommands
         ["maxDistance"] = maxDistance,
         ["contributingCellCount"] = contributingCells.Count,
         ["catchmentArea"] = totalArea,
+        ["note"] = CutShortNote(surface, contributingCells.Select(cell => (cell.x, cell.y)), outletX, outletY, maxDistance, sampleSpacing, unfinished, "maxDistance", "sampleSpacing", "catchment"),
         ["elevationStatistics"] = new Dictionary<string, object?>
         {
           ["minimum"] = minElevation,
@@ -731,6 +744,46 @@ public static class HydrologyCommands
         },
       };
     });
+  }
+
+  /// <summary>
+  /// Says when a traced catchment is cut short, or null: a cell that drains to the outlet lies on the edge of the search
+  /// square with surface beyond it, so the ground outside may drain here too; or a path was still running downhill at the
+  /// step limit. Either way the area is too small, and the answer didn't say so (audit 2026-12-22).
+  /// </summary>
+  private static string? CutShortNote(CivilSurface surface, IEnumerable<(double x, double y)> contributing, double outletX, double outletY,
+    double halfWidth, double spacing, int unfinished, string distanceName, string spacingName, string what)
+  {
+    bool OnSurface(double x, double y)
+    {
+      try
+      {
+        GetSurfaceElevation(surface, x, y);
+        return true;
+      }
+      catch
+      {
+        return false;
+      }
+    }
+
+    // The outermost row or column of the grid: one more step leaves the square.
+    var outermost = halfWidth - spacing + spacing * 1e-6;
+    var past = contributing.Count(cell =>
+      (cell.x - outletX > outermost && OnSurface(cell.x + spacing, cell.y)) || (outletX - cell.x > outermost && OnSurface(cell.x - spacing, cell.y))
+      || (cell.y - outletY > outermost && OnSurface(cell.x, cell.y + spacing)) || (outletY - cell.y > outermost && OnSurface(cell.x, cell.y - spacing)));
+    var notes = new List<string>();
+    if (past > 0)
+    {
+      notes.Add(FormattableString.Invariant($"The {what} is probably larger than this: {past} of its cells are at the edge of the search ({distanceName} {halfWidth:0.###}) and the surface goes on past them. Use a larger {distanceName} (and {spacingName} to match) until this note is gone."));
+    }
+
+    if (unfinished > 0)
+    {
+      notes.Add(FormattableString.Invariant($"{unfinished} flow paths were still running downhill when the tracing stopped and weren't counted, so the {what} may be larger. Use a larger {spacingName}."));
+    }
+
+    return notes.Count == 0 ? null : string.Join(" ", notes);
   }
 
   /// <summary>
@@ -865,6 +918,7 @@ public static class HydrologyCommands
       ["catchment"] = catchment,
       ["derivedDrainageArea"] = drainageArea,
       ["runoffEstimate"] = runoff,
+      ["note"] = catchment["note"] is string cutShort ? $"The runoff is from a catchment that may be cut short, so it may be too low. {cutShort}" : null,
     };
   }
 

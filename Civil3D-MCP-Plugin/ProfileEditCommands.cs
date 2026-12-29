@@ -435,7 +435,8 @@ public static class ProfileEditCommands
   /// (metres, millimetres, centimetres...), else mph and the feet table, the minimum converted to the drawing's length
   /// units (<see cref="DrawingLengthUnits"/>). <c>alignmentName</c>, <c>profileName</c>, <c>designSpeed</c> required;
   /// a speed that isn't positive is CIVIL3D.INVALID_INPUT. Returns the minimums, one row per curve (sag when the grade
-  /// rises, else crest; <c>entityIndex</c> numbered by station as getProfile shows it) and allPass. Throws
+  /// rises, else crest; <c>entityIndex</c> numbered by station as getProfile shows it), allPass and, for a speed off the
+  /// end of AASHTO's table, a <c>note</c>. Throws
   /// CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment or profile.
   /// </summary>
   public static Task<object?> CheckKValuesAsync(JsonObject? parameters)
@@ -525,6 +526,7 @@ public static class ProfileEditCommands
           : allPass == true
           ? $"All {results.Count} vertical curve(s) meet minimum K values for {designSpeed} design speed."
           : $"{results.Count(r => !(bool)(r["passes"] ?? false))} of {results.Count} curve(s) fail minimum K value requirements.",
+        ["note"] = MinimumKNote(designSpeed, metric),
       };
     });
   }
@@ -706,9 +708,16 @@ public static class ProfileEditCommands
   }
 
   /// <summary>The stopping sight distance K for a design speed: km/h and metres, or mph and feet. Interpolated
-  /// between table speeds; below or above the table it takes the first or last row.</summary>
+  /// between table speeds; below or above the table it takes the first or last row (<see cref="MinimumKNote"/>).</summary>
   internal static (double Sag, double Crest) MinimumK(double designSpeed, bool metric) =>
     LookupKValues(metric ? BuildAashtoKTableMetric() : BuildAashtoKTableImperial(), designSpeed);
+
+  /// <summary>Says that <see cref="MinimumK"/> took the table's first or last row for this speed; null when it is on the table.</summary>
+  internal static string? MinimumKNote(double designSpeed, bool metric)
+  {
+    var table = metric ? BuildAashtoKTableMetric() : BuildAashtoKTableImperial();
+    return SightMath.OffTableNote(designSpeed, table[0].speed, table[^1].speed, metric ? "km/h" : "mph", "minimum K");
+  }
 
   /// <summary>AASHTO minimum K for stopping sight distance, metric: (km/h, sag, crest), K in metres per percent.</summary>
   private static List<(double speed, double kSag, double kCrest)> BuildAashtoKTableMetric() =>

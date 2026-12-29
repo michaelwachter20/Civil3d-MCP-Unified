@@ -307,7 +307,7 @@ const canonicalSurfaceInputShape = {
   points: z.array(Point2DOr3DSchema).optional(),
   style: z.string().optional(),
   layer: z.string().optional(),
-  description: z.string().optional(),
+  description: z.string().optional().describe("create, create_from_dem: the new surface's description; add_breakline: the breakline's. add_points has no place for one"),
   breaklineType: BreaklineTypeSchema.optional().describe(BREAKLINE_TYPE_NOTE),
   boundaryType: z.enum(["show", "hide", "outer", "data_clip"]).optional(),
   minorInterval: z.number().optional(),

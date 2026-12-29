@@ -75,7 +75,9 @@ or two per run, one undo step.
   label's leader may run through a point label.
 
 ## Exact geometry (v4)
-- Other annotation is measured with in-memory `Entity.Explode` - it returns copies and never changes the drawing.
+- Other annotation is measured with in-memory `Entity.Explode`. It returns copies, but each Civil label leaves a few
+  hidden blocks in the drawing unless the transaction is rolled back, and a label on a locked layer explodes to nothing:
+  the script explodes inside `RolledBack(...)`, which sees to both. Do the same in new code.
   A Civil label explodes to a block reference (explode again: border lines, MText, a Leader); an MLeader explodes to
   MText, a landing line, the leader polyline from the arrowhead, and the arrow solid.
 - Civil 3D labels explode only in the write (command) context: in a read-only run they return nothing (MLeaders work in both). Run through `civil3d_execute`; the script stops if a label explodes empty.
@@ -169,6 +171,10 @@ Debug arguments: `audit: ["*"]` lists every label that conflicts as it sits now 
 // Explode in the active viewport (exact text/border boxes and leader lines); annotationObstacles=false turns it off.
 // Debug: audit=["*"] lists labels that conflict as they sit now; explain=[nums] shows planned offsets;
 // diff=true lists labels whose position differs from the plan (hand edits since a run with the same args).
+// Asking Civil 3D for a label's pieces leaves hidden blocks in the drawing, and gives none for a label on a locked layer:
+// measure in a transaction that is taken back, with the locked layers unlocked for just that long.
+var lockedLayers = Get<LayerTable>(Database.LayerTableId).Cast<ObjectId>().Where(l => Get<LayerTableRecord>(l).IsLocked && !Get<LayerTableRecord>(l).IsDependent).ToList();
+void RolledBack(System.Action measure) { using (var undone = Database.TransactionManager.StartTransaction()) { foreach (var l in lockedLayers) ((LayerTableRecord)undone.GetObject(l, OpenMode.ForWrite)).IsLocked = false; measure(); } }
 var primary = Args.GetString("primary");                // display group whose labels are placed first
 var redoAiPlacement = Args.GetBool("redoAiPlacement", false);
 // Point numbers a previous run added to the hide group; they are taken out first and considered again.
@@ -280,7 +286,7 @@ foreach (ObjectId id in CivilDoc.CogoPoints) {
 }
 
 // ---- fixed annotation obstacles (v4): other things drawn on the sheet that labels must not touch ----
-// Exact geometry from in-memory Explode (returns copies; the drawing is not changed). Exploded geometry follows the
+// Exact geometry from in-memory Explode (returns copies; what it leaves in the drawing is rolled back). Exploded geometry follows the
 // ACTIVE viewport's twist and annotation scale, which is why this script works in the active viewport.
 //   Civil labels (station/offset etc.): box around their text + border, plus their leader lines
 //   MLeaders: text box + leader polyline + landing line;  MText / text: extents
@@ -297,18 +303,18 @@ if (Args.GetBool("annotationObstacles", true)) {
       o.Dispose(); } }
   foreach (ObjectId id in ModelSpace) {
     var dxf = id.ObjectClass.DxfName; if (dxf == "AECC_COGO_POINT") continue;
-    if (!probed && Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id) is Autodesk.Civil.DatabaseServices.Label pl0) { probed = true; var pp = new DBObjectCollection(); try { pl0.Explode(pp); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
+    if (!probed && Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id) is Autodesk.Civil.DatabaseServices.Label pl0) { probed = true; var pp = new DBObjectCollection(); try { RolledBack(() => pl0.Explode(pp)); } catch { } bool empty = pp.Count == 0; foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in pp) o.Dispose();
       if (empty) throw new InvalidOperationException("Civil 3D labels explode to nothing in a read-only run - run with civil3d_execute (dryRun:true changes nothing), or pass annotationObstacles:false."); }
     var e = Get<Autodesk.AutoCAD.DatabaseServices.Entity>(id);
     bool civilLabel = e is Autodesk.Civil.DatabaseServices.Label; if (!civilLabel && !(e is MLeader) && !(e is MText) && !(e is DBText)) continue;
     if (PointLayerInvisible(e.Layer)) continue;
     try {
       var boxPts = new List<Point2d>(); var segs = new List<Sg>();
-      if (e is MLeader ml) { var parts = new DBObjectCollection(); ml.Explode(parts);
+      if (e is MLeader ml) { var parts = new DBObjectCollection(); RolledBack(() => ml.Explode(parts));
         foreach (Autodesk.AutoCAD.DatabaseServices.DBObject o in parts) { if (o is MText mt) { var ex = mt.GeometricExtents; boxPts.Add(D2(ex.MinPoint)); boxPts.Add(D2(ex.MaxPoint)); }
           else if (o is Polyline pl) { for (int i = 0; i + 1 < pl.NumberOfVertices; i++) segs.Add(new Sg(D2(pl.GetPoint3dAt(i)), D2(pl.GetPoint3dAt(i + 1)))); }
           else if (o is Line ln) segs.Add(new Sg(D2(ln.StartPoint), D2(ln.EndPoint))); o.Dispose(); } }
-      else if (civilLabel) Pieces(e, boxPts, segs, 0);
+      else if (civilLabel) RolledBack(() => Pieces(e, boxPts, segs, 0));
       else { var ex = e.GeometricExtents; boxPts.Add(D2(ex.MinPoint)); boxPts.Add(D2(ex.MaxPoint)); }
       if (boxPts.Count > 0) { var b = new Bx(boxPts.Min(p => p.X), boxPts.Min(p => p.Y), boxPts.Max(p => p.X), boxPts.Max(p => p.Y)); if (NearSheet(new Point2d((b.X0 + b.X1) / 2, (b.Y0 + b.Y1) / 2))) obBoxes.Add(b); }
       foreach (var s in segs) if (NearSheet(s.A) || NearSheet(s.B)) obSegs.Add(s);

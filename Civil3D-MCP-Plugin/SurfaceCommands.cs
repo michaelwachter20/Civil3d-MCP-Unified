@@ -468,8 +468,6 @@ public static class SurfaceCommands
       }
       var pointsBefore = IsEmpty(surface) ? 0 : surface.GetGeneralProperties().NumberOfPoints;
       tinSurface.AddVertices(points);
-
-      SetSurfaceDescription(surface, description);
       RebuildSurfaceIfAvailable(surface);
 
       // A point on the XY of an existing vertex isn't added, and Civil 3D doesn't say so.
@@ -482,14 +480,16 @@ public static class SurfaceCommands
         ["surfaceName"] = surface.Name,
         ["pointsAdded"] = added,
         ["pointsIgnored"] = points.Count - added,
-        ["description"] = surface.Description,
+        // It used to replace the surface's own description (audit 2026-12-22).
+        ["note"] = string.IsNullOrWhiteSpace(description) ? null
+          : "The description wasn't used: Civil 3D keeps none for added points, and the surface's own description is left as it is.",
       };
     });
   }
 
   /// <summary>
   /// Adds one standard breakline through <c>points</c> (at least two, with z) to TIN surface <c>name</c> and rebuilds
-  /// it. Only <c>breaklineType = "standard"</c> is supported; other types are refused before anything changes, so the
+  /// it. <c>description</c> is the breakline's own, as the surface's Definition lists it. Only <c>breaklineType = "standard"</c> is supported; other types are refused before anything changes, so the
   /// caller isn't left with a half-applied edit.
   /// </summary>
   public static Task<object?> AddSurfaceBreaklineAsync(JsonObject? parameters)
@@ -517,9 +517,8 @@ public static class SurfaceCommands
       {
         throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Adding standard breaklines is not supported for surface type '{surface.GetType().Name}'.");
       }
-      tinSurface.BreaklinesDefinition.AddStandardBreaklines(points, 1.0, 0.0, 0.0, 0.0);
-
-      SetSurfaceDescription(surface, description);
+      var operation = tinSurface.BreaklinesDefinition.AddStandardBreaklines(points, 1.0, 0.0, 0.0, 0.0);
+      if (!string.IsNullOrWhiteSpace(description)) operation.Description = description;
       RebuildSurfaceIfAvailable(surface);
 
       return new Dictionary<string, object?>
@@ -527,7 +526,7 @@ public static class SurfaceCommands
         ["surfaceName"] = surface.Name,
         ["breaklineType"] = breaklineType,
         ["vertexCount"] = points.Count,
-        ["description"] = surface.Description,
+        ["description"] = operation.Description,
       };
     });
   }
@@ -1682,13 +1681,6 @@ public static class SurfaceCommands
     _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Unsupported surface boundary type '{boundaryType}'."),
   };
 
-  private static void SetSurfaceDescription(CivilSurface surface, string? description)
-  {
-    if (!string.IsNullOrWhiteSpace(description))
-    {
-      surface.Description = description;
-    }
-  }
 
   private static void RebuildSurfaceIfAvailable(CivilSurface surface)
   {

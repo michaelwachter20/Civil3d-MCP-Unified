@@ -66,7 +66,25 @@ public static class SightMath
   /// </summary>
   public static bool MeetsK(double k, double required) => k >= required - 1e-6 * Math.Abs(required);
 
-  /// <summary>AASHTO's minimum passing sight distance in feet, between rows interpolated, outside them the nearest.</summary>
+  /// <summary>
+  /// What to say when a speed is off the end of a table whose nearest row was used, or null when it is on it (within the
+  /// half unit the lookups allow). <paramref name="value"/> is what the table gives, e.g. "minimum K".
+  /// </summary>
+  public static string? OffTableNote(double speed, double lowest, double highest, string unit, string value)
+  {
+    if (speed >= lowest - 0.5 && speed <= highest + 0.5) return null;
+    var above = speed > highest;
+    return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+      $"AASHTO's {value} table runs from {lowest:0} to {highest:0} {unit}, so {speed:0.#} {unit} isn't on it: the {value} here is the one for {(above ? highest : lowest):0} {unit}, ") +
+      (above ? "which is too little for this speed. Don't take a pass here as meeting the standard." : "more than this speed needs.");
+  }
+
+  /// <summary><see cref="OffTableNote"/> for the passing distance table.</summary>
+  public static string? PassingOffTableNote(double mph) =>
+    OffTableNote(mph, PassingSpeeds[0], PassingSpeeds[^1], "mph", "passing sight distance");
+
+  /// <summary>AASHTO's minimum passing sight distance in feet, between rows interpolated, outside them the nearest
+  /// (<see cref="PassingOffTableNote"/> says so).</summary>
   public static double PassingDistanceFeet(double mph)
   {
     if (mph <= PassingSpeeds[0]) return PassingFeet[0];

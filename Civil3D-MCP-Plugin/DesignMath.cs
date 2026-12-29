@@ -228,6 +228,36 @@ public static class DesignMath
   }
 
   /// <summary>
+  /// The round orifice at the bottom of water <paramref name="waterDepth"/> deep that passes <paramref name="flow"/>. Its
+  /// head runs from the water to its centre, half its own diameter up, so the diameter and the head are found together (by
+  /// bisection: the flow grows with the diameter as long as the opening is under water). Null when even an opening as tall
+  /// as the water is deep passes less. Until 3.5.0 the head was taken from the bottom of the opening: too much head, so an
+  /// opening too small for the flow.
+  /// </summary>
+  public static (double Area, double Diameter, double Head)? OrificeAtBottom(double flow, double waterDepth, double dischargeCoefficient, double gravity)
+  {
+    if (flow <= 0) return (0, 0, waterDepth);
+    if (!(waterDepth > 0) || OrificeFlow(waterDepth, waterDepth, dischargeCoefficient, gravity) < flow) return null;
+    double low = 0, high = waterDepth;
+    for (var i = 0; i < 100; i++)
+    {
+      var middle = (low + high) / 2;
+      if (OrificeFlow(middle, waterDepth, dischargeCoefficient, gravity) < flow) low = middle;
+      else high = middle;
+    }
+
+    return (Math.PI * high * high / 4.0, high, waterDepth - high / 2.0);
+  }
+
+  /// <summary>
+  /// What a round orifice whose bottom is at the bottom of the water passes, Q = Cd A sqrt(2 g h) with the head h from the
+  /// water to its centre; 0 while the water is below the centre. Between the centre and the top the opening isn't covered
+  /// and this is rough.
+  /// </summary>
+  public static double OrificeFlow(double diameter, double waterDepth, double dischargeCoefficient, double gravity) =>
+    dischargeCoefficient * Math.PI * diameter * diameter / 4.0 * Math.Sqrt(2.0 * gravity * Math.Max(waterDepth - diameter / 2.0, 0));
+
+  /// <summary>
   /// The volume of a rectangular basin with sloped sides (bottom <paramref name="bottomWidth"/> x
   /// <paramref name="bottomLength"/>, side slope z:1) filled to <paramref name="depth"/>, by the prismoidal formula
   /// d/6 (A_bottom + A_top + 4 A_mid), exact here: A d + z d² (W + L) + 4/3 z² d³.

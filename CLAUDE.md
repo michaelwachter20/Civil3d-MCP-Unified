@@ -10,17 +10,17 @@ An MCP server and a Civil 3D plugin that let an AI drive the drawing open in **A
 own PC:
 
 ```
-AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RPC over TCP 127.0.0.1:8080--> Civil3DMcpPlugin.dll (inside Civil 3D) --> AutoCAD / Civil 3D .NET API
+AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RPC over TCP 127.0.0.1:8080-8089--> Civil3DMcpPlugin.dll (inside Civil 3D) --> AutoCAD / Civil 3D .NET API
 ```
 
 - `src/` is the **MCP server** in TypeScript (ESM, `zod` schemas, `@modelcontextprotocol/sdk`). It validates calls,
   enforces approvals, keeps the knowledge base and the job notes, and sends one JSON-RPC request per TCP connection
   to the plugin. A local HTTP bridge (`127.0.0.1:3000`) exposes the same tools to HTTP clients. **Nothing in Node.js
   touches a drawing.**
-- `Civil3D-MCP-Plugin/` is the **plugin** in C# (`net10.0-windows`, required by AutoCAD 2027). It listens on port 8080
-  only after the user turns the AI connection on (`C3DMCPSTART` or the ribbon toggle), runs every request through one
-  serialized host queue, and does all drawing reads and writes. It also compiles and runs AI-written C# (Roslyn) and
-  saved `.csx` scripts.
+- `Civil3D-MCP-Plugin/` is the **plugin** in C# (`net10.0-windows`, required by AutoCAD 2027). It listens on the
+  first free port from 8080 to 8089 (one per Civil 3D window), only after the user turns the AI connection on
+  (`C3DMCPSTART` or the ribbon toggle), runs every request through one serialized host queue, and does all drawing reads
+  and writes. It also compiles and runs AI-written C# (Roslyn) and saved `.csx` scripts.
 - Tested only on Civil 3D 2027 English (see the README's version notes). Civil 3D 2026 and earlier can't load it.
 
 ## Where things are
@@ -28,7 +28,7 @@ AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RP
 | Path | What |
 |---|---|
 | `src/index.ts` | Entry point: builds the `McpServer` with the server instructions, registers the tools, starts the HTTP bridge and the stdio transport |
-| `src/serverInstructions.ts` | Instructions sent to every client on connect, plus the user's preferences, the suite's practices and the list of their skills |
+| `src/serverInstructions.ts` | Instructions sent to every client on connect, with how many preferences, practices and own skills the user has (the text of those comes with the `working_safely_in_civil3d` skill, `src/tools/knowledgeBriefing.ts`) |
 | `src/tools/register.ts` | Registration order: manifest domains, approval tools, `civil3d_help`, MCP resources |
 | `src/tools/toolManifest.ts` | `MIGRATED_DOMAIN_DEFINITIONS`, the list of every domain; which exposures are public (compact mode vs `CIVIL3D_ENABLE_TOOL_ALIASES=true`) |
 | `src/tools/domainRuntime.ts` | Turns a domain definition into MCP tools: schema validation, approval, idempotency keys, progress, the error result shape |
@@ -55,7 +55,7 @@ AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RP
 | `tests/` | Vitest tests (`*.test.ts`), `fixtures/` (copies of Project Analyzer's made-up job), `integration/`, `FileBoundaryHarness/` (.NET), `LateBoundNames/` (late-bound name check), `evals/` (the AI test set) |
 | `scripts/` | Build helpers, the tool-docs generator, version sync, live smoke tests, packaging and release |
 | `packaging/`, `prebuilt/` | Release bundle and Claude Desktop extension files; the prebuilt plugin DLL committed for the release workflow |
-| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `tools.md` (extended reference), `tools.generated.md` (generated, don't edit), `OTHER-MCP-SERVERS.md` (other MCP servers reviewed, what we took, the queue: check it before reviewing one) |
+| `docs/` | `ARCHITECTURE.md`, `DEPLOYMENT.md`, `tools.generated.md` (generated, don't edit), `OTHER-MCP-SERVERS.md` (other MCP servers reviewed, what we took, the queue: check it before reviewing one) |
 
 ## Checking a change
 

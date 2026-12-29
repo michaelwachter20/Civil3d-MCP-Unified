@@ -199,7 +199,7 @@ Several independent layers decide what the AI may do. The first two are yours, o
   kept in a session file in your Windows profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`); every request must
   carry it. Other Windows users can't read it; a program running under your own account still could.
 - **AI Permissions** (ribbon), enforced inside the plugin so no approval or client setting gets around it:
-  - **Read only**: the AI may read; nothing may change a drawing.
+  - **Read only**: the AI may read; nothing may change a drawing or a sheet set.
   - **Edit**: the dedicated tools may change drawings; C# that writes (`civil3d_execute`, a saved write script) and
     raw AutoCAD commands (`acad_command`) are refused.
   - **Edit + C#**: everything (the default).

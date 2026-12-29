@@ -47,6 +47,21 @@ both parts.
   listed, so `list_sample_lines` failed. That order is now refused before anything changes, and the message says what to
   do: name every surface in one call or, for a style per surface, pass `rebuildExistingLines: false` in all but the last.
 - **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
+- **Detention outlets are sized to the right head.** The head on an orifice was measured from the bottom of the opening
+  instead of its center, so `civil3d_detention` made the opening too small and showed too much flow in the stage-storage
+  table. The diameter and its head are now worked out together, and when no single opening under the water passes the
+  flow the answer says so. **Orifice sizes and discharges differ from before; check any you used.**
+- **Answers say when a number isn't the whole story.** A design speed past the end of AASHTO's K or passing distance table
+  used the table's last row without a word; the answer now says so. A catchment or watershed that runs past the search
+  distance was cut off in silence, and the runoff with it; it now says the area is probably too small and what to raise.
+  Decision sight distance is marked as a rough stand-in.
+- **Read only covers sheet sets too.** The AI could still create a sheet set file or add a sheet to one with AI
+  Permissions on Read only.
+- **Adding points or a breakline no longer replaces the surface's own description.** A breakline's description goes on the
+  breakline; added points have none in Civil 3D, and the answer says so.
+- **Four built-in skills that measure labels no longer leave hidden blocks in the drawing** (about four per label measured),
+  and they no longer miss labels on locked layers. **A saved script that explodes labels to measure them needs the same
+  change:** explode inside a transaction that is rolled back.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
   superelevation was never designed, and `get` no longer says a road without curves has some; a script that sets a sample line's `LockToStation` is refused in a preview, where it
