@@ -257,7 +257,10 @@ public sealed class ScriptContext
   /// get its sections. Changes the drawing (write mode only, inside the run's transaction).</summary>
   private void RecreateSampleLines(Autodesk.Civil.DatabaseServices.SampleLineGroup group)
   {
-    foreach (ObjectId lineId in group.GetSampleLineIds().Cast<ObjectId>().ToList())
+    // Not the erased ones: until the commit the group still lists the lines an earlier call in this script erased.
+    // Erasing one again failed on its name, and the rollback then left erased lines in the group and real lines
+    // renamed "(1)" (live 2026-12-29).
+    foreach (var lineId in group.GetSampleLineIds().Cast<ObjectId>().Where(id => !id.IsErased).ToList())
     {
       var line = Get<Autodesk.Civil.DatabaseServices.SampleLine>(lineId, OpenMode.ForWrite);
       var views = new List<(Point3d Location, ObjectId Style, string Layer, string Name, bool OffsetAuto, double OffsetLeft, double OffsetRight, bool ElevationAuto, double ElevationMin, double ElevationMax)>();

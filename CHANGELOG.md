@@ -42,6 +42,9 @@ both parts.
 - **A surface that is also in an attached xref is sampled once.** Naming a surface in `create_sample_lines` or
   `SetSectionSources` sampled the xref's surface of the same name too, so sections had its line twice. The drawing's own
   surface is used now; an xref's is used when the drawing has none by that name.
+- **A script can call `SetSectionSources` more than once**, e.g. to give each surface its own section style. The second
+  call failed, and taking the script back left the sample line group damaged: three lines renamed "(1)" and erased lines
+  still listed, so `list_sample_lines` failed.
 - **New pipe, structure and profile station labels go on the drawing's label layers** instead of the current layer.
 - **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
