@@ -1,7 +1,7 @@
 // MarkPicker.cs - runs one of Civil 3D's commands that wants an object clicked by its mark in a section or profile view
 // (Remove from ... View, Add Projection Label), with a spot computed on the mark instead of a click. Such a pick needs the
 // spot on screen and must not hit another object's mark, so it zooms in close and looks at what is there first. Also reads
-// what an object draws, to find those spots. Opens nothing for write. Used by SectionMarks and ProfileMarks.
+// what an object draws, to find those spots. Used by SectionMarks and ProfileMarks.
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -21,15 +21,17 @@ internal static class MarkPicker
   /// <summary>
   /// Runs <paramref name="command"/> with a pick at one of the spots until <paramref name="done"/> says it worked.
   /// <paramref name="judge"/> says of each object under the pick whether it is a mark that is meant (true), a mark that
-  /// isn't (false: that spot is never used) or no mark at all (null: these commands pass over it, but spots without any go
-  /// first). <paramref name="size"/> is how much of the drawing to have around the spot. Leaves the view zoomed in.
+  /// isn't (false: that spot is never used) or no mark at all (null). These commands take what is on top and, when that is
+  /// no mark, keep waiting for a click (seen live: a point's dot is under its own label and the grid). So nothing is run
+  /// before a pick is sure to hit; views and labels on top of every spot are hidden for that moment.
+  /// <paramref name="size"/> is how much of the drawing to have around the spot. Leaves the view zoomed in.
   /// </summary>
   public static bool Run(Document document, string command, double size, IReadOnlyList<Point3d> spots, Func<SelectedObject, bool?> judge, Func<bool> done)
   {
     var editor = document.Editor;
     var toUser = editor.CurrentUserCoordinateSystem.Inverse();
     var tries = 0;
-    foreach (var alone in new[] { true, false })
+    foreach (var hide in new[] { false, true })
     {
       foreach (var spot in spots)
       {
@@ -37,15 +39,45 @@ internal static class MarkPicker
         var at = spot.TransformBy(toUser);
         var there = editor.SelectCrossingWindow(new Point3d(at.X - half, at.Y - half, at.Z), new Point3d(at.X + half, at.Y + half, at.Z));
         if (there.Status != PromptStatus.OK) continue;
-        var hits = there.Value.Cast<SelectedObject>().Select(judge).ToList();
-        if (hits.Contains(false) || !hits.Contains(true) || hits.Contains(null) == alone) continue;
-        editor.Command(command, at);
+        var hits = there.Value.Cast<SelectedObject>().Select(one => (one.ObjectId, Meant: judge(one))).ToList();
+        if (hits.Any(hit => hit.Meant == false)) continue;
+        var meant = hits.Where(hit => hit.Meant == true).Select(hit => hit.ObjectId).ToHashSet();
+        if (meant.Count == 0 || !Pick(document, command, at, meant, hide)) continue;
         if (done()) return true;
         if (++tries == MostTries) return false;
       }
     }
 
     return false;
+  }
+
+  /// <summary>Runs the command if a pick there hits one of the marks that are meant.</summary>
+  private static bool Pick(Document document, string command, Point3d at, HashSet<ObjectId> meant, bool hide)
+  {
+    var hidden = new List<ObjectId>();
+    try
+    {
+      for (var top = OnTop(document.Editor, at); !meant.Contains(top); top = OnTop(document.Editor, at))
+      {
+        if (!hide || top.IsNull || hidden.Contains(top) || !ViewObjects.Show(document.Database, top, false)) return false;
+        hidden.Add(top);
+        document.Editor.UpdateScreen();
+      }
+
+      document.Editor.Command(command, at);
+      return true;
+    }
+    finally
+    {
+      foreach (var id in hidden) ViewObjects.Show(document.Database, id, true);
+    }
+  }
+
+  /// <summary>What a click there would select, without asking for one; null when nothing is there.</summary>
+  private static ObjectId OnTop(Editor editor, Point3d at)
+  {
+    var hit = editor.GetNestedEntity(new PromptNestedEntityOptions("\n") { UseNonInteractivePickPoint = true, NonInteractivePickPoint = at });
+    return hit.Status == PromptStatus.OK ? hit.ObjectId : ObjectId.Null;
   }
 
   /// <summary>The number Civil 3D's graphics give an object's mark at these spots: the same object has another one in every

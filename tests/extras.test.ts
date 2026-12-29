@@ -40,8 +40,13 @@ describe("Civil 3D Extras", () => {
       const source = code(`Extras/${file}`);
       expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
       if (writes.includes(file)) continue;
-      // The one other write: layers unlocked while measuring, in a transaction that is always rolled back (next tests).
-      const rest = file === "LabelPieces.cs" ? source.replace("((LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForWrite)).IsLocked = false;", "") : source;
+      // The other two writes: layers unlocked while measuring, in a transaction that is always rolled back, and a view or
+      // label hidden for the moment of a pick (next tests).
+      const others: Record<string, string> = {
+        "LabelPieces.cs": "((LayerTableRecord)rolledBack.GetObject(id, OpenMode.ForWrite)).IsLocked = false;",
+        "ViewObjects.cs": "transaction.GetObject(id, OpenMode.ForWrite, false, true);\n    entity.Visible = visible;",
+      };
+      const rest = others[file] ? source.replace(/\r\n/g, "\n").replace(others[file], "") : source;
       expect(rest, file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|LabelLocation\s*=(?!=)|ResetLabelLocation/);
     }
     expect(plugin("Extras/LabelFix.cs")).toContain("if (!point.Location.IsEqualTo(location)) throw");
@@ -78,7 +83,12 @@ describe("Civil 3D Extras", () => {
   it("takes a mark out of one view only with a pick that can't hit another mark, and shows the user's view again", () => {
     for (const file of ["SectionMarks.cs", "ProfileMarks.cs", "MarkPicker.cs"]) expect(code(`Extras/${file}`), file).not.toMatch(/OpenMode\.ForWrite|UpgradeOpen|\.Erase\(|\.Commit\(/);
     const picker = code("Extras/MarkPicker.cs");
-    expect(picker).toMatch(/if \(hits\.Contains\(false\) \|\| !hits\.Contains\(true\)[^\n]*\) continue;\s*editor\.Command\(command, at\);/);
+    expect(picker).toContain("if (hits.Any(hit => hit.Meant == false)) continue;");
+    // Seen live: a point's dot is under its label and the grid, and the command then waited for a click. It runs only once a
+    // pick is sure to hit, and what was hidden for that is shown again whatever happens.
+    expect(picker).toMatch(/!meant\.Contains\(top\);[\s\S]*return false;[\s\S]*\.Command\(command, at\);\s*return true;\s*\}\s*finally\s*\{\s*foreach \(var id in hidden\) ViewObjects\.Show\(document\.Database, id, true\);/);
+    expect(picker.match(/\.Command\(/g)).toHaveLength(1);
+    expect(code("Extras/ViewObjects.cs")).toMatch(/is not \(ProfileView or SectionView or Autodesk\.Civil\.DatabaseServices\.Label\)\) return false;[\s\S]*OpenMode\.ForWrite/);
     expect(picker).toMatch(/finally\s*\{\s*editor\.SetCurrentView\(before\);/);
     expect(code("Extras/SectionMarks.cs")).toContain("IsMark(one) ? wanted.Contains(one.ObjectId) : one.ObjectId.ObjectClass.IsDerivedFrom(ProjectionClass) ? false : null");
     expect(code("Extras/ProfileMarks.cs")).toContain("IsMark(one) || Own(one.ObjectId) ? IsMark(one) && wanted.Contains(one.ObjectId) : null");
@@ -96,6 +106,8 @@ describe("Civil 3D Extras", () => {
   it("leaves out what is above or below a view, because Civil 3D stops to ask about it", () => {
     // Seen live: the window waits for the user, and a point outside the view leaves a label at 0,0 behind.
     for (const file of ["SectionObjects.cs", "ProfileObjects.cs"]) expect(code(`Extras/${file}`), file).toMatch(/view\.ElevationMin - 1e-6[^\n]*view\.ElevationMax \+ 1e-6\)\) fits\.Add\(source\);\s*else outside\+\+;/);
+    // What still gets through (a block drawn away from its insertion point) leaves nothing unseen in the drawing.
+    expect(code("Extras/ProfileObjects.cs")).toMatch(/ViewObjects\.Add\(document, Command, WindowTitle, plan\);\s*RemoveUnseen\(document, Added\(document\)\.Except\(before\)/);
     // A view with automatic elevations grows to fit instead, and doesn't ask (seen live).
     expect(code("Extras/SectionObjects.cs")).toContain("if (view.IsElevationRangeAutomatic || beside.Any(");
     expect(code("Extras/ProfileObjects.cs")).toMatch(/grows = view\.ElevationRangeMode == ElevationRangeType\.Automatic;[\s\S]*if \(grows \|\| beside\.Any\(/);

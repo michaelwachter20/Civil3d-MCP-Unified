@@ -17,6 +17,7 @@ internal static class ProfileObjects
   private const string WindowTitle = "Project Objects To Profile View";
   private const string LabelCommand = "_.AECCADDPROJECTIONLABEL";
   private static readonly RXClass LabelClass = RXObject.GetClass(typeof(ProfileProjectionLabel));
+  private static readonly RXClass ProjectionClass = RXObject.GetClass(typeof(ProfileProjection));
   private static readonly RXClass PointClass = RXObject.GetClass(typeof(CogoPoint));
 
   /// <summary>Every profile view in the drawing, or those of <paramref name="chosen"/> that are profile views.</summary>
@@ -70,9 +71,38 @@ internal static class ProfileObjects
   /// <summary>Runs Civil 3D's command for one view and says how many objects the view gained.</summary>
   public static int Add(Document document, ViewPlan plan)
   {
+    var before = Added(document);
     ViewObjects.Add(document, Command, WindowTitle, plan);
+    RemoveUnseen(document, Added(document).Except(before).ToList());
     // The plan has only objects the view didn't show yet.
     return ProfileMarks.Find(document, plan.Objects, new[] { plan.View }).Select(mark => mark.Source).Distinct().Count();
+  }
+
+  /// <summary>The ProfileProjections and labels in the drawing.</summary>
+  private static HashSet<ObjectId> Added(Document document)
+  {
+    using var transaction = document.TransactionManager.StartOpenCloseTransaction();
+    return ViewObjects.ModelSpace(document.Database, transaction)
+      .Where(id => !id.IsErased && (id.ObjectClass.IsDerivedFrom(ProjectionClass) || id.ObjectClass.IsDerivedFrom(LabelClass))).ToHashSet();
+  }
+
+  /// <summary>Erases what the command just made that no view shows. For an object drawn outside the view (a block whose
+  /// insertion point is inside) it leaves a ProfileProjection and a label at 0,0 behind (seen live).</summary>
+  private static void RemoveUnseen(Document document, IReadOnlyCollection<ObjectId> made)
+  {
+    if (made.Count == 0) return;
+    using var transaction = document.TransactionManager.StartTransaction();
+    var projections = made.Where(id => id.ObjectClass.IsDerivedFrom(ProjectionClass)).ToList();
+    var seen = ProfileMarks.Find(document, projections, Views(document.Database, transaction)).Select(mark => mark.Shows).ToHashSet();
+    var unseen = projections.Where(id => !seen.Contains(id)).ToHashSet();
+    foreach (var id in made.Where(id => id.ObjectClass.IsDerivedFrom(LabelClass)))
+    {
+      var label = (ProfileProjectionLabel)transaction.GetObject(id, OpenMode.ForRead);
+      if (unseen.Contains(label.FeatureId) || label.AnchorInfo.Location == Point3d.Origin) Erase(transaction, id);
+    }
+
+    foreach (var id in unseen) Erase(transaction, id);
+    transaction.Commit();
   }
 
   /// <summary>Takes marks out of their views. A ProfileProjection that is to go from every view it is in is erased; the rest

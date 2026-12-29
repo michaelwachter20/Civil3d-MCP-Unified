@@ -34,6 +34,21 @@ internal static class ViewObjects
     }
   }
 
+  /// <summary>Hides a section view, profile view or Civil 3D label for a moment, or shows it again, so that a pick reaches the
+  /// mark under it. False for anything else, which is never changed: a COGO point or a surface can lie there too.</summary>
+  public static bool Show(Database database, ObjectId id, bool visible)
+  {
+    if (id.IsErased) return false; // a label goes with its mark
+    using var transaction = database.TransactionManager.StartTransaction();
+    if (transaction.GetObject(id, OpenMode.ForRead) is not Entity entity || entity is not (ProfileView or SectionView or Autodesk.Civil.DatabaseServices.Label)) return false;
+    // On a locked layer too: it ends up as it was.
+    transaction.GetObject(id, OpenMode.ForWrite, false, true);
+    entity.Visible = visible;
+    transaction.TransactionManager.QueueForGraphicsFlush();
+    transaction.Commit();
+    return true;
+  }
+
   public static IEnumerable<ObjectId> ModelSpace(Database database, Transaction transaction) =>
     ((BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead)).Cast<ObjectId>();
 
