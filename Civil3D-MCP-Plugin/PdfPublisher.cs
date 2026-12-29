@@ -371,7 +371,12 @@ internal static class PdfPublisher
     }
     else if (pdfPages.Count != sheets.Count)
     {
-      warnings.Add($"The PDF has {pdfPages.Count} page(s), not the {sheets.Count} sheet(s) asked for: open it and check which are missing (a layout made since the last save isn't in the saved file that was plotted).");
+      // AutoCAD leaves out a layout with no printer and paper in its Page Setup and says nothing (seen live 2026-12-29).
+      var noPaper = sheets.Where(sheet => string.IsNullOrWhiteSpace(sheet.Paper)).Select(sheet => $"'{sheet.Layout}' of {Path.GetFileName(sheet.Drawing)}").ToList();
+      warnings.Add($"The PDF has {pdfPages.Count} page(s), not the {sheets.Count} sheet(s) asked for. "
+        + (noPaper.Count > 0
+          ? $"No printer or paper is set in the Page Setup of layout {string.Join(", ", noPaper)}, and AutoCAD leaves such a layout out: set it there, save, and publish again."
+          : "Open it and check which are missing (a layout made since the last save isn't in the saved file that was plotted)."));
     }
     else
     {

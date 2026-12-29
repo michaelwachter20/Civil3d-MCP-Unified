@@ -31,9 +31,12 @@ internal static class ProfileMarks
   private static readonly RXClass[] OwnClasses = new[] { typeof(CogoPoint), typeof(FeatureLine), typeof(SurveyFigure) }.Select(RXObject.GetClass).ToArray();
 
   /// <summary>One view, and the part of the drawing its grid takes up.</summary>
-  private sealed record Frame(ProfileView View, Alignment Alignment, Box2 Grid)
+  private sealed record Frame(ProfileView View, Alignment Alignment, Box2 Grid, IReadOnlyList<Box2> AllGrids)
   {
     public Box2 Room => Grid.Grown((Grid.MaxY - Grid.MinY) * 0.1);
+
+    /// <summary>Whether a piece drawn there is this view's: in it or just outside, and no other view is nearer.</summary>
+    public bool Owns(Extents3d piece) => Flat(MarkPicker.Middle(piece)) is var spot && Room.Contains(spot) && SectionMath.IsNearest(spot, Grid, AllGrids);
   }
 
   /// <summary>
@@ -48,7 +51,8 @@ internal static class ProfileMarks
     using var rolledBack = document.TransactionManager.StartTransaction();
     LabelPieces.UnlockLayers(database, rolledBack);
     var style = AnyStyle(database, rolledBack);
-    var frames = views.Select(id => FrameOf(rolledBack, id)).ToList();
+    var grids = ProfileObjects.Views(database, rolledBack).Select(id => GridOf((ProfileView)rolledBack.GetObject(id, OpenMode.ForRead))).ToList();
+    var frames = views.Select(id => FrameOf(rolledBack, id, grids)).ToList();
     // A copy of the list: the labels made while looking are added to model space too.
     foreach (var id in ViewObjects.ModelSpace(database, rolledBack).ToList())
     {
@@ -143,7 +147,7 @@ internal static class ProfileMarks
       if (at is not { } place) continue;
       // It draws one block with a piece or more per view inside.
       drawn ??= Drawn(MarkPicker.Pieces(projection).SelectMany(piece => piece is BlockReference ? MarkPicker.Pieces(piece) : new List<Entity> { piece }));
-      yield return Mark(projection.ObjectId, source, frame, drawn.Where(piece => frame.Room.Contains(Flat(MarkPicker.Middle(piece.Box)))).ToList())
+      yield return Mark(projection.ObjectId, source, frame, drawn.Where(piece => frame.Owns(piece.Box)).ToList())
         ?? Expected(rolledBack, projection.ObjectId, source, frame, place);
     }
   }
@@ -154,7 +158,7 @@ internal static class ProfileMarks
     var drawn = Drawn(MarkPicker.Pieces(entity).Where(piece => piece is not Polyline3d));
     foreach (var frame in frames)
     {
-      var inside = drawn.Where(piece => frame.Room.Contains(Flat(MarkPicker.Middle(piece.Box)))).ToList();
+      var inside = drawn.Where(piece => frame.Owns(piece.Box)).ToList();
       if (entity is CogoPoint point)
       {
         // Its plan mark and label could be drawn there too; its mark in the view is at its station.
@@ -219,13 +223,15 @@ internal static class ProfileMarks
     return Math.Clamp(Math.Max(box.MaxPoint.X - box.MinPoint.X, box.MaxPoint.Y - box.MinPoint.Y) * 1.6, tall * 0.05, tall * 0.5);
   }
 
-  private static Frame FrameOf(Transaction transaction, ObjectId id)
+  private static Frame FrameOf(Transaction transaction, ObjectId id, IReadOnlyList<Box2> grids)
   {
     var view = (ProfileView)transaction.GetObject(id, OpenMode.ForRead);
-    // All four corners: a split view's ends are drawn at different heights.
-    var corners = new[] { view.StationStart, view.StationEnd }.SelectMany(station => new[] { view.ElevationMin, view.ElevationMax }.Select(elevation => Flat(At(view, station, elevation))));
-    return new Frame(view, (Alignment)transaction.GetObject(view.AlignmentId, OpenMode.ForRead), Box2.Of(corners));
+    return new Frame(view, (Alignment)transaction.GetObject(view.AlignmentId, OpenMode.ForRead), GridOf(view), grids);
   }
+
+  /// <summary>All four corners: a split view's ends are drawn at different heights.</summary>
+  private static Box2 GridOf(ProfileView view) =>
+    Box2.Of(new[] { view.StationStart, view.StationEnd }.SelectMany(station => new[] { view.ElevationMin, view.ElevationMax }.Select(elevation => Flat(At(view, station, elevation)))));
 
   private static Point3d At(ProfileView view, double station, double elevation)
   {

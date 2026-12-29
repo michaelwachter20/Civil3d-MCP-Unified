@@ -696,12 +696,14 @@ public static class PlanProductionCommands
     });
     // Published as publishSheetPdf does (AutoCAD's PUBLISH in the background, no write transaction).
     var pdf = await PdfPublisher.PublishAsync(wanted, outputPath, paperSize, plotStyleTable);
+    var exported = pdf.PdfPageCount ?? wanted.Count;
     return new Dictionary<string, object?>
     {
       ["sheetSetName"] = sheetSetPath,
       ["outputPath"] = outputPath,
-      ["sheetsExported"] = pdf.PdfPageCount ?? wanted.Count,
-      ["sheetsSkipped"] = sheetCount - wanted.Count,
+      ["sheetsExported"] = exported,
+      // Do-not-plot sheets and any AutoCAD left out: "3 exported, 0 skipped" of a set of 4 was wrong (seen live 2026-12-29).
+      ["sheetsSkipped"] = Math.Max(0, sheetCount - exported),
       ["layouts"] = wanted.Select(sheet => sheet.Item2).ToList(),
       ["drawings"] = wanted.Select(sheet => Path.GetFileName(sheet.Drawing)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
       ["pages"] = pdf.Pages,

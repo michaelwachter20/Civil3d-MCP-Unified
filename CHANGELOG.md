@@ -66,6 +66,10 @@ both parts.
 - **Scripts can no longer open the Duplicate Point Number window**, which held up everything until someone answered it.
   `CogoPoints.SetPointNumber` and `ImportPoints` are refused in a script: set the point's own `PointNumber` (a plain error
   when the number is taken) and bring files in with `civil3d_point import_file`.
+- **A save under a new name no longer warns about unsaved changes.** Civil 3D leaves its own mark on after one, though the
+  file has everything.
+- **A PDF that comes out short says why** when a layout has no printer or paper in its Page Setup: AutoCAD leaves it out
+  without a word.
 - **Adding points or a breakline no longer replaces the surface's own description.** A breakline's description goes on the
   breakline; added points have none in Civil 3D, and the answer says so.
 - **Four built-in skills that measure labels no longer leave hidden blocks in the drawing** (about four per label measured),

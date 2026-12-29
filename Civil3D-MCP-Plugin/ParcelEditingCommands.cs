@@ -373,7 +373,8 @@ public static class ParcelEditingCommands
   /// (required, square feet, also in a drawing in meters) within <c>tolerance</c> (square feet, default 1). The other lot
   /// gives or takes the difference. <c>lotLineHandle</c> says which line; without it the lot must have only one such line.
   /// The ends follow the lots' other lines (LotLineMath). There is no call for this in .NET or COM, but a lot line has
-  /// grips, and moving them resizes the lots and keeps their names (seen live 2026-12-29). Civil 3D's own area is checked,
+  /// grips, and moving them resizes the lots and keeps their names (seen live 2026-12-29). Lots made one at a time each have
+  /// their own copy of the line: the copies move together (left behind, one makes a sliver lot). Civil 3D's area is checked,
   /// and anything but the two lots changing as planned takes it all back. Returns both lots' areas before and after, in
   /// the drawing's square units, and how far the line moved.
   /// </summary>
@@ -399,7 +400,7 @@ public static class ParcelEditingCommands
 
       var lots = EnumerateParcelIds(site, transaction).ToDictionary(id => id, id => BoundaryPieces((Parcel)transaction.GetObject(id, OpenMode.ForRead)));
       var shared = SharedLines(database, transaction, lots, lot.ObjectId);
-      if (!string.IsNullOrEmpty(lineHandle)) shared = shared.Where(one => string.Equals(one.Line.Handle.ToString(), lineHandle, StringComparison.OrdinalIgnoreCase)).ToList();
+      if (!string.IsNullOrEmpty(lineHandle)) shared = shared.Where(one => one.Copies.Any(copy => string.Equals(copy.Handle.ToString(), lineHandle, StringComparison.OrdinalIgnoreCase))).ToList();
       string Named(ObjectId id) => ((Parcel)transaction.GetObject(id, OpenMode.ForRead)).Name;
       if (shared.Count == 0)
       {
@@ -411,17 +412,21 @@ public static class ParcelEditingCommands
       if (shared.Count > 1)
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{lot.Name}' has {shared.Count} lot lines that can slide. Ask the user which one, then send its lotLineHandle: "
-          + string.Join("; ", shared.Select(one => $"{one.Line.Handle} (shared with '{Named(one.Neighbor)}', {one.From.To(one.To):0.##} long)")) + ". Nothing was changed.");
+          + string.Join("; ", shared.Select(one => $"{one.Copies[0].Handle} (shared with '{Named(one.Neighbor)}', {one.From.To(one.To):0.##} long)")) + ". Nothing was changed.");
       }
 
-      var (line, neighborId, from, to) = shared[0];
+      var (copies, neighborId, from, to) = shared[0];
       var neighbor = (Parcel)transaction.GetObject(neighborId, OpenMode.ForRead);
       var (lotBefore, neighborBefore, count) = (lot.Area, neighbor.Area, lots.Count);
       var (lotName, neighborName, moved) = (lot.Name, neighbor.Name, 0.0);
       if (Math.Abs(target - lotBefore) > tolerance)
       {
-        CivilObjectUtils.RequireEditable(line, transaction);
-        line.UpgradeOpen();
+        foreach (var line in copies)
+        {
+          CivilObjectUtils.RequireEditable(line, transaction);
+          line.UpgradeOpen();
+        }
+
         // Planned from the lots' lines, then checked against Civil 3D's own area: curves need a second, tiny slide.
         for (var pass = 0; pass < 6 && Math.Abs(target - lot.Area) > Math.Min(tolerance, target * 1e-7); pass++)
         {
@@ -433,8 +438,12 @@ public static class ParcelEditingCommands
               $"'{lot.Name}' can't get to {targetSqFt:N0} sq ft by sliding this line: its ends run out of lot line to follow, or it meets another one.{most} Nothing was changed.");
           }
 
-          MoveEnd(line, from, slid.Start);
-          MoveEnd(line, to, slid.End);
+          foreach (var line in copies)
+          {
+            MoveEnd(line, from, slid.Start);
+            MoveEnd(line, to, slid.End);
+          }
+
           (from, to, moved) = (slid.Start, slid.End, moved + slid.Distance * Math.Sign(target - lotBefore));
           if (lot.IsErased || neighbor.IsErased) break;
         }
@@ -451,6 +460,11 @@ public static class ParcelEditingCommands
         PostCommitVerification.ExpectNumber<Parcel>(lot.ObjectId, $"area of '{lotName}'", target, parcel => parcel.Area, tolerance);
         PostCommitVerification.ExpectNumber<Parcel>(neighborId, $"area of '{neighborName}'", whole - target, parcel => parcel.Area, tolerance * 2);
       }
+      else
+      {
+        // So an undo of "the last change" doesn't count this one.
+        CivilExecution.MarkRunKeptNothing();
+      }
 
       return new Dictionary<string, object?>
       {
@@ -464,7 +478,7 @@ public static class ParcelEditingCommands
         ["neighbor"] = new Dictionary<string, object?> { ["name"] = neighborName, ["previousArea"] = neighborBefore, ["area"] = neighbor.Area },
         ["lotLine"] = new Dictionary<string, object?>
         {
-          ["handle"] = line.Handle.ToString(),
+          ["handle"] = copies[0].Handle.ToString(),
           ["moved"] = Math.Abs(moved),
           ["start"] = new Dictionary<string, object?> { ["x"] = from.X, ["y"] = from.Y },
           ["end"] = new Dictionary<string, object?> { ["x"] = to.X, ["y"] = to.Y },
@@ -477,11 +491,12 @@ public static class ParcelEditingCommands
   /// <summary>How close two lot corners must be to be the same one (drawing units).</summary>
   private const double SameSpot = 1e-4;
 
-  /// <summary>The straight lot lines that are the whole boundary between the lot and exactly one other, with that other.</summary>
-  private static List<(ParcelSegment Line, ObjectId Neighbor, LotLineMath.Spot From, LotLineMath.Spot To)> SharedLines(
+  /// <summary>The straight lot lines that are the whole boundary between the lot and exactly one other, with that other.
+  /// Lines lying on each other are one line with several copies.</summary>
+  private static List<(List<ParcelSegment> Copies, ObjectId Neighbor, LotLineMath.Spot From, LotLineMath.Spot To)> SharedLines(
     Database database, Transaction transaction, Dictionary<ObjectId, List<LotLineMath.Piece>> lots, ObjectId lot)
   {
-    var found = new List<(ParcelSegment, ObjectId, LotLineMath.Spot, LotLineMath.Spot)>();
+    var found = new List<(List<ParcelSegment> Copies, ObjectId Neighbor, LotLineMath.Spot From, LotLineMath.Spot To)>();
     var lineClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(ParcelSegment));
     foreach (ObjectId id in (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead))
     {
@@ -490,7 +505,10 @@ public static class ParcelEditingCommands
       if (BoundaryPieces(line) is not [{ IsStraight: true } only]) continue;
       if (!lots[lot].Any(piece => LotLineMath.IsLine(piece, only.Start, only.End, SameSpot))) continue;
       var others = lots.Where(other => other.Key != lot && other.Value.Any(piece => LotLineMath.IsLine(piece, only.Start, only.End, SameSpot))).ToList();
-      if (others.Count == 1) found.Add((line, others[0].Key, only.Start, only.End));
+      if (others.Count != 1) continue;
+      var same = found.FirstOrDefault(one => LotLineMath.IsLine(only, one.From, one.To, SameSpot));
+      if (same.Copies != null) same.Copies.Add(line);
+      else found.Add((new List<ParcelSegment> { line }, others[0].Key, only.Start, only.End));
     }
 
     return found;

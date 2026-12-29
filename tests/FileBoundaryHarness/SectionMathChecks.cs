@@ -27,6 +27,15 @@ internal static class SectionMathChecks
     foreach (var wanted in new[] { new P2(10, 4), new P2(30, 4), new P2(20, 0), new P2(20, 8), new P2(10, 0), new P2(30, 0), new P2(20, 4) })
       if (!spots.Any(spot => (spot - wanted).Length < 1e-9)) throw new InvalidOperationException($"The sweep misses {wanted}.");
     if (spots.Any(spot => !box.Grown(1e-9).Contains(spot))) throw new InvalidOperationException("The sweep leaves the box.");
+
+    // Two views stacked 3 apart: a mark between them is the nearer one's, one inside a view never the other's too.
+    var upper = new Box2(0, 53, 100, 103);
+    var lower = new Box2(0, 0, 100, 50);
+    var stacked = new[] { upper, lower };
+    foreach (var (spot, above, below) in new[] { (new P2(40, 52), true, false), (new P2(40, 51), false, true), (new P2(40, 48), false, true), (new P2(40, 54), true, false) })
+      if (SectionMath.IsNearest(spot, upper, stacked) != above || SectionMath.IsNearest(spot, lower, stacked) != below) throw new InvalidOperationException($"The mark at {spot} is taken for the wrong view.");
+    // A taller view beside it doesn't take a mark just above this one.
+    if (!SectionMath.IsNearest(new P2(99, 55), lower, new[] { lower, new Box2(101, 0, 200, 90) })) throw new InvalidOperationException("A view beside it took the mark.");
   }
 
   private static void Is(P2[] path, int center, P2 point, double distance, double offset, string what)

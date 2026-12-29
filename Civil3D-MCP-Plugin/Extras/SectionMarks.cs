@@ -55,7 +55,8 @@ internal static class SectionMarks
     if (sources.Count == 0 || views.Count == 0) return marks;
     using var rolledBack = document.TransactionManager.StartTransaction();
     LabelPieces.UnlockLayers(document.Database, rolledBack);
-    var frames = views.Select(id => (View: id, Frame: Frame((SectionView)rolledBack.GetObject(id, OpenMode.ForRead)))).ToList();
+    var frames = views.Select(id => (View: id, Grid: GridOf((SectionView)rolledBack.GetObject(id, OpenMode.ForRead)))).ToList();
+    var grids = SectionObjects.Views(document.Database, rolledBack).Select(id => GridOf((SectionView)rolledBack.GetObject(id, OpenMode.ForRead))).ToList();
     foreach (var source in sources)
     {
       if (HostApplicationServices.Current.UserBreak()) throw new OperationCanceledException();
@@ -65,9 +66,10 @@ internal static class SectionMarks
         {
           if (piece.Bounds is not { } box) continue;
           var middle = MarkPicker.Middle(box);
-          foreach (var (view, frame) in frames)
+          var spot = new P2(middle.X, middle.Y);
+          foreach (var (view, grid) in frames)
           {
-            if (!frame.Contains(new P2(middle.X, middle.Y)) || IsShown(document.Database, view, source) == false) continue;
+            if (!Near(grid).Contains(spot) || !SectionMath.IsNearest(spot, grid, grids) || IsShown(document.Database, view, source) == false) continue;
             var spots = new List<Point3d>();
             MarkPicker.AddSpots(piece, spots);
             marks.Add(new SectionMark(source, view, box, spots));
@@ -107,13 +109,14 @@ internal static class SectionMarks
   private static bool? Judge(SelectedObject one, HashSet<ObjectId> wanted) =>
     IsMark(one) ? wanted.Contains(one.ObjectId) : one.ObjectId.ObjectClass.IsDerivedFrom(ProjectionClass) ? false : null;
 
-  /// <summary>The part of the drawing a section view takes up, with some room above and below its grid.</summary>
-  private static Box2 Frame(SectionView view)
+  /// <summary>A section view's grid with some room above and below it.</summary>
+  private static Box2 Near(Box2 grid) => grid with { MinY = grid.MinY - (grid.MaxY - grid.MinY) * 0.1, MaxY = grid.MaxY + (grid.MaxY - grid.MinY) * 0.1 };
+
+  private static Box2 GridOf(SectionView view)
   {
     double left = 0, bottom = 0, right = 0, top = 0;
     view.FindXYAtOffsetAndElevation(view.OffsetLeft, view.ElevationMin, ref left, ref bottom);
     view.FindXYAtOffsetAndElevation(view.OffsetRight, view.ElevationMax, ref right, ref top);
-    var room = Math.Abs(top - bottom) * 0.1;
-    return Box2.Of(new[] { new P2(left - 1e-6, bottom - room), new P2(right + 1e-6, top + room) });
+    return Box2.Of(new[] { new P2(left - 1e-6, bottom), new P2(right + 1e-6, top) });
   }
 }

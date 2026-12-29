@@ -443,8 +443,10 @@ public static class DrawingCommands
       {
         checks.Add(VerificationCheck.Text("drawing still on its own file", ownFile, database.Filename));
       }
-      else
+      else if (SheetSetCom.SameFile(ownFile, targetPath))
       {
+        // Not after a save under a new name: Civil 3D leaves its unsaved mark on then, though the file has everything (seen
+        // live 2026-12-29).
         checks.Add(VerificationCheck.Fact("no unsaved changes after the save",
           !WriteSafety.HasUnsavedContent(), "Civil 3D still shows unsaved changes"));
       }
