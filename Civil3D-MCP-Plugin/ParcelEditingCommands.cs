@@ -3,7 +3,8 @@
 // thread, no undo step); editParcel and createSite (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step); createParcel (CivilExecution.WithDocumentLockAsync plus a COM undo mark: the .NET API can't create a
 // parcel, so parcel lines are added to the site through COM (LandCom) and the result is one undo step);
-// adjustParcelLotLine (WriteAsync: slides the line two lots share by its grips until a lot has the area; LotLineMath.cs).
+// adjustParcelLotLine (WriteAsync: slides or swings the line two lots share by its grips until a lot has the area;
+// LotLineMath.cs).
 // reportParcels' optional CSV goes through FileBoundary.WriteAllTextAtomic. Late-bound reads go through
 // CivilObjectUtils / Civil3DCompatibility.
 using System.Text.Json.Nodes;
@@ -371,13 +372,14 @@ public static class ParcelEditingCommands
   /// adjustParcelLotLine (changes the drawing, one undo step): slides the straight lot line that <c>parcelName</c> in
   /// <c>siteName</c> (both required) shares with one other lot, staying parallel, until the lot has <c>targetAreaSqFt</c>
   /// (required, square feet, also in a drawing in meters) within <c>tolerance</c> (square feet, default 1). The other lot
-  /// gives or takes the difference. <c>lotLineHandle</c> says which line; without it the lot must have only one such line.
+  /// gives or takes the difference. With <c>pivot</c> {x, y}, at or near one of the line's ends, the line swings around that
+  /// end instead. <c>lotLineHandle</c> says which line; without it the lot must have only one such line.
   /// The ends follow the lots' other lines (LotLineMath). There is no call for this in .NET or COM, but a lot line has
   /// grips, and moving them resizes the lots and keeps their names (seen live 2026-12-29). Lots made one at a time each have
   /// their own copy of the line: one stays (the one with labels) and slides, the others are deleted, and the answer says so
   /// (duplicateLinesRemoved). Civil 3D's area is checked,
   /// and anything but the two lots changing as planned takes it all back. Returns both lots' areas before and after, in
-  /// the drawing's square units, and how far the line moved.
+  /// the drawing's square units, and how far the line moved (degrees when it swung).
   /// </summary>
   public static Task<object?> AdjustParcelLotLineAsync(JsonObject? parameters)
   {
@@ -386,6 +388,8 @@ public static class ParcelEditingCommands
     var targetSqFt = PluginRuntime.GetRequiredDouble(parameters, "targetAreaSqFt");
     var lineHandle = PluginRuntime.GetOptionalString(parameters, "lotLineHandle")?.Trim();
     var toleranceSqFt = PluginRuntime.GetOptionalDouble(parameters, "tolerance") ?? 1.0;
+    LotLineMath.Spot? pivot = PluginRuntime.GetParameter(parameters, "pivot") is JsonObject at
+      ? new(PluginRuntime.GetRequiredDouble(at, "x"), PluginRuntime.GetRequiredDouble(at, "y")) : null;
     if (!(targetSqFt > 0) || !(toleranceSqFt > 0))
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "targetAreaSqFt and tolerance must be above 0.");
@@ -417,6 +421,19 @@ public static class ParcelEditingCommands
       }
 
       var (copies, neighborId, from, to) = shared[0];
+      if (pivot is { } around)
+      {
+        // The end meant has to be clearly the nearer one.
+        if (Math.Min(from.To(around), to.To(around)) > from.To(to) / 4)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+            $"pivot must be at one end of the lot line, {from.X:0.###},{from.Y:0.###} or {to.X:0.###},{to.Y:0.###}. Nothing was changed.");
+        }
+
+        // The end that stays put comes first.
+        if (to.To(around) < from.To(around)) (from, to) = (to, from);
+      }
+
       var neighbor = (Parcel)transaction.GetObject(neighborId, OpenMode.ForRead);
       var (lotBefore, neighborBefore, count) = (lot.Area, neighbor.Area, lots.Count);
       var (lotName, neighborName, moved, removed) = (lot.Name, neighbor.Name, 0.0, 0);
@@ -448,17 +465,19 @@ public static class ParcelEditingCommands
         // Planned from the lots' lines, then checked against Civil 3D's own area: curves need a second, tiny slide.
         for (var pass = 0; pass < 6 && Math.Abs(target - lot.Area) > Math.Min(tolerance, target * 1e-7); pass++)
         {
-          var slid = LotLineMath.Slide(BoundaryPieces(lot), BoundaryPieces(neighbor), from, to, target - lot.Area, SameSpot);
+          var slid = pivot == null
+            ? LotLineMath.Slide(BoundaryPieces(lot), BoundaryPieces(neighbor), from, to, target - lot.Area, SameSpot)
+            : LotLineMath.Swing(BoundaryPieces(lot), BoundaryPieces(neighbor), from, to, target - lot.Area, SameSpot);
           if (slid is not { Reached: true })
           {
             var most = slid == null ? null : $" The area it can reach that way is about {(lot.Area + Math.Sign(target - lot.Area) * slid.Gained) * sqFtPerUnit:N0} sq ft.";
             throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-              $"'{lot.Name}' can't get to {targetSqFt:N0} sq ft by sliding this line: its ends run out of lot line to follow, or it meets another one.{most} Nothing was changed.");
+              $"'{lot.Name}' can't get to {targetSqFt:N0} sq ft by {(pivot == null ? "sliding" : "swinging")} this line: its ends run out of lot line to follow, or it meets another one.{most} Nothing was changed.");
           }
 
           foreach (var line in copies)
           {
-            MoveEnd(line, from, slid.Start);
+            if (pivot == null) MoveEnd(line, from, slid.Start);
             MoveEnd(line, to, slid.End);
           }
 
@@ -472,7 +491,7 @@ public static class ParcelEditingCommands
             || Math.Abs(lot.Area - target) > tolerance || Math.Abs(lot.Area + neighbor.Area - whole) > Math.Max(tolerance, whole * 1e-6))
         {
           throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
-            $"Civil 3D didn't resize the two lots as planned, so the line was put back and nothing was changed. Use Parcel Layout Tools (Slide Line) for '{lotName}'.");
+            $"Civil 3D didn't resize the two lots as planned, so the line was put back and nothing was changed. Use Parcel Layout Tools ({(pivot == null ? "Slide Line" : "Swing Line")}) for '{lotName}'.");
         }
 
         PostCommitVerification.ExpectNumber<Parcel>(lot.ObjectId, $"area of '{lotName}'", target, parcel => parcel.Area, tolerance);
@@ -497,7 +516,8 @@ public static class ParcelEditingCommands
         ["lotLine"] = new Dictionary<string, object?>
         {
           ["handle"] = copies[0].Handle.ToString(),
-          ["moved"] = Math.Abs(moved),
+          ["moved"] = pivot == null ? Math.Abs(moved) : null,
+          ["swungDegrees"] = pivot == null ? null : Math.Abs(moved) * 180 / Math.PI,
           ["start"] = new Dictionary<string, object?> { ["x"] = from.X, ["y"] = from.Y },
           ["end"] = new Dictionary<string, object?> { ["x"] = to.X, ["y"] = to.Y },
         },

@@ -2,7 +2,7 @@
 // they need no AI connection and aren't MCP tools. As commands they already hold the drawing's lock and are one undo step
 // each, so they don't go through CivilExecution, whose host queue is for the AI's requests (MCPRUN does the same).
 // When the AI runs one (acad_command), no window pops up in front of the user: the results go to the command line.
-// The label commands are here; SectionCommands.cs, ProfileCommands.cs and DimensionCommands.cs have the rest.
+// The label commands are here; SectionCommands.cs, ProfileCommands.cs, DimensionCommands.cs and BoundaryCommands.cs have the rest.
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;

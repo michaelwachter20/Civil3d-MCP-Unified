@@ -280,13 +280,20 @@ const canonicalSurfaceInputShape = {
     "set_analysis",
     "volume_to_elevation",
     "definition_get",
+    "swap_edges",
+    "edit_boundary",
+    "update_boundaries",
   ]),
   name: z.string().optional(),
   elevation: z.number().optional().describe("volume_to_elevation: the flat elevation the surface is compared with"),
   inset: z.number().nonnegative().optional().describe("deviation_check with gridSpacing: how far inside both surfaces' extents the grid starts"),
   handles: z.array(z.string()).optional().describe("add_breaklines_from_objects: handles of polylines, 3D polylines, feature lines, lines, arcs; add_contours_from_objects: handles of contour polylines"),
   includeZero: z.boolean().optional().describe("add_contours_from_objects: also use objects at elevation 0 (left out by default: contours never given an elevation)"),
-  handle: z.string().optional().describe("add_boundary_from_object: handle of a closed polyline, 3D polyline or feature line"),
+  handle: z.string().optional().describe("add_boundary_from_object, edit_boundary (a new outline): handle of a closed polyline, 3D polyline or feature line"),
+  link: z.boolean().optional().describe("add_boundary_from_object: keep which object the boundary came from, so update_boundaries can update it after an edit"),
+  boundaryName: z.string().optional().describe("edit_boundary: the boundary's name, or its number in definition order; not needed when there is one"),
+  position: z.enum(["first", "last"]).optional().describe("edit_boundary: where in the definition; later operations win, so a hide boundary placed last also covers later edits"),
+  newName: z.string().optional().describe("edit_boundary: a new name for the boundary"),
   kind: z.string().optional().describe("add_breaklines_from_objects: standard | proximity | non_destructive; set_analysis: elevations | slopes"),
   midOrdinate: z.number().positive().optional(),
   maxDistance: z.number().nonnegative().optional(),
@@ -362,7 +369,7 @@ const SurfaceContoursFromObjectsArgsSchema = z.object({
   weedingAngle: z.number().nonnegative().optional(),
   includeZero: z.boolean().optional(),
 }).refine((value) => (value.maxDistance ?? 50) > (value.weedingDistance ?? 0), { message: "maxDistance must be greater than weedingDistance." });
-/** `add_boundary_from_object`: a closed drawing object (by handle) as a boundary; a copy of its shape, not linked. */
+/** `add_boundary_from_object`: a closed drawing object (by handle) as a boundary; `link` keeps which object, for `update_boundaries`. */
 const SurfaceBoundaryFromObjectArgsSchema = z.object({
   action: z.literal("add_boundary_from_object"),
   name: z.string().min(1),
@@ -370,6 +377,32 @@ const SurfaceBoundaryFromObjectArgsSchema = z.object({
   boundaryType: z.enum(["outer", "hide", "show", "data_clip"]).optional(),
   nonDestructive: z.boolean().optional(),
   midOrdinate: z.number().positive().optional(),
+  link: z.boolean().optional(),
+});
+
+/** `swap_edges`: swaps the triangle edges the `points` are on; all or nothing. */
+const SurfaceSwapEdgesArgsSchema = z.object({
+  action: z.literal("swap_edges"),
+  name: z.string().min(1),
+  points: z.array(Point2DSchema).min(1).max(500),
+});
+
+/** `edit_boundary`: a boundary's type, place, name or shape (`handle`: a new outline, which it is then linked to). */
+const SurfaceEditBoundaryArgsSchema = z.object({
+  action: z.literal("edit_boundary"),
+  name: z.string().min(1),
+  boundaryName: z.string().optional(),
+  boundaryType: z.enum(["outer", "hide", "show", "data_clip"]).optional(),
+  position: z.enum(["first", "last"]).optional(),
+  newName: z.string().min(1).optional(),
+  handle: z.string().regex(/^[0-9A-Fa-f]{1,16}$/).optional(),
+}).refine((value) => value.boundaryType !== undefined || value.position !== undefined || value.newName !== undefined || value.handle !== undefined,
+  { message: "Say what to change: boundaryType, position, newName or handle." });
+
+/** `update_boundaries`: reads the outlines of linked boundaries again (one surface, or all). */
+const SurfaceUpdateBoundariesArgsSchema = z.object({
+  action: z.literal("update_boundaries"),
+  name: z.string().min(1).optional(),
 });
 
 /** `paste`: pastes `pasteSurface` into TIN surface `name`; refuses itself, volume surfaces and loops. */
@@ -1029,6 +1062,51 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("surfaceAddBoundaryFromObject", { ...args }),
       ),
     },
+    // Civil 3D swaps only an edge object, and can't change a boundary: SurfaceEditCommands.cs finds the edge, and adds a
+    // changed boundary again in the old one's place.
+    swap_edges: {
+      action: "swap_edges",
+      inputSchema: SurfaceSwapEdgesArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceSwapEdges"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceSwapEdges", { name: args.name, points: args.points }),
+      ),
+    },
+    edit_boundary: {
+      action: "edit_boundary",
+      inputSchema: SurfaceEditBoundaryArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceEditBoundary"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceEditBoundary", {
+          name: args.name,
+          boundary: args.boundaryName,
+          boundaryType: args.boundaryType,
+          position: args.position,
+          newName: args.newName,
+          handle: args.handle,
+        }),
+      ),
+    },
+    update_boundaries: {
+      action: "update_boundaries",
+      inputSchema: SurfaceUpdateBoundariesArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceUpdateBoundaries"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceUpdateBoundaries", { name: args.name }),
+      ),
+    },
     paste: {
       action: "paste",
       inputSchema: SurfacePasteArgsSchema,
@@ -1257,7 +1335,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. swap_edges swaps the triangle edges that points are on (each point on its edge; all or nothing). edit_boundary changes a boundary's type, position, name or shape in place. add_boundary_from_object with link=true remembers the outline, and update_boundaries reads linked outlines again after they are edited. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "volume_to_elevation",
@@ -1266,6 +1344,9 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "add_breaklines_from_objects",
         "add_contours_from_objects",
         "add_boundary_from_object",
+        "swap_edges",
+        "edit_boundary",
+        "update_boundaries",
         "paste",
         "set_analysis",
         "list",

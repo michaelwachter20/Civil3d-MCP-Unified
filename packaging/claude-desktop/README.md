@@ -15,13 +15,15 @@ be open with `Civil3DMcpPlugin.dll` loaded separately:
 
 The extension finds the running Civil 3D by itself; there is no port to enter.
 
-## Local Autodesk help
+## Autodesk help
 
-The extension auto-discovers Autodesk Civil 3D Offline Help under Program Files.
-The `civil3d_help` tool searches those local files and can return the matching
+The `civil3d_help` tool searches Autodesk's public online help first (turn off **Search
+Autodesk's online help** to keep every search on this computer) and, when that can't
+answer, Autodesk Civil 3D Offline Help, which the extension finds under Program Files.
+From the installed help it can return the matching
 screenshots, diagrams, and Autodesk tutorial videos with each topic. Video-aware
-clients receive a player and all clients receive a direct MP4 fallback. Topic and
-image search works even when Civil 3D is not open or the machine is offline;
+clients receive a player and all clients receive a direct MP4 fallback. The
+installed help works even when Civil 3D is not open or the machine is offline;
 video playback requires internet access. If help is stored elsewhere, set the
 optional **Civil 3D offline help folder** setting to its `Help` directory.
 

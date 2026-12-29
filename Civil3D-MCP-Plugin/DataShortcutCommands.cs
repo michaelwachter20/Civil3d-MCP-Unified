@@ -26,8 +26,8 @@ namespace Civil3DMcpPlugin;
 /// Plugin methods behind civil3d_project (data shortcuts; src/tools/domains/projectDomain.ts) and the data shortcut
 /// workflows. Publishing and referencing go through Civil 3D's DataShortcutManager, so they finish here with no window:
 /// a drawing's objects are selected and saved into the current project, and a published item becomes a reference with
-/// CreateReference. Sync runs the SynchronizeReferences command and waits for it. Promote answers "manual_step_required" (or
-/// "unsupported" for corridors) with what the user must do in Toolspace; pass that on instead of reporting it as done.
+/// CreateReference. Sync runs the SynchronizeReferences command and waits for it. Promote runs PromoteReference for one object
+/// and checks it ("unsupported" for corridors, which Civil 3D can't promote).
 /// </summary>
 public static class DataShortcutCommands
 {
@@ -748,10 +748,14 @@ public static class DataShortcutCommands
     });
   }
 
-  /// <summary>Civil 3D has no call for this: corridors can't be promoted at all, and other types answer
-  /// "manual_step_required" (promote from Toolspace). promoteDataShortcut reads <c>shortcutName</c>,
-  /// <c>shortcutType</c> (required) and <c>newName</c>, and never touches the drawing.</summary>
-  public static Task<object?> PromoteDataShortcutAsync(JsonObject? parameters)
+  /// <summary>
+  /// Makes a data reference in this drawing its own object, no longer updated from its source. promoteDataShortcut reads
+  /// <c>shortcutName</c>, <c>shortcutType</c> (required) and <c>newName</c> (given once it is promoted). There is no .NET call,
+  /// so Civil 3D's PromoteReference command runs with the object as its answer (it opens no window) and the result is read
+  /// again. Corridors answer "unsupported": Civil 3D can't promote them. CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.INVALID_INPUT for an
+  /// object that isn't a reference or a taken <c>newName</c>, CIVIL3D.COMMAND_FAILED when it is still a reference afterwards.
+  /// </summary>
+  public static async Task<object?> PromoteDataShortcutAsync(JsonObject? parameters)
   {
     var shortcutName = PluginRuntime.GetRequiredString(parameters, "shortcutName");
     var shortcutType = PluginRuntime.GetRequiredString(parameters, "shortcutType");
@@ -759,7 +763,7 @@ public static class DataShortcutCommands
 
     if (shortcutType.Equals("corridor", StringComparison.OrdinalIgnoreCase))
     {
-      return Task.FromResult<object?>(new Dictionary<string, object?>
+      return new Dictionary<string, object?>
       {
         ["shortcutName"] = shortcutName,
         ["shortcutType"] = shortcutType,
@@ -769,22 +773,73 @@ public static class DataShortcutCommands
         {
           "Corridor references cannot be promoted in Civil 3D.",
         },
+      };
+    }
+
+    var reference = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
+    {
+      var found = ShortcutObjects(civilDoc, transaction, shortcutType).ToList();
+      var named = found.Where(one => string.Equals(one.Name, shortcutName, StringComparison.OrdinalIgnoreCase)).ToList();
+      if (named.Count == 0) throw LookupUtils.NotFound(shortcutType, shortcutName, found.Where(one => one.IsReferenceObject).Select(one => one.Name).ToList());
+      var references = named.Where(one => one.IsReferenceObject).ToList();
+      if (references.Count == 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{shortcutName}' isn't a data reference: it is this drawing's own {shortcutType} already.");
+      if (references.Count > 1) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{references.Count} references are named '{shortcutName}': promote the right one in Toolspace.");
+      if (newName is not null && found.Any(one => one.ObjectId != references[0].ObjectId && string.Equals(one.Name, newName, StringComparison.OrdinalIgnoreCase)))
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Another {shortcutType} is already named '{newName}'. Nothing was promoted.");
+      return references[0].ObjectId;
+    });
+
+    AiPermissions.RequireDrawingWrite();
+    await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
+    {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
+      var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
+      try { await doc.Editor.CommandAsync("_AeccPromoteReference", reference, ""); } // the Enter ends its selection
+      catch (Exception exception) { throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D couldn't promote '{shortcutName}': {exception.Message}"); }
+      return null;
+    });
+
+    // The command says nothing when it does nothing, so the object itself says whether it is the drawing's own now.
+    var handle = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
+      ShortcutObjects(civilDoc, transaction, shortcutType).FirstOrDefault(one => !one.IsReferenceObject
+        && (one.ObjectId == reference || string.Equals(one.Name, shortcutName, StringComparison.OrdinalIgnoreCase)))?.Handle.ToString())
+      ?? throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D left '{shortcutName}' a reference. Nothing was changed: promote it in Toolspace (right-click, Promote).");
+    if (newName is not null)
+    {
+      await CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+      {
+        var promoted = (Autodesk.Civil.DatabaseServices.Entity)transaction.GetObject(
+          ShortcutObjects(civilDoc, transaction, shortcutType).First(one => one.Handle.ToString() == handle).ObjectId, OpenMode.ForWrite);
+        promoted.Name = newName;
+        return null;
       });
     }
 
-    return Task.FromResult<object?>(new Dictionary<string, object?>
+    return new Dictionary<string, object?>
     {
       ["shortcutName"] = shortcutName,
       ["shortcutType"] = shortcutType,
       ["newName"] = newName,
-      ["status"] = "manual_step_required",
-      ["dialogRequired"] = true,
-      ["notes"] = new List<string>
-      {
-        "Promotion currently requires selecting the reference in Toolspace and using Promote.",
-        "The native plugin reports the request and current limits rather than pretending promotion was completed automatically.",
-      },
-    });
+      ["handle"] = handle,
+      ["status"] = "promoted",
+      ["notes"] = new List<string> { "It is this drawing's own object now: changes in its source drawing no longer reach it." },
+    };
+  }
+
+  /// <summary>The drawing's objects of one data shortcut type, references and its own alike.</summary>
+  private static IEnumerable<Autodesk.Civil.DatabaseServices.Entity> ShortcutObjects(CivilDocument civilDoc, Transaction transaction, string type)
+  {
+    IEnumerable<ObjectId> ids = type.ToLowerInvariant() switch
+    {
+      "surface" => civilDoc.GetSurfaceIds().Cast<ObjectId>(),
+      "alignment" => civilDoc.GetAlignmentIds().Cast<ObjectId>(),
+      "profile" => civilDoc.GetAlignmentIds().Cast<ObjectId>()
+        .SelectMany(id => CivilObjectUtils.GetRequiredObject<Alignment>(transaction, id, OpenMode.ForRead).GetProfileIds().Cast<ObjectId>()),
+      "pipe_network" => civilDoc.GetPipeNetworkIds().Cast<ObjectId>(),
+      "pressure_network" => PressureNetworkCommands.GetPressureNetworkIds(civilDoc),
+      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{type}' references can't be promoted from here."),
+    };
+    return ids.Select(id => transaction.GetObject(id, OpenMode.ForRead)).OfType<Autodesk.Civil.DatabaseServices.Entity>();
   }
 
   /// <summary>

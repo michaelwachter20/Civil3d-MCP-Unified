@@ -7,10 +7,10 @@ import type { ToolCatalogEntry } from "./toolMetadata.js";
 export const HELP_TOOL_CATALOG_ENTRY: ToolCatalogEntry = {
   toolName: "civil3d_help",
   displayName: "Civil 3D Help",
-  description: "Search installed Autodesk Civil 3D offline help and retrieve cited topics with renderable images, or search Autodesk's online help and support articles.",
+  description: "Search Autodesk's online help and support articles (the default; the installed help answers when they can't), or search the installed Civil 3D offline help and retrieve cited topics with renderable images.",
   domain: "help",
   capabilities: ["query"],
-  operations: ["search", "search_online", "search_videos", "get_topic", "status", "reindex"],
+  operations: ["search", "search_online", "search_installed", "search_videos", "get_topic", "status", "reindex"],
   requiresActiveDrawing: false,
   safeForRetry: true,
   status: "implemented",

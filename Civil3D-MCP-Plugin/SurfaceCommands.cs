@@ -1162,7 +1162,7 @@ public static class SurfaceCommands
   /// <summary>
   /// getSurfaceDefinition (read-only): what surface <c>name</c> is built from, in the order Civil 3D applies it (its
   /// Definition tab): each operation's type, whether it is on, and what it names (point group, breakline type and count,
-  /// boundary name and type, file, drawing-object type); a run of edge swaps or other edits is counted as one entry.
+  /// boundary name and type and the outline it is linked to, file, drawing-object type); a run of edge swaps or other edits is counted as one entry.
   /// Idea from antonhofstader/Civil3D-mcp-python-COM (MIT), written for this plugin; the go-by conversion skill reads the
   /// same list. A grid or volume surface (no TIN operations) says so. CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
@@ -1183,6 +1183,7 @@ public static class SurfaceCommands
       }
 
       var operations = new List<Dictionary<string, object?>>();
+      var linked = Extras.SurfaceBoundaries.Of(tin, transaction).Where(one => !one.LinkedTo.IsNull).ToDictionary(one => one.Operation.Guid, one => one.LinkedTo);
       for (var index = 0; index < tin.Operations.Count; index++)
       {
         var operation = tin.Operations[index];
@@ -1202,6 +1203,7 @@ public static class SurfaceCommands
             entry["boundaryName"] = boundary.Name;
             entry["boundaryType"] = boundary.BoundaryType.ToString();
             entry["count"] = boundary.Count;
+            if (linked.TryGetValue(boundary.Guid, out var outline)) entry["linkedTo"] = outline.IsErased ? "an outline that was deleted" : outline.Handle.ToString();
             break;
           case SurfaceOperationAddPointFile pointFile:
             entry["file"] = pointFile.PointFileName;

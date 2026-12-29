@@ -1,8 +1,8 @@
 /**
- * Autodesk's online help for `civil3d_help action=search_online`: one search on Autodesk's own public "Product Help"
+ * Autodesk's online help for `civil3d_help` (`search`, the default, and `search_online`): one search on Autodesk's own public "Product Help"
  * MCP server, which has the support articles (known problems, error messages) that the installed Offline Help lacks.
  *
- * This is the only code of the MCP server that calls the internet, and only for that action. The server is
+ * This is the only code of the MCP server that calls the internet, and only for those actions. The server is
  * Autodesk's, public, read-only and without sign-in; it gets the search words, the language, the product and the
  * release, nothing about the drawing or the user. Queries that name a job, a file or a folder are refused before
  * anything is sent. CIVIL3D_ONLINE_HELP=false turns it off. Uses the MCP SDK's own client, loaded on first use.
@@ -86,7 +86,7 @@ export async function searchOnlineHelp(
   openTransport?: () => Transport,
 ): Promise<OnlineHelpAnswer> {
   if (process.env.CIVIL3D_ONLINE_HELP?.trim().toLowerCase() === "false") {
-    throw helpError("CIVIL3D.CONFLICT", "Online help is turned off on this computer (CIVIL3D_ONLINE_HELP=false). Use action=search, which reads the installed help.");
+    throw helpError("CIVIL3D.CONFLICT", "Online help is turned off on this computer (CIVIL3D_ONLINE_HELP=false). Use action=search_installed, which reads the installed help.");
   }
 
   const words = query.trim();
@@ -145,11 +145,11 @@ export async function searchOnlineHelp(
     void connection.then((client) => client.close()).catch(() => undefined);
     if (code === 429) {
       throw helpError("CIVIL3D.ONLINE_HELP_UNAVAILABLE",
-        "Autodesk's online help is refusing searches for now: it allows only so many a minute. Don't repeat this at once; wait a minute, or use action=search, which reads the installed help.");
+        "Autodesk's online help is refusing searches for now: it allows only so many a minute. Don't repeat this at once; wait a minute, or use action=search_installed, which reads the installed help.");
     }
 
     throw helpError("CIVIL3D.ONLINE_HELP_UNAVAILABLE",
-      `Autodesk's online help gave no usable answer (${reasonOf(error)}). It needs internet access to developer.api.autodesk.com. action=search reads the installed help without it.`);
+      `Autodesk's online help gave no usable answer (${reasonOf(error)}). It needs internet access to developer.api.autodesk.com. action=search_installed reads the installed help without it.`);
   }
 }
 

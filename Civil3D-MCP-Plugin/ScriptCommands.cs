@@ -225,6 +225,10 @@ public static class ScriptCommands
       // What the command changes among the system variables (SystemVariableWatch); the dialog switches go back when it
       // fails or is left waiting (the ed-fos/autocad-mcp review: a SAVEAS that stopped early left FILEDIA at 0).
       var watch = SystemVariableWatch.Take();
+      // AutoCAD only prints "Unknown command" and goes on to run each answer as a command, which read as success.
+      var unknown = new List<string>();
+      void NoteUnknown(object? sender, Autodesk.AutoCAD.ApplicationServices.UnknownCommandEventArgs e) => unknown.Add(e.GlobalCommandName);
+      document.UnknownCommand += NoteUnknown;
       Extras.ExtrasCommands.WithoutWindows = true; // the user's own tools don't pop up a window for the AI
       try
       {
@@ -241,7 +245,13 @@ public static class ScriptCommands
       finally
       {
         Extras.ExtrasCommands.WithoutWindows = false;
+        document.UnknownCommand -= NoteUnknown;
         presser?.Dispose();
+      }
+
+      if (unknown.Any(name => string.Equals(name.TrimStart('_', '.', '-', '+'), normalized, StringComparison.OrdinalIgnoreCase)))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D has no command '{commandName}' (Unknown command), so nothing ran. Look up its name with civil3d_help action=search.");
       }
 
       // CommandAsync returns once it has used up the answers, even when the command is still waiting at a prompt
@@ -272,6 +282,7 @@ public static class ScriptCommands
           "(for example a pick only they can make) or press Esc; then, if needed, run it again with every answer, ending with \"\" " +
           "for Enter. Until it ends, other requests wait (CIVIL3D.HOST_BUSY) and C# runs would cancel it.";
       }
+      if (unknown.Count > 0) answer["unknownCommands"] = unknown.Distinct().ToList(); // answers left over and run as commands
       if (watch.Changed() is { } changedVariables) answer["systemVariablesChanged"] = changedVariables;
       if (dialog is { } asked && presser != null)
       {

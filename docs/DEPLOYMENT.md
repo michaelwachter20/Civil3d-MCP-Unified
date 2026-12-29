@@ -272,7 +272,7 @@ reference, split into MCP-server and plugin variables, is the README's
 | `CIVIL3D_HELP_CACHE_ROOT` | Local AppData | Generated offline-help index directory |
 | `CIVIL3D_ENABLE_HELP_REINDEX` | `false` | Allow the `civil3d_help` explicit `reindex` action |
 | `CIVIL3D_HELP_MAX_IMAGE_BYTES` | `6291456` | Maximum inline help-image bytes per topic response |
-| `CIVIL3D_ONLINE_HELP` | on | `false` turns off `civil3d_help` `search_online`, the server's only internet call (HTTPS to `developer.api.autodesk.com`) |
+| `CIVIL3D_ONLINE_HELP` | on | `false` turns off the online half of `civil3d_help` (`search`, `search_online`), the server's only internet call (HTTPS to `developer.api.autodesk.com`) |
 | `CIVIL3D_VIDEO_CATALOG` | Bundled 2027 catalog | Optional refreshed Autodesk video-catalog JSON path |
 | `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge; the `MCP_HTTP_*` settings below apply only then |
 | `MCP_HTTP_PORT` | `3000` | HTTP bridge port for local HTTP clients |

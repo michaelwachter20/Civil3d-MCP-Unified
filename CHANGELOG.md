@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+**New**
+
+- **Swap surface edges by pointing at them.** `civil3d_surface` `swap_edges` takes a spot on each edge. Every swap is planned
+  first; when one can't be done (the surface's border, two triangles that bend inward, a breakline) nothing changes and the
+  answer says which and why.
+- **Change a surface boundary in place** (Civil 3D Extras, Surfaces panel: **Change Boundary**; `edit_boundary`): its type,
+  its place in the surface's definition, its name or its shape. Civil 3D lets nothing but the name be changed, so it is
+  added again and put back where it was.
+- **Boundaries linked to their outline** (**Link Boundary** and **Update Boundaries**; `add_boundary_from_object` with
+  `link`, `update_boundaries`). After you edit the polylines, one click updates the boundaries and rebuilds those
+  surfaces: Civil 3D neither rebuilds the surface by itself nor marks it out of date.
+- **Swing a lot line to an area.** `civil3d_parcel` `lot_line_adjust` with `pivot` turns the shared line around one end.
+- **Surfaces and pipe networks to LandXML**, without Civil 3D's window: `civil3d_alignment` `export_landxml` with
+  `surfaceNames` and `pipeNetworkNames`. The file is read back and compared with the drawing. LandXML's units now name
+  everything its rules ask for.
+- **Merge pressure networks.** `civil3d_pipe` `connect_pressure_networks` moves one network's parts into another in one undo
+  step. Civil 3D only does this through its own command, so the plugin runs that, answers its two windows without showing
+  them and checks every part afterwards.
+- **Promote a data reference.** `civil3d_project` `data_shortcut_promote` now makes a reference the drawing's own object
+  (before, it only said how to do it by hand). Corridors can't be promoted in Civil 3D.
+- **Storm Sewers export.** `civil3d_pipe` `export_storm_sewers` writes gravity networks to an .stm file at the path you name.
+
+**Fixed**
+
+- **An AutoCAD command that doesn't exist is no longer a success.** `acad_command` now fails with "Unknown command", and says
+  when leftover answers were run as commands.
+
+**Changed**
+
+- **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
+  when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
+  **Search Autodesk's online help** is off.
+
 ## v3.5.0 — 2026-12-29
 
 Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`

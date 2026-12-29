@@ -23,6 +23,9 @@ internal enum ExtrasIcon
   ProfileLabels,
   Attach,
   Unattached,
+  BoundaryLink,
+  BoundaryUpdate,
+  BoundaryEdit,
 }
 
 internal static class ExtrasCatalog
@@ -83,6 +86,18 @@ internal static class ExtrasCatalog
       "Finds and selects the dimensions on this tab that aren't attached to anything, so they would stay behind when the drawing " +
       "changes. Changes nothing.",
       ExtrasIcon.Unattached),
+    new ExtrasTool("Surfaces", "Link\nBoundary", "C3DBOUNDARYLINK",
+      "Makes a closed polyline or feature line a surface's boundary and remembers which one it was, so Update Boundaries can " +
+      "read it again later. A boundary already made from that outline is linked as it is.",
+      ExtrasIcon.BoundaryLink),
+    new ExtrasTool("Surfaces", "Update\nBoundaries", "C3DBOUNDARYUPDATE",
+      "Reads the linked outlines again and gives each boundary its outline's new shape, in the same place in the surface's " +
+      "definition, and rebuilds those surfaces. Civil 3D doesn't rebuild a surface by itself when an outline changes.",
+      ExtrasIcon.BoundaryUpdate),
+    new ExtrasTool("Surfaces", "Change\nBoundary", "C3DBOUNDARYEDIT",
+      "Changes a boundary to outer, hide, show or data clip, or moves it first or last in the surface's definition. A hide " +
+      "boundary that is last also covers edits made after it.",
+      ExtrasIcon.BoundaryEdit),
     new ExtrasTool("About", "What's\nin Here", "C3DEXTRAS",
       "This list.",
       ExtrasIcon.List),

@@ -200,8 +200,10 @@ public static class SurfaceDataCommands
   /// surfaceAddBoundaryFromObject: adds the closed drawing object <c>handle</c> (closed polyline, 3D polyline or
   /// feature line) as a boundary of surface <c>name</c>: <c>boundaryType</c> outer (default), hide, show or data_clip;
   /// <c>nonDestructive</c> (default true) cuts triangles at the boundary instead of dropping whole ones. Rebuilds the
-  /// surface. The boundary is a copy of the object's shape now (not linked: re-add it after editing the object). An
-  /// open object is refused (CIVIL3D.INVALID_INPUT): Civil 3D would close it with a straight line.
+  /// surface. Civil 3D reads the object again whenever the surface is rebuilt, but doesn't rebuild it when the object
+  /// changes. With <c>link</c> the drawing also keeps which object it was, so surfaceUpdateBoundaries (or the user's
+  /// C3DBOUNDARYUPDATE) finds and updates it after an edit; a boundary of exactly this
+  /// shape that is already there is then linked instead of a second one added. An open object is refused (CIVIL3D.INVALID_INPUT): Civil 3D would close it with a straight line.
   /// </summary>
   public static Task<object?> SurfaceAddBoundaryFromObjectAsync(JsonObject? parameters)
   {
@@ -210,14 +212,8 @@ public static class SurfaceDataCommands
     var boundaryType = (PluginRuntime.GetOptionalString(parameters, "boundaryType") ?? "outer").ToLowerInvariant();
     var nonDestructive = PluginRuntime.GetOptionalBool(parameters, "nonDestructive") ?? true;
     var midOrdinate = PluginRuntime.GetOptionalDouble(parameters, "midOrdinate") ?? 0.1;
-    var type = boundaryType switch
-    {
-      "outer" => SurfaceBoundaryType.Outer,
-      "hide" => SurfaceBoundaryType.Hide,
-      "show" => SurfaceBoundaryType.Show,
-      "data_clip" => SurfaceBoundaryType.DataClip,
-      _ => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "boundaryType must be outer, hide, show or data_clip."),
-    };
+    var link = PluginRuntime.GetOptionalBool(parameters, "link") ?? false;
+    var type = SurfaceEditCommands.BoundaryType(boundaryType);
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -232,6 +228,30 @@ public static class SurfaceDataCommands
           $"Object '{handle}' is open: a boundary must be a closed outline (Civil 3D would close it with a straight line). Close it first.");
       }
 
+      if (link)
+      {
+        var tin = surface as TinSurface ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{surface.Name}' isn't a TIN surface, so its boundary can't be linked.");
+        Dictionary<string, object?>? answer = null;
+        SurfaceEditCommands.Refusals(() =>
+        {
+          var (boundary, existed) = Extras.SurfaceBoundaries.AddLinked(tin, transaction, id, type, nonDestructive, midOrdinate);
+          tin.Rebuild(); // also for one that was there: its outline may have been changed since
+          var linkedCount = tin.BoundariesDefinition.Count;
+          PostCommitVerification.ExpectNumber<CivilSurface>(tin.ObjectId, "boundary operations", linkedCount, s => s.BoundariesDefinition.Count, 0);
+          answer = new Dictionary<string, object?>
+          {
+            ["surfaceName"] = tin.Name,
+            ["boundaryType"] = Extras.SurfaceBoundaries.NameOf(boundary.BoundaryType),
+            ["nonDestructive"] = boundary.IsTrimmed,
+            ["boundaries"] = linkedCount,
+            ["linkedTo"] = handle,
+            ["note"] = (existed ? "The surface already had a boundary of this shape, so that one was linked and kept its type. " : string.Empty)
+              + "After the outline is edited, use update_boundaries (or the user's Update Boundaries button): the surface doesn't rebuild by itself.",
+          };
+        });
+        return answer;
+      }
+
       var before = surface.BoundariesDefinition.Count;
       surface.BoundariesDefinition.AddBoundaries(new ObjectIdCollection(new[] { id }), midOrdinate, type, nonDestructive);
       surface.Rebuild();
@@ -242,7 +262,7 @@ public static class SurfaceDataCommands
         ["boundaryType"] = boundaryType,
         ["nonDestructive"] = nonDestructive,
         ["boundaries"] = before + 1,
-        ["note"] = "The boundary copies the outline as it is now; it is not linked to the object, so re-add it after editing the outline.",
+        ["note"] = "The surface doesn't rebuild by itself when the outline is edited; with link=true, update_boundaries finds the boundary and updates it.",
       };
     });
   }

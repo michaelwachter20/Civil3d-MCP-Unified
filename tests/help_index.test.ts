@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { discoverOfflineHelpInstallations } from "../src/help/helpDiscovery.js";
 import { Civil3DHelpManager } from "../src/help/helpIndex.js";
 import { extractWrappedTopicHtml, inferFeatureArea, parseHelpTopic } from "../src/help/helpParser.js";
+import type { OnlineHelpAnswer, OnlineHelpQuery } from "../src/help/onlineHelp.js";
 import { AutodeskVideoCatalog } from "../src/help/videoCatalog.js";
 import { registerHelpResources, registerHelpTool } from "../src/tools/helpTool.js";
 
@@ -89,7 +90,7 @@ describe("Civil 3D offline help", () => {
       await client.connect(clientTransport);
       const search = await client.callTool({
         name: "civil3d_help",
-        arguments: { action: "search", query: "how do I optimize a grading surface?", version: "2026" },
+        arguments: { action: "search_installed", query: "how do I optimize a grading surface?", version: "2026" },
       });
       const searchPayload = JSON.parse((search.content[0] as { text: string }).text);
       expect(searchPayload.results[0]).toMatchObject({
@@ -116,6 +117,56 @@ describe("Civil 3D offline help", () => {
       const topicUri = `civil3d://help/topics/2026/${topicId}`;
       const topicResource = await client.readResource({ uri: topicUri });
       expect((topicResource.contents[0] as { text?: string }).text).toContain("## Recommended Steps");
+    } finally {
+      await client.close();
+      await server.close();
+      fs.rmSync(fixture.tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("search asks the online help first, and the installed help when that can't answer, saying why", async () => {
+    const fixture = createHelpFixture();
+    const manager = new Civil3DHelpManager({
+      installations: [{ root: fixture.helpRoot, version: "2026", language: "English", displayName: "Fixture help", configured: true }],
+      cacheRoot: path.join(fixture.tempRoot, "cache"),
+    });
+    const server = new McpServer({ name: "help-fixture", version: "test" });
+    const client = new Client({ name: "help-client", version: "test" });
+    const asked: OnlineHelpQuery[] = [];
+    let online: () => OnlineHelpAnswer["results"] = () => [{ title: "Online hit", url: "https://help.autodesk.com/x", kind: "support article", text: "x", cut: false }];
+    registerHelpTool(server, manager, new AutodeskVideoCatalog([]), async (query) => {
+      asked.push(query);
+      return { query: query.query, source: "Autodesk Product Help (online)", product: "civil3d", version: "2026", results: online(), note: "" };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const search = async (args: Record<string, unknown> = {}) => {
+      const answer = await client.callTool({ name: "civil3d_help", arguments: { action: "search", query: "optimize a grading surface", version: "2026", ...args } });
+      return JSON.parse((answer.content[0] as { text: string }).text);
+    };
+
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      expect(await search()).toMatchObject({ source: "Autodesk Product Help (online)", results: [{ title: "Online hit" }], videos: [] });
+      expect(asked).toMatchObject([{ query: "optimize a grading surface", version: "2026", limit: 5 }]);
+
+      const installed = { source: "Autodesk Offline Help (installed)", results: [{ title: "Grading Optimization Workflow" }] };
+      online = () => { throw new Error("no internet"); };
+      expect(await search()).toMatchObject({ ...installed, note: expect.stringContaining("no internet") });
+      online = () => [];
+      expect(await search()).toMatchObject({ ...installed, note: expect.stringContaining("found nothing") });
+
+      // A filter only the installed help has, and search_installed, never go online.
+      const before = asked.length;
+      expect(await search({ featureArea: "Grading" })).toMatchObject(installed);
+      expect(await search({ action: "search_installed" })).toMatchObject(installed);
+      expect(asked).toHaveLength(before);
+
+      // Neither can answer: the online reason leads.
+      online = () => { throw new Error("no internet"); };
+      const neither = await client.callTool({ name: "civil3d_help", arguments: { action: "search", query: "x", version: "2019" } });
+      expect(neither.isError).toBe(true);
+      expect((neither.content[0] as { text: string }).text).toMatch(/^no internet\. The installed help couldn't be searched either: /);
     } finally {
       await client.close();
       await server.close();

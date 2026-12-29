@@ -138,7 +138,7 @@ const DataShortcutCreateReferenceArgsSchema = z.object({
 export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
   domain: "project",
   // Action -> plugin method: data_shortcut_list (listDataShortcuts, read-only), data_shortcut_create
-  // (createDataShortcut), data_shortcut_promote (promoteDataShortcut, answers manual_step_required),
+  // (createDataShortcut), data_shortcut_promote (promoteDataShortcut: Civil 3D's PromoteReference),
   // data_shortcut_reference (referenceDataShortcut), data_shortcut_sync (syncDataShortcuts; a dryRun only reports, so
   // it needs no approval: readOnlyWhen), data_shortcut_create_reference (createDataShortcutReference). All but the
   // list and a dry-run sync need approval.
@@ -310,7 +310,7 @@ export const PROJECT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_data_shortcut_promote",
       displayName: "Civil 3D Data Shortcut Promote",
-      description: "Says how to promote a data shortcut reference to a local object in Toolspace: Civil 3D has no call for it, so nothing is changed (status manual_step_required).",
+      description: "Promotes a data shortcut reference to this drawing's own object, no longer updated from its source (corridors can't be).",
       inputShape: {
         shortcutName: z.string(),
         shortcutType: z.enum(["surface", "alignment", "profile", "pipe_network", "pressure_network", "corridor"]),

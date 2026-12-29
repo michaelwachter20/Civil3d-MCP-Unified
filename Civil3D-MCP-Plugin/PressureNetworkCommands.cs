@@ -6,8 +6,9 @@
 // addPressureFitting, getPressureFittingProperties, addPressureAppurtenance. All are the *_pressure_* actions of
 // civil3d_pipe (src/tools/domains/pipeDomain.ts), plus civil3d_pressure_* alias tools when aliases are enabled.
 // Reads use CivilExecution.ReadAsync (main thread, no undo step); create, delete, assign and add/resize use WriteAsync
-// (command context, document lock, one transaction, one undo step). setPressureNetworkCover
-// and connectPressureNetworks always throw CIVIL3D.API_ERROR without touching the drawing. No files are written.
+// (command context, document lock, one transaction, one undo step). connectPressureNetworks runs Civil 3D's own merge
+// command with its windows answered (DialogRowPicker). setPressureNetworkCover always throws CIVIL3D.API_ERROR without
+// touching the drawing. No files are written.
 // Late-bound reads go through CivilObjectUtils helpers and Civil3DCompatibility (GetNamedMember); no reflection here.
 using System.Collections;
 using System.Text.Json.Nodes;
@@ -360,17 +361,71 @@ public static class PressureNetworkCommands
   // connectPressureNetworks
   // -------------------------------------------------------------------------
 
-  /// <summary>Not supported (see the error message: AddPipe would list a part in both networks). Reads
-  /// <c>targetNetwork</c> and <c>sourceNetwork</c> (both required) and always throws CIVIL3D.API_ERROR; neither network
-  /// is changed.</summary>
-  public static Task<object?> ConnectPressureNetworksAsync(JsonObject? parameters)
+  /// <summary>
+  /// Merges pressure network <c>sourceNetwork</c> into <c>targetNetwork</c> (both required): its parts move over and it is
+  /// gone. The .NET API can't (PressurePipeNetwork.AddPipe leaves a part listed in both networks), so Civil 3D's own Merge
+  /// Pressure Networks command runs, its two list windows hidden and answered (<see cref="DialogRowPicker"/>), and every part
+  /// is checked afterwards. One undo step. CIVIL3D.INVALID_INPUT for the same network twice or a data reference,
+  /// CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.COMMAND_FAILED when Civil 3D didn't merge them.
+  /// </summary>
+  public static async Task<object?> ConnectPressureNetworksAsync(JsonObject? parameters)
   {
-    _ = PluginRuntime.GetRequiredString(parameters, "targetNetwork");
-    _ = PluginRuntime.GetRequiredString(parameters, "sourceNetwork");
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Pressure networks can't be merged from here: PressurePipeNetwork.AddPipe doesn't move a part, it leaves it listed in both networks while it still belongs to the first. Use Civil 3D's Connect command. Neither network was changed.");
+    var targetName = PluginRuntime.GetRequiredString(parameters, "targetNetwork");
+    var sourceName = PluginRuntime.GetRequiredString(parameters, "sourceNetwork");
+    var (target, source, parts, into, from) = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
+    {
+      var stays = FindPressureNetworkByName(civilDoc, transaction, targetName, OpenMode.ForRead);
+      var goes = FindPressureNetworkByName(civilDoc, transaction, sourceName, OpenMode.ForRead);
+      if (stays.ObjectId == goes.ObjectId) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "targetNetwork and sourceNetwork are the same network.");
+      foreach (var network in new[] { stays, goes })
+      {
+        if (network is Autodesk.Civil.DatabaseServices.Entity { IsReferenceObject: true })
+          throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{CivilObjectUtils.GetName(network)}' is a data reference: merge it in its source drawing, or promote it first. Nothing was changed.");
+      }
+
+      // The names as Civil 3D lists them: the caller's may differ in case.
+      return (stays.ObjectId, goes.ObjectId, PartIds(goes), CivilObjectUtils.GetName(stays) ?? targetName, CivilObjectUtils.GetName(goes) ?? sourceName);
+    });
+
+    AiPermissions.RequireDrawingWrite();
+    var missing = await CivilExecution.ExecuteInCommandContextAsync(async () =>
+    {
+      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
+      var (document, _) = CivilExecution.GetVerifiedActiveDocuments();
+      using var picker = DialogRowPicker.Start(from, into);
+      if (!picker.Watching) return "Windows didn't let the plugin answer the merge windows";
+      try { await document.Editor.CommandAsync("_AeccMergePressureNetworks"); }
+      catch (System.Exception exception) { return picker.Missing ?? exception.Message; }
+      return picker.Missing ?? (picker.Picked.Count == 2 ? null : "Civil 3D didn't ask for both networks");
+    });
+
+    return await CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var networks = GetPressureNetworkIds(civilDoc).ToList();
+      var moved = parts.Count(id => !id.IsErased && transaction.GetObject(id, OpenMode.ForRead) is PressurePart part && part.NetworkId == target);
+      if (moved != parts.Count || networks.Contains(source))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED",
+          $"Civil 3D didn't merge '{sourceName}' into '{targetName}'{(missing is null ? string.Empty : $": {missing}")}. " +
+          (moved == 0 ? "Neither network was changed." : $"{moved} of its {parts.Count} parts moved: undo it (civil3d_drawing action=undo) and use Merge Pressure Networks in Civil 3D."));
+      }
+
+      var merged = CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, target, OpenMode.ForRead);
+      return new Dictionary<string, object?>
+      {
+        ["merged"] = true,
+        ["removedNetwork"] = sourceName,
+        ["partsMoved"] = moved,
+        ["network"] = ToPressureNetworkSummary(merged, transaction),
+        ["note"] = "The parts now belong to one network. Pipe ends that only touch aren't joined by this: validate_pressure_network shows open ends.",
+      };
+    });
   }
+
+  private static List<ObjectId> PartIds(AcDbObject network) =>
+    GetChildObjectIds(network, "GetPipeIds", "PipeIds", "Pipes")
+      .Concat(GetChildObjectIds(network, "GetFittingIds", "FittingIds", "Fittings"))
+      .Concat(GetChildObjectIds(network, "GetAppurtenanceIds", "AppurtenanceIds", "Appurtenances")).ToList();
 
   // -------------------------------------------------------------------------
   // addPressurePipe

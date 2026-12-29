@@ -102,5 +102,23 @@ public static class AlignmentPiChecks
       "Reading back gives both profiles with their points.");
     Assert(LandXml.Unit("USSurveyFeet") == ("USSurveyFoot", false) && LandXml.Unit("Meters") == ("meter", true) && LandXml.Unit("Undefined") == null,
       "Unit names must map to LandXML's.");
+
+    // A 10 x 10 square tilted 1:1 to the east (two triangles, 100 in plan, 100 x root 2 along the ground), and a pipe run.
+    var tilted = new LxSurface("EG", "made up", new[] { (1000.0, 2000.0, 50.0), (1010.0, 2000.0, 60.0), (1010.0, 2010.0, 60.0), (1000.0, 2010.0, 50.0) }, new[] { (0, 1, 2), (0, 2, 3) });
+    var (flat, sloped) = LandXml.Areas(tilted);
+    Assert(Math.Abs(flat - 100) < 1e-9 && Math.Abs(sloped - 100 * Math.Sqrt(2)) < 1e-9, "The tilted square's areas are 100 and 141.42.");
+    var run = new LxNetwork("STM-1", new[]
+    {
+      new LxStructure("MH-1", "", new LxPoint(1000, 2000), 110, 100, "circle", 4, 0, new[] { new LxInvert(101, "out", "P-1") }),
+      new LxStructure("P-1 end", "", new LxPoint(1100, 2000), 100, 100, "none", 0, 0, new[] { new LxInvert(100, "in", "P-1") }),
+    }, new[] { new LxPipe("P-1", "", "MH-1", "P-1 end", "circle", 1.5, 1.5, 100, "RCP", 0.2) });
+    var both = LandXml.Write(Array.Empty<LxAlignment>(), "foot", false, "test", new DateTime(2026, 12, 29), new[] { tilted }, new[] { run });
+    Assert(both.Contains("<P id=\"2\">2000 1010 60</P>") && both.Contains("<F>1 3 4</F>") && !both.Contains("<Alignments"), "Surface points are northing, easting, elevation, and faces count from 1.");
+    Assert(both.Contains("<CircPipe diameter=\"1.5\" material=\"RCP\" thickness=\"0.2\" />") && both.Contains("refEnd=\"P-1 end\"") && both.Contains("<Connection />")
+      && both.Contains("diameterUnit=\"foot\"") && both.Contains("<Invert elev=\"101\" flowDir=\"out\" refPipe=\"P-1\" />"), "The pipe, its structures and inverts must be written as LandXML has them.");
+    var counts = LandXml.ReadCounts(both);
+    Assert(counts.Surfaces.Single() is { Name: "EG", Points: 4, Faces: 2 } read && Math.Abs(read.Area - 100) < 1e-9 && counts.Networks.Single() == ("STM-1", 2, 1),
+      "Reading back gives the surface's points, faces and area, and the network's parts.");
+    Assert(LandXml.Read(both).Count == 0, "A file without alignments reads as none.");
   }
 }

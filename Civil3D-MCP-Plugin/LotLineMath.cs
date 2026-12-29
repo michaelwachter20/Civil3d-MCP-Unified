@@ -1,10 +1,10 @@
-// LotLineMath.cs - where a straight lot line between two lots ends up when it slides, staying parallel, until one of the
-// lots has gained or lost a given area, as Civil 3D's Slide Line does. Its ends follow the two lots' other boundary
+// LotLineMath.cs - where a straight lot line between two lots ends up when it slides, staying parallel, or swings around
+// one of its ends, until one of the lots has gained or lost a given area, as Civil 3D's Slide Line and Swing Line do. Its ends follow the two lots' other boundary
 // lines, round corners and along curves. Plain numbers, no Autodesk types, so tests/FileBoundaryHarness runs it.
 // Caller: ParcelEditingCommands.AdjustParcelLotLineAsync, which moves the line and checks the area with Civil 3D.
 namespace Civil3DMcpPlugin;
 
-/// <summary>Slides a lot line parallel to itself between the boundary lines its ends run along.</summary>
+/// <summary>Slides or swings a lot line between the boundary lines its ends run along.</summary>
 internal static class LotLineMath
 {
   /// <summary>How finely the way is walked: this many steps for the area at the line's present length.</summary>
@@ -16,6 +16,9 @@ internal static class LotLineMath
   /// <summary>An end moving more than this many times as far as the line has left its boundary line or jumped to
   /// another one (that boundary line is within about half a degree of parallel).</summary>
   private const double MostEndTravel = 100;
+
+  /// <summary>Most one step turns a swinging line (radians), so a big area on a short line is still walked finely.</summary>
+  private const double MostTurn = 0.01;
 
   internal readonly record struct Spot(double X, double Y)
   {
@@ -30,7 +33,7 @@ internal static class LotLineMath
     public bool IsStraight => Math.Abs(Cross(Start, End, Middle)) <= Chord * Math.Max(1e-6, Chord * 1e-9);
   }
 
-  /// <summary>Where the line ends up. <paramref name="Gained"/> is the area swept, short of what was asked when
+  /// <summary>Where the line ends up, and how far it slid or, in radians, swung. <paramref name="Gained"/> is the area swept, short of what was asked when
   /// <paramref name="Reached"/> is false: the line can't slide further.</summary>
   internal sealed record Slid(Spot Start, Spot End, double Distance, double Gained, bool Reached);
 
@@ -54,6 +57,57 @@ internal static class LotLineMath
     var (awayX, awayY) = (alongY * outward, -alongX * outward);
     var walls = lot.Concat(neighbor).Where(piece => !IsLine(piece, a, b, tolerance)).ToList();
     return Walk(walls, a, b, (awayX, awayY), Math.Abs(area));
+  }
+
+  /// <summary>
+  /// Swings the line around its end <paramref name="pivot"/>, the other end <paramref name="free"/> following the lots'
+  /// boundary, until <paramref name="lot"/> has gained <paramref name="area"/> (negative: lost). Null when the line isn't a
+  /// piece of both lots. The answer starts at the pivot.
+  /// </summary>
+  public static Slid? Swing(IReadOnlyList<Piece> lot, IReadOnlyList<Piece> neighbor, Spot pivot, Spot free, double area, double tolerance)
+  {
+    var own = lot.Where(piece => IsLine(piece, pivot, free, tolerance)).ToList();
+    if (own.Count != 1 || neighbor.Count(piece => IsLine(piece, pivot, free, tolerance)) != 1) return null;
+    // As in Slide the lot grows to the right of a counterclockwise boundary: clockwise around its start, not around its end.
+    var fromStart = own[0].Start.To(pivot) <= tolerance;
+    var turn = (SignedArea(lot) > 0 ? -1 : 1) * (area < 0 ? -1 : 1) * (fromStart ? 1 : -1);
+    var walls = lot.Concat(neighbor).Where(piece => !IsLine(piece, pivot, free, tolerance)).ToList();
+    var wanted = Math.Abs(area);
+    var (end, angle, swept) = (free, 0.0, 0.0);
+    for (var count = 0; count < MostSteps && swept < wanted; count++)
+    {
+      var reach = pivot.To(end);
+      var step = Math.Min(2 * wanted / (reach * reach * StepsPerArea), MostTurn);
+      if (Turned(walls, pivot, end, turn * step) is not { } next) break;
+      var strip = Math.Abs(Cross(pivot, end, next)) / 2;
+      if (swept + strip >= wanted)
+      {
+        var last = (wanted - swept) / strip * step;
+        if (Turned(walls, pivot, end, turn * last) is not { } there) break;
+        return new Slid(pivot, there, angle + last, wanted, true);
+      }
+
+      (end, angle, swept) = (next, angle + step, swept + strip);
+    }
+
+    return new Slid(pivot, end, angle, swept, false);
+  }
+
+  /// <summary>Where the free end is after a small turn around the pivot. Null when it has no boundary left to follow, or
+  /// something else now crosses the line.</summary>
+  private static Spot? Turned(IReadOnlyList<Piece> walls, Spot pivot, Spot free, double angle)
+  {
+    var length = pivot.To(free);
+    var (x, y) = ((free.X - pivot.X) / length, (free.Y - pivot.Y) / length);
+    var along = (X: x * Math.Cos(angle) - y * Math.Sin(angle), Y: x * Math.Sin(angle) + y * Math.Cos(angle));
+    var close = Math.Max(1e-6, length * 1e-6);
+    // The boundary lines that meet at the pivot itself don't count.
+    var met = walls.SelectMany(wall => Meets(wall, pivot, along)).Where(at => at > close).ToList();
+    if (met.Count == 0) return null;
+    Spot At(double at) => new(pivot.X + along.X * at, pivot.Y + along.Y * at);
+    var there = met.MinBy(at => At(at).To(free));
+    if (At(there).To(free) > length * Math.Abs(angle) * MostEndTravel + 1e-7) return null;
+    return met.Any(at => at < there - close) ? null : At(there);
   }
 
   /// <summary>Steps the line away from where it is, adding up the strips it sweeps, until they make the area.</summary>

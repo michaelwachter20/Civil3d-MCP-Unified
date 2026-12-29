@@ -136,6 +136,20 @@ internal static class ExtrasRibbon
           draw.DrawLine(Line(mark, 3.5), new Point(11, 10), new Point(23, 10));
           if (adds) draw.DrawLine(Line(mark, 3.5), new Point(17, 4), new Point(17, 16));
           break;
+        case ExtrasIcon.BoundaryLink:
+        case ExtrasIcon.BoundaryUpdate:
+        case ExtrasIcon.BoundaryEdit:
+          // A surface's triangles in an outline: linked (corner dots), read again (an arrow), or changed (red).
+          var outline = Line(icon == ExtrasIcon.BoundaryEdit ? Bad : Good, 2.5);
+          var corners = new[] { new Point(4, 25), new Point(8, 5), new Point(26, 7), new Point(28, 26) };
+          foreach (var corner in corners) draw.DrawLine(Line(Ink, 1), new Point(16, 16), corner);
+          for (var i = 0; i < corners.Length; i++) draw.DrawLine(outline, corners[i], corners[(i + 1) % corners.Length]);
+          if (icon == ExtrasIcon.BoundaryLink) foreach (var corner in corners) draw.DrawEllipse(new SolidColorBrush(Ink), null, corner, 3, 3);
+          if (icon != ExtrasIcon.BoundaryUpdate) break;
+          draw.DrawLine(Line(Ink, 3), new Point(16, 9), new Point(16, 22));
+          draw.DrawLine(Line(Ink, 3), new Point(11, 17), new Point(16, 22));
+          draw.DrawLine(Line(Ink, 3), new Point(21, 17), new Point(16, 22));
+          break;
         case ExtrasIcon.Attach:
         case ExtrasIcon.Unattached:
           // A dimension over a line: on its ends, or shifted off them.

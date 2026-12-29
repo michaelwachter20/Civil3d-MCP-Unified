@@ -182,7 +182,9 @@ const canonicalAlignmentInputShape = {
   ),
   outputPath: z.string().optional().describe("export_landxml: the .xml file to write (inside the allowed export folders)"),
   overwrite: z.boolean().optional().describe("export_landxml: replace an existing file (default false)"),
-  alignmentNames: z.array(z.string()).optional().describe("export_landxml: the alignments to write (default all)"),
+  alignmentNames: z.array(z.string()).optional().describe("export_landxml: the alignments to write (default all, or none when surfaceNames or pipeNetworkNames are given)"),
+  surfaceNames: z.array(z.string()).optional().describe("export_landxml: TIN surfaces to write; [\"*\"] for all"),
+  pipeNetworkNames: z.array(z.string()).optional().describe("export_landxml: gravity pipe networks to write; [\"*\"] for all"),
   includeProfiles: z.boolean().optional().describe("export_landxml: write each alignment's profiles too (default true)"),
   incomingAlignment: z.string().optional().describe("create_curb_return: the road the return leaves"),
   incomingStation: z.number().optional().describe("create_curb_return: where it leaves the incoming road"),
@@ -499,7 +501,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // LandXML 1.2 of alignments and their profiles, written by the plugin and read back; writes a file, so it needs
+    // LandXML 1.2 of alignments and their profiles, surfaces and pipe networks, written by the plugin and read back; writes a file, so it needs
     // approval (export).
     export_landxml: {
       action: "export_landxml",
@@ -507,6 +509,8 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
         action: z.literal("export_landxml"),
         outputPath: z.string().min(1),
         alignmentNames: z.array(z.string().min(1)).optional(),
+        surfaceNames: z.array(z.string().min(1)).optional(),
+        pipeNetworkNames: z.array(z.string().min(1)).optional(),
         includeProfiles: z.boolean().optional(),
         overwrite: z.boolean().optional(),
       }),
@@ -519,6 +523,8 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("exportLandXml", {
           outputPath: args.outputPath,
           alignmentNames: args.alignmentNames,
+          surfaceNames: args.surfaceNames,
+          pipeNetworkNames: args.pipeNetworkNames,
           includeProfiles: args.includeProfiles ?? true,
           overwrite: args.overwrite ?? false,
         }),
@@ -808,7 +814,7 @@ export const ALIGNMENT_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_alignment",
       displayName: "Civil 3D Alignment",
-      description: "Reads Civil 3D alignments, reports geometry, and manages editing actions through a single domain tool. pi_table gives the PI table (each PI's station, x, y, deflection, radius, tangent, PC and PT), with Civil 3D's own PI beside it for simple curves. create_curb_return makes a curb return between two roads as Civil 3D's connected alignment (one arc of the radius given, or three for curveType three_centered; offsets, and overlaps of more than 0 onto each road), tied to both roads. export_landxml writes alignments (lines, arcs, spirals) and their profiles as LandXML 1.2 without Civil 3D's dialog, then reads the file back and says whether it matches the drawing.",
+      description: "Reads Civil 3D alignments, reports geometry, and manages editing actions through a single domain tool. pi_table gives the PI table (each PI's station, x, y, deflection, radius, tangent, PC and PT), with Civil 3D's own PI beside it for simple curves. create_curb_return makes a curb return between two roads as Civil 3D's connected alignment (one arc of the radius given, or three for curveType three_centered; offsets, and overlaps of more than 0 onto each road), tied to both roads. export_landxml writes alignments (lines, arcs, spirals) and their profiles, TIN surfaces (surfaceNames) and gravity pipe networks (pipeNetworkNames) as LandXML 1.2 without Civil 3D's dialog, then reads the file back and says whether it matches the drawing.",
       inputShape: canonicalAlignmentInputShape,
       supportedActions: [
         "list",

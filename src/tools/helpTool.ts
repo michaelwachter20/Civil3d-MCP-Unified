@@ -1,8 +1,8 @@
 // The civil3d_help tool and the civil3d://help/... resources. Registered by register.ts (outside the domain
 // manifest); its handler is also captured for the HTTP bridge (toolHandlerRegistry.ts). Uses src/help/ for the work.
 // Reads the Autodesk Offline Help files installed with Civil 3D (read-only) and the bundled video catalog; the only
-// files written are the search index cache, by helpIndex.ts, under %LOCALAPPDATA%. Only search_online uses the internet
-// (Autodesk's public help server, onlineHelp.ts). Never calls the plugin and holds no job data. Local file paths stay out of answers unless CIVIL3D_DEBUG_PATHS=true. More in the block below.
+// files written are the search index cache, by helpIndex.ts, under %LOCALAPPDATA%. Only search and search_online use the
+// internet (Autodesk's public help server, onlineHelp.ts). Never calls the plugin and holds no job data. Local file paths stay out of answers unless CIVIL3D_DEBUG_PATHS=true. More in the block below.
 import fs from "node:fs";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ContentBlock } from "@modelcontextprotocol/sdk/types.js";
@@ -21,9 +21,9 @@ import {
 import { captureToolHandler } from "./toolHandlerRegistry.js";
 
 /**
- * `civil3d_help`: search the Autodesk Offline Help installed with Civil 3D and the Autodesk tutorial video catalog,
- * read a topic (Markdown, with its images inline and as resource links), search Autodesk's online help and support
- * articles, report the index status, or rebuild the index. It never calls the plugin, so it works with Civil 3D closed.
+ * `civil3d_help`: search Autodesk's online help and support articles (the default since 2026-12-29, the user's choice), or the
+ * Autodesk Offline Help installed with Civil 3D when the online help can't be used; search the tutorial video catalog, read
+ * an installed topic (Markdown, with its images inline and as resource links), report the index status, or rebuild the index. It never calls the plugin, so it works with Civil 3D closed.
  *
  * Registered directly by register.ts (not through the domain manifest), so it has its own small error shape and
  * progress reporting here instead of domainRuntime.ts's. The work is in src/help/: helpIndex.ts (the cached search
@@ -48,7 +48,7 @@ interface ProgressExtra {
 
 /** civil3d_help arguments after zod parsing (defaults filled in by the schema below). */
 interface HelpToolInput {
-  action: "search" | "search_online" | "search_videos" | "get_topic" | "status" | "reindex";
+  action: "search" | "search_online" | "search_installed" | "search_videos" | "get_topic" | "status" | "reindex";
   query?: string;
   id?: string;
   uri?: string;
@@ -75,9 +75,12 @@ export function getCivil3DHelpManager(): Civil3DHelpManager {
 
 /**
  * Registers `civil3d_help` with the MCP server and captures its handler for the HTTP bridge. Actions:
- * - `search` (needs `query`): ranked topics with a confidence, plus by default one matching video;
+ * - `search` (needs `query`): search_online, plus by default one matching video. When that gives nothing (off, no internet,
+ *   too many searches, a query with job data, no hits) it does search_installed instead and its `note` says why;
+ *   featureArea, topicType and tags are filters only the installed help has, so with one of them it goes there at once;
  * - `search_online` (needs `query`): Autodesk's online help and support articles, for `product` and release `version`
  *   (default CIVIL3D_HELP_VERSION or 2027), at most 10; off with CIVIL3D_ONLINE_HELP=false;
+ * - `search_installed` (needs `query`): ranked topics of the installed help with a confidence, plus the video;
  * - `search_videos` (needs `query`): videos only;
  * - `get_topic` (`id` or `uri`): the topic's Markdown and metadata, up to `maxImages` images as resource links and,
  *   unless `includeImages: false`, inline base64 within CIVIL3D_HELP_MAX_IMAGE_BYTES (6 MiB) in total;
@@ -93,6 +96,25 @@ export function registerHelpTool(
   videoCatalog = getAutodeskVideoCatalog(),
   searchOnline = searchOnlineHelp,
 ): void {
+  const online = (input: HelpToolInput) => searchOnline({
+    query: input.query!,
+    product: input.product,
+    version: input.version ?? (process.env.CIVIL3D_HELP_VERSION?.trim() || "2027"),
+    locale: input.locale,
+    limit: Math.min(input.limit ?? 5, 10),
+  });
+
+  /** The online answer for `search`, or why the installed help has to answer instead. */
+  const tryOnline = async (input: HelpToolInput) => {
+    if (input.featureArea || input.topicType || input.tags?.length) return { why: "featureArea, topicType and tags only work there." };
+    try {
+      const answer = await online(input);
+      return answer.results.length > 0 ? { answer } : { why: "the online help found nothing." };
+    } catch (error) {
+      return { why: sentence(error instanceof Error ? error.message : String(error)), error };
+    }
+  };
+
   const handler = async (
     input: HelpToolInput,
     extra?: unknown,
@@ -110,19 +132,22 @@ export function registerHelpTool(
 
       if (input.action === "search_online") {
         if (!input.query?.trim()) throw invalidInput("The search_online action requires a non-empty query.");
-        const result = await searchOnline({
-          query: input.query,
-          product: input.product,
-          version: input.version ?? (process.env.CIVIL3D_HELP_VERSION?.trim() || "2027"),
-          locale: input.locale,
-          limit: Math.min(input.limit ?? 5, 10),
-        });
+        const result = await online(input);
         await progress(100, 100, `Civil 3D help: found ${result.results.length} online article(s).`);
         return jsonResult(input.action, result);
       }
 
-      if (input.action === "search") {
-        if (!input.query?.trim()) throw invalidInput("The search action requires a non-empty query.");
+      if (input.action === "search" || input.action === "search_installed") {
+        if (!input.query?.trim()) throw invalidInput(`The ${input.action} action requires a non-empty query.`);
+        const videos = input.includeVideos === false
+          ? []
+          : videoCatalog.search(input.query, input.maxVideos ?? 1);
+        const first = input.action === "search" ? await tryOnline(input) : undefined;
+        if (first?.answer) {
+          await progress(100, 100, `Civil 3D help: found ${first.answer.results.length} online article(s) and ${videos.length} video(s).`);
+          return jsonResult(input.action, { ...first.answer, videos: videos.map(publicVideo) }, videoContentBlocks(videos));
+        }
+
         const result = await manager.search({
           query: input.query,
           version: input.version,
@@ -130,11 +155,19 @@ export function registerHelpTool(
           topicType: input.topicType,
           tags: input.tags,
           limit: input.limit,
-        }, indexProgress(progress));
-        const videos = input.includeVideos === false
-          ? []
-          : videoCatalog.search(input.query, input.maxVideos ?? 1);
-        const response = { ...result, videos: videos.map(publicVideo) };
+        }, indexProgress(progress)).catch((error: unknown) => {
+          // Neither help could answer: the online reason is the one worth reading, so it leads.
+          if (!first) throw error;
+          const installed = error instanceof Error ? error.message : String(error);
+          throw Object.assign(new Error(`${first.why} The installed help couldn't be searched either: ${installed}`),
+            { code: errorCode(first.error ?? error) });
+        });
+        const response = {
+          ...result,
+          source: "Autodesk Offline Help (installed)",
+          ...(first ? { note: `Searched the installed help instead of the online help: ${first.why}` } : {}),
+          videos: videos.map(publicVideo),
+        };
         await progress(100, 100, `Civil 3D help: found ${result.results.length} topic(s) and ${videos.length} video(s).`);
         return jsonResult(input.action, response, videoContentBlocks(videos));
       }
@@ -216,9 +249,9 @@ export function registerHelpTool(
     "civil3d_help",
     {
       title: "Civil 3D Help",
-      description: "Autodesk Civil 3D help. search looks in the help installed on this computer (get_topic reads a hit, with images and playable Autodesk videos): use it first. search_online asks Autodesk's own public help server, which also has the support articles: use it for an error message, a known problem or odd behaviour, or when search finds nothing good or no help is installed. product: civil3d (default) or autocad (commands, plotting, .NET/ObjectARX). Its query goes to Autodesk over the internet, so ask in general words, never with job, client, file or people's names. status inspects the local index, reindex rebuilds it.",
+      description: "Autodesk Civil 3D help. search asks Autodesk's own public help server, which has the product documentation and the support articles (error messages, known problems), and by itself uses the help installed on this computer when the online help can't answer: use it first. The query goes to Autodesk over the internet, so ask in general words, never with job, client, file or people's names. product: civil3d (default) or autocad (commands, plotting, .NET/ObjectARX). search_online asks only the online help; search_installed only the installed one (get_topic reads one of its hits, with images and playable Autodesk videos). status inspects the local index, reindex rebuilds it.",
       inputSchema: {
-        action: z.enum(["search", "search_online", "search_videos", "get_topic", "status", "reindex"]),
+        action: z.enum(["search", "search_online", "search_installed", "search_videos", "get_topic", "status", "reindex"]),
         query: z.string().max(1500).optional(),
         id: z.string().optional(),
         uri: z.string().optional(),
@@ -226,20 +259,20 @@ export function registerHelpTool(
         featureArea: z.string().optional(),
         topicType: z.string().optional(),
         tags: z.array(z.string()).optional(),
-        limit: z.number().int().min(1).max(20).default(8),
+        limit: z.number().int().min(1).max(20).optional().describe("Most results: default 5 online (at most 10), 8 installed"),
         includeImages: z.boolean().default(true),
         maxImages: z.number().int().min(0).max(5).default(3),
         includeVideos: z.boolean().default(true),
         maxVideos: z.number().int().min(0).max(5).default(1),
-        product: z.enum(["civil3d", "autocad"]).optional().describe("search_online: which product's help (default civil3d)"),
-        locale: z.string().regex(/^[a-z]{2}_[A-Z]{2}$/).optional().describe("search_online: language of the query and the articles, e.g. de_DE (default en_US)"),
+        product: z.enum(["civil3d", "autocad"]).optional().describe("search, search_online: which product's help (default civil3d)"),
+        locale: z.string().regex(/^[a-z]{2}_[A-Z]{2}$/).optional().describe("search, search_online: language of the query and the articles, e.g. de_DE (default en_US)"),
       },
       outputSchema: z.object({ action: z.string(), result: z.unknown() }),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: true,
-        openWorldHint: true, // search_online asks Autodesk's server
+        openWorldHint: true, // search and search_online ask Autodesk's server
       },
     },
     handler,
@@ -348,6 +381,9 @@ function topicResult(topic: HelpTopic) {
     images: topic.images.map(({ path: _path, ...image }) => image),
   };
 }
+
+/** The text with a full stop at its end. */
+const sentence = (text: string) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
 /** An MCP result in the manifest tools' shape: the JSON as text plus `structuredContent: { action, result }`. */
 function jsonResult(action: string, result: unknown, additionalContent: ContentBlock[] = []) {

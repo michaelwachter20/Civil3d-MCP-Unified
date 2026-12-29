@@ -1,8 +1,8 @@
 // Guards the input shapes (zod) of the pressure-network tool actions (networks, pipes, fittings, cover, connect).
 // The input schemas are the REAL ones from src/tools/domains/pipeDomain.ts, reached through each alias tool as a call
 // is validated (tests/helpers/realSchemas.ts). The pressure-network answers are checked by a passthrough schema in src
-// (any object), so there is no response shape to test here; set_pressure_cover and
-// connect_pressure_networks are unsupported and in no tool, so their action schemas are used directly.
+// (any object), so there is no response shape to test here; set_pressure_cover is unsupported and in no tool, and
+// connect_pressure_networks has no alias tool, so their action schemas are used directly.
 // Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";

@@ -1,4 +1,4 @@
-// LandXml.cs - writes alignments and their profiles as LandXML 1.2 and reads a file back to check it
+// LandXml.cs - writes alignments with their profiles, TIN surfaces and pipe networks as LandXML 1.2 and reads a file back to check it
 // (LandXmlCommands.ExportLandXmlAsync). Civil 3D's own LandXML export opens a dialog; this writes the file directly, so
 // the AI can hand a design to another program (a machine-control system, a reviewer's software) without one. Idea from
 // the review of Andy-rba30/civil3d-mcp (no license: ideas only, written fresh), 2026-12-10. Plain C# with no Autodesk
@@ -32,6 +32,25 @@ internal sealed record LxAlignment(string Name, double StartStation, double Leng
 /// profiles with their point counts.</summary>
 internal sealed record LxSummary(string Name, int Pieces, double PieceLength, double Length, IReadOnlyList<(string Name, bool Surface, int Points)> Profiles);
 
+/// <summary>A TIN surface: its points (elevation in <c>Z</c>) and the triangles that show, as three places in the points.</summary>
+internal sealed record LxSurface(string Name, string Description, IReadOnlyList<(double X, double Y, double Z)> Points, IReadOnlyList<(int A, int B, int C)> Faces);
+
+/// <summary>A pipe's end at a structure: its invert there, and whether water runs in or out ("in", "out", "both").</summary>
+internal sealed record LxInvert(double Elevation, string Flow, string Pipe);
+
+/// <summary>A structure. <paramref name="Shape"/> is "circle" (Size1 the diameter), "rectangle" (Size1 length, Size2 width) or
+/// "none" (nothing built there: the free end of a pipe, or a null structure).</summary>
+internal sealed record LxStructure(string Name, string Description, LxPoint Center, double Rim, double Sump, string Shape, double Size1, double Size2, IReadOnlyList<LxInvert> Inverts);
+
+/// <summary>A pipe. <paramref name="Shape"/> is "circle", "rectangle", "ellipse" or "egg"; the sizes are inside sizes.</summary>
+internal sealed record LxPipe(string Name, string Description, string From, string To, string Shape, double Width, double Height,
+  double Length, string Material, double Thickness, LxPoint? CurveCenter = null);
+
+internal sealed record LxNetwork(string Name, IReadOnlyList<LxStructure> Structures, IReadOnlyList<LxPipe> Pipes);
+
+/// <summary>What a file holds of surfaces and pipe networks, read back.</summary>
+internal sealed record LxCounts(IReadOnlyList<(string Name, int Points, int Faces, double Area)> Surfaces, IReadOnlyList<(string Name, int Structures, int Pipes)> Networks);
+
 internal static class LandXml
 {
   private static readonly XNamespace Ns = "http://www.landxml.org/schema/LandXML-1.2";
@@ -44,14 +63,19 @@ internal static class LandXml
   /// The LandXML 1.2 document for <paramref name="alignments"/>. <paramref name="linearUnit"/> is LandXML's name for the
   /// drawing's unit (foot, USSurveyFoot, meter, millimeter, ...); <paramref name="metric"/> picks the Metric or Imperial
   /// units element. Line, Curve (arc) and Spiral pieces in CoordGeom; a design profile as ProfAlign (PVI, ParaCurve,
-  /// UnsymParaCurve, CircCurve), a surface profile as ProfSurf with its points.
+  /// UnsymParaCurve, CircCurve), a surface profile as ProfSurf with its points. Surfaces as points and faces, pipe networks
+  /// as structures and pipes; a kind there is none of is left out.
   /// </summary>
-  public static string Write(IReadOnlyList<LxAlignment> alignments, string linearUnit, bool metric, string application, DateTime now)
+  public static string Write(IReadOnlyList<LxAlignment> alignments, string linearUnit, bool metric, string application, DateTime now,
+    IReadOnlyList<LxSurface>? surfaces = null, IReadOnlyList<LxNetwork>? networks = null)
   {
     var units = new XElement(Ns + (metric ? "Metric" : "Imperial"),
       new XAttribute("linearUnit", linearUnit),
       new XAttribute("areaUnit", metric ? "squareMeter" : "squareFoot"),
       new XAttribute("volumeUnit", metric ? "cubicMeter" : "cubicYard"),
+      new XAttribute("temperatureUnit", metric ? "celsius" : "fahrenheit"),
+      new XAttribute("pressureUnit", metric ? "HPA" : "inHG"),
+      new XAttribute("diameterUnit", linearUnit),
       new XAttribute("angularUnit", "decimal degrees"),
       new XAttribute("directionUnit", "decimal degrees"));
 
@@ -61,7 +85,9 @@ internal static class LandXml
       new XAttribute("time", now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)),
       new XElement(Ns + "Units", units),
       new XElement(Ns + "Application", new XAttribute("name", application), new XAttribute("manufacturer", "Civil 3D MCP")),
-      new XElement(Ns + "Alignments", alignments.Select(Alignment)));
+      surfaces is { Count: > 0 } ? new XElement(Ns + "Surfaces", surfaces.Select(Surface)) : null,
+      alignments.Count > 0 ? new XElement(Ns + "Alignments", alignments.Select(Alignment)) : null,
+      networks is { Count: > 0 } ? new XElement(Ns + "PipeNetworks", networks.Select(Network)) : null);
     return new XDocument(new XDeclaration("1.0", "UTF-8", null), root).Declaration + Environment.NewLine + root;
   }
 
@@ -79,6 +105,72 @@ internal static class LandXml
 
     return element;
   }
+
+  private static XElement Surface(LxSurface surface)
+  {
+    var (flat, sloped) = Areas(surface);
+    return new XElement(Ns + "Surface", new XAttribute("name", surface.Name), Described(surface.Description),
+      new XElement(Ns + "Definition",
+        new XAttribute("surfType", "TIN"),
+        new XAttribute("area2DSurf", F(flat)),
+        new XAttribute("area3DSurf", F(sloped)),
+        new XAttribute("elevMax", F(surface.Points.Max(point => point.Z))),
+        new XAttribute("elevMin", F(surface.Points.Min(point => point.Z))),
+        new XElement(Ns + "Pnts", surface.Points.Select((point, i) => new XElement(Ns + "P", new XAttribute("id", i + 1), $"{F(point.Y)} {F(point.X)} {F(point.Z)}"))),
+        new XElement(Ns + "Faces", surface.Faces.Select(face => new XElement(Ns + "F", $"{face.A + 1} {face.B + 1} {face.C + 1}")))));
+  }
+
+  /// <summary>The surface's area in plan and along the ground.</summary>
+  public static (double Flat, double Sloped) Areas(LxSurface surface)
+  {
+    var (flat, sloped) = (0.0, 0.0);
+    foreach (var (a, b, c) in surface.Faces)
+    {
+      var (p, q, r) = (surface.Points[a], surface.Points[b], surface.Points[c]);
+      var (ux, uy, uz, vx, vy, vz) = (q.X - p.X, q.Y - p.Y, q.Z - p.Z, r.X - p.X, r.Y - p.Y, r.Z - p.Z);
+      var (nx, ny, nz) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+      flat += Math.Abs(nz) / 2;
+      sloped += Math.Sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    }
+
+    return (flat, sloped);
+  }
+
+  private static XElement Network(LxNetwork network) => new(Ns + "PipeNetwork",
+    new XAttribute("name", network.Name),
+    new XAttribute("pipeNetType", "other"), // Civil 3D doesn't say whether a network is storm or sanitary
+    new XElement(Ns + "Structs", network.Structures.Select(structure => new XElement(Ns + "Struct",
+      new XAttribute("name", structure.Name), Described(structure.Description),
+      new XAttribute("elevRim", F(structure.Rim)), new XAttribute("elevSump", F(structure.Sump)),
+      new XElement(Ns + "Center", NorthEast(structure.Center)),
+      structure.Shape switch
+      {
+        "circle" => new XElement(Ns + "CircStruct", new XAttribute("diameter", F(structure.Size1))),
+        "rectangle" => new XElement(Ns + "RectStruct", new XAttribute("length", F(structure.Size1)), new XAttribute("width", F(structure.Size2))),
+        _ => new XElement(Ns + "Connection"),
+      },
+      structure.Inverts.Select(invert => new XElement(Ns + "Invert", new XAttribute("elev", F(invert.Elevation)), new XAttribute("flowDir", invert.Flow), new XAttribute("refPipe", invert.Pipe)))))),
+    new XElement(Ns + "Pipes", network.Pipes.Select(pipe => new XElement(Ns + "Pipe",
+      new XAttribute("name", pipe.Name), new XAttribute("refStart", pipe.From), new XAttribute("refEnd", pipe.To), Described(pipe.Description),
+      new XAttribute("length", F(pipe.Length)),
+      Size(pipe),
+      pipe.CurveCenter is { } center ? new XElement(Ns + "Center", NorthEast(center)) : null))));
+
+  private static XElement Size(LxPipe pipe)
+  {
+    var size = pipe.Shape switch
+    {
+      "rectangle" => new XElement(Ns + "RectPipe", new XAttribute("height", F(pipe.Height)), new XAttribute("width", F(pipe.Width))),
+      "ellipse" => new XElement(Ns + "ElliPipe", new XAttribute("height", F(pipe.Height)), new XAttribute("span", F(pipe.Width))),
+      "egg" => new XElement(Ns + "EggPipe", new XAttribute("height", F(pipe.Height)), new XAttribute("span", F(pipe.Width))),
+      _ => new XElement(Ns + "CircPipe", new XAttribute("diameter", F(pipe.Width))),
+    };
+    if (pipe.Material.Length > 0) size.Add(new XAttribute("material", pipe.Material));
+    if (pipe.Thickness > 0) size.Add(new XAttribute("thickness", F(pipe.Thickness)));
+    return size;
+  }
+
+  private static XAttribute? Described(string text) => string.IsNullOrWhiteSpace(text) ? null : new XAttribute("desc", text);
 
   private static XElement Piece(LxPiece piece)
   {
@@ -162,6 +254,34 @@ internal static class LandXml
         double.Parse((string?)alignment.Attribute("length") ?? "0", CultureInfo.InvariantCulture),
         profiles);
     }).ToList();
+  }
+
+  /// <summary>Reads back what a LandXML document holds of surfaces (points, faces, and the faces' area in plan worked out
+  /// from the file's own numbers) and pipe networks.</summary>
+  public static LxCounts ReadCounts(string xml)
+  {
+    var document = XDocument.Parse(xml);
+    if (document.Root?.Name.LocalName != "LandXML") throw new FormatException("Not a LandXML document.");
+    var ns = document.Root.Name.Namespace;
+    static string NameOf(XElement element) => (string?)element.Attribute("name") ?? "";
+    return new LxCounts(
+      document.Root.Elements(ns + "Surfaces").Elements(ns + "Surface").Select(surface =>
+      {
+        var points = surface.Descendants(ns + "P").ToDictionary(point => (string)point.Attribute("id")!, point =>
+        {
+          var numbers = point.Value.Split(' ').Select(text => double.Parse(text, CultureInfo.InvariantCulture)).ToArray();
+          return (Y: numbers[0], X: numbers[1]);
+        });
+        var faces = surface.Descendants(ns + "F").Select(face => face.Value.Split(' ')).ToList();
+        var area = faces.Sum(face =>
+        {
+          var (a, b, c) = (points[face[0]], points[face[1]], points[face[2]]);
+          return Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2;
+        });
+        return (NameOf(surface), points.Count, faces.Count, area);
+      }).ToList(),
+      document.Root.Elements(ns + "PipeNetworks").Elements(ns + "PipeNetwork")
+        .Select(network => (NameOf(network), network.Descendants(ns + "Struct").Count(), network.Descendants(ns + "Pipe").Count())).ToList());
   }
 
   /// <summary>LandXML's name for an AutoCAD insertion unit, and whether it is metric. Unknown units: null.</summary>

@@ -144,6 +144,9 @@ drawn on a sheet; these tools measure it, with its style, text, rotation, drag a
 | **Object Labels** (Profiles) | `C3DPROFILELABELS` | Adds, restyles or removes their labels in profile views |
 | **Attach Dimensions** | `C3DDIMATTACH` | Attaches dimensions to the lines and polylines they sit on, so they follow when those change |
 | **Check Dimensions** | `C3DDIMCHECK` | Finds and selects the dimensions that aren't attached to anything. Changes nothing |
+| **Link Boundary** | `C3DBOUNDARYLINK` | Makes a closed polyline or feature line a surface's boundary and remembers which one it was |
+| **Update Boundaries** | `C3DBOUNDARYUPDATE` | Reads the linked outlines again and gives each boundary its outline's new shape, in the same place, and rebuilds those surfaces |
+| **Change Boundary** | `C3DBOUNDARYEDIT` | Changes a boundary to outer, hide, show or data clip, or moves it first or last in the surface's definition |
 | **What's in Here** | `C3DEXTRAS` | The list of tools |
 
 - Double-click into a viewport to check just that one, or stay on the sheet to check every viewport on it. On the model
@@ -354,7 +357,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_help` | Searches the Autodesk Offline Help installed with Civil 3D, with images and tutorial videos, or Autodesk's online help and support articles |
+| `civil3d_help` | Searches Autodesk's online help and support articles, or the Autodesk Offline Help installed with Civil 3D, with images and tutorial videos |
 | `civil3d_docs` | The tool catalog (`list_tool_capabilities`) and the request router (`orchestrate`) |
 | `civil3d_orchestrate` | Routes a plain-language Civil 3D request to a tool and action, plans it, optionally runs it |
 | `list_tool_capabilities` | Domain and capability metadata for the whole tool catalog |
@@ -413,7 +416,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_alignment` | Lists, reads, creates and deletes alignments; station/point conversion; reports; tangents, curves, spirals, station equations, offsets and widenings; the PI table (`pi_table`); curb returns between two roads (`create_curb_return`); LandXML export of alignments and profiles (`export_landxml`) |
+| `civil3d_alignment` | Lists, reads, creates and deletes alignments; station/point conversion; reports; tangents, curves, spirals, station equations, offsets and widenings; the PI table (`pi_table`); curb returns between two roads (`create_curb_return`); LandXML export of alignments and profiles, surfaces and pipe networks (`export_landxml`) |
 | `civil3d_alignment_report` | Structured alignment geometry report |
 | `civil3d_alignment_get_station_offset` | Station and offset of a point (positive = right, looking up-station) |
 | `civil3d_alignment_add_tangent` | Appends a fixed tangent |
@@ -482,7 +485,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps; boundaries changed in place or linked to their outline; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -561,7 +564,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_parcel` | Sites and parcels: list, read, create, edit, reports |
 | `civil3d_parcel_create` | Creates parcels from polylines, feature lines or vertices |
 | `civil3d_parcel_edit` | Changes name, style, label style, description |
-| `civil3d_parcel_lot_line_adjust` | Slides the straight lot line two lots share until a lot has a target area |
+| `civil3d_parcel_lot_line_adjust` | Slides the straight lot line two lots share, or swings it around one end, until a lot has a target area |
 | `civil3d_parcel_report` | Parcel report, or writes it to a file (`export_report`, approval) |
 
 </details>
@@ -571,7 +574,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`) |
+| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`), merging pressure networks (`connect_pressure_networks`), Storm Sewers .stm export (`export_storm_sewers`) |
 | `civil3d_pipe_catalog` | Parts lists and part names |
 | `civil3d_pipe_network` | Reads networks, pipes and structures; interference check |
 | `civil3d_pipe_network_edit` | Creates networks, adds pipes and structures |
@@ -655,10 +658,10 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_project` | Data shortcuts: list, create, reference, sync |
+| `civil3d_project` | Data shortcuts: list, create, reference, sync, promote |
 | `civil3d_data_shortcut` | Lists and syncs data shortcuts, creates references |
 | `civil3d_data_shortcut_create` | Creates data shortcuts |
-| `civil3d_data_shortcut_promote` | Says how to promote a reference in Toolspace; doesn't do it |
+| `civil3d_data_shortcut_promote` | Promotes a reference to the drawing's own object |
 | `civil3d_data_shortcut_reference` | References data shortcuts into the drawing |
 | `civil3d_data_shortcut_sync` | Synchronizes out-of-date references and checks they are up to date |
 
@@ -856,27 +859,25 @@ with no setup.
 
 ## Autodesk help in chat
 
-`civil3d_help` answers how-to questions from the Autodesk Offline Help installed with Civil 3D: it finds the help
-under Program Files, builds a local index on the first search (`%LOCALAPPDATA%\Civil3DMcp\help-index`), and returns
-the topic text with its citation, its useful screenshots and diagrams, and the best matching Autodesk tutorial video
-(a player, plus a direct MP4 link). It doesn't need Civil 3D running. Topic and image search is local; video
-playback needs internet access.
+`civil3d_help` answers how-to questions. A plain `search` asks **Autodesk's online help** first; when that can't answer (no
+internet, turned off, nothing found) it searches the Autodesk Offline Help installed with Civil 3D by itself and says why.
+It adds the best matching Autodesk tutorial video (a player, plus a direct MP4 link). It doesn't need Civil 3D running.
 
 ```json
 { "action": "search", "query": "how do I create grading criteria?", "version": "2027" }
 ```
 
-**Autodesk's online help.** `search_online` asks Autodesk's own public
+**Autodesk's online help** (`search_online` asks only this) is Autodesk's own public
 [Product Help MCP server](https://help.autodesk.com/view/ADSKMCP/ENU/?guid=ADSKMCP_ProductHelpMcp_autodesk_product_help_mcp_server_html),
-which also has the support articles: error messages, known problems and fixes. No sign-in is needed. The AI uses it when
-the installed help has no good answer, or none is installed. It is the only part of this server that calls the internet,
+with the product documentation and the support articles: error messages, known problems and fixes. No sign-in is needed.
+It is the only part of this server that calls the internet,
 and it sends Autodesk the search words, the language, the product and the release, nothing about your drawing; a query
 that names one of your jobs, a drawing file or a folder is refused before anything is sent. `CIVIL3D_ONLINE_HELP=false`
-turns it off.
+turns it off, and every search then stays on your computer.
 
-```json
-{ "action": "search_online", "query": "profile view band labels missing" }
-```
+**The installed help** (`search_installed` asks only this) is found under Program Files and indexed on the first search
+(`%LOCALAPPDATA%\Civil3DMcp\help-index`). It works without internet, and `get_topic` returns a whole topic with its
+citation, screenshots and diagrams.
 
 Other actions: `get_topic` (one topic by id, `includeImages`), `search_videos` (`maxVideos`), `status`, and
 `reindex` (only with `CIVIL3D_ENABLE_HELP_REINDEX=true`). `includeVideos: false` leaves the video out.
@@ -970,7 +971,7 @@ that starts Civil 3D (a user environment variable, then restart Civil 3D). A few
 | `CIVIL3D_HELP_CACHE_ROOT` | `%LOCALAPPDATA%\Civil3DMcp\help-index` | Help index folder |
 | `CIVIL3D_ENABLE_HELP_REINDEX` | `false` | Allows `civil3d_help action=reindex` |
 | `CIVIL3D_HELP_MAX_IMAGE_BYTES` | `6291456` | Most image bytes in one help answer |
-| `CIVIL3D_ONLINE_HELP` | on | `false` turns off `civil3d_help action=search_online` (Autodesk's online help) |
+| `CIVIL3D_ONLINE_HELP` | on | `false` turns off Autodesk's online help; `civil3d_help` then searches only the installed help |
 | `CIVIL3D_VIDEO_CATALOG` | bundled catalog | A refreshed video catalog (`scripts/scrape_autodesk_videos.py`) |
 | `CIVIL3D_DEBUG_PATHS` | `false` | `true` shows local help paths in answers |
 | `MCP_HTTP_ENABLED` | *(unset)* | `true` starts the local HTTP bridge (see [HTTP bridge](#http-bridge)) |

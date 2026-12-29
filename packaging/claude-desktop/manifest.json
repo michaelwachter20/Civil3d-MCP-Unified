@@ -109,7 +109,7 @@
     "online_help": {
       "type": "boolean",
       "title": "Search Autodesk's online help",
-      "description": "Lets agents search Autodesk's public online help and support articles. Only the search words, language, product and release are sent.",
+      "description": "Help searches ask Autodesk's public online help and support articles first. Turned off, they use only the help installed on this computer. Only the search words, language, product and release are sent.",
       "default": true,
       "required": false
     },

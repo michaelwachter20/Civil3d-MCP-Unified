@@ -15,7 +15,7 @@ const code = (file: string) => plugin(file).replace(/^\s*\/\/.*$/gm, "");
 describe("Civil 3D Extras", () => {
   it("lists every command it has, and has every command it lists", () => {
     const listed = [...plugin("Extras/ExtrasCatalog.cs").matchAll(/new ExtrasTool\("[^"]+", "[^"]+", "(\w+)"/g)].map((match) => match[1]).sort();
-    const source = ["ExtrasCommands", "SectionCommands", "ProfileCommands", "DimensionCommands"].map((file) => plugin(`Extras/${file}.cs`)).join("\n");
+    const source = ["ExtrasCommands", "SectionCommands", "ProfileCommands", "DimensionCommands", "BoundaryCommands"].map((file) => plugin(`Extras/${file}.cs`)).join("\n");
     const commands = [...source.matchAll(/\[CommandMethod\("(\w+)"\)\]/g)].map((match) => match[1]).sort();
     expect(listed.length).toBeGreaterThan(0);
     expect(commands).toEqual(listed);
@@ -34,8 +34,8 @@ describe("Civil 3D Extras", () => {
   });
 
   it("moves labels only, in one file, and checks the point stayed put", () => {
-    // SectionObjects, ProfileObjects and DimensionLinks write other things: the next tests say what.
-    const writes = ["LabelFix.cs", "SectionObjects.cs", "ProfileObjects.cs", "DimensionLinks.cs"];
+    // SectionObjects, ProfileObjects, DimensionLinks and SurfaceBoundaries write other things: the next tests say what.
+    const writes = ["LabelFix.cs", "SectionObjects.cs", "ProfileObjects.cs", "DimensionLinks.cs", "SurfaceBoundaries.cs"];
     for (const file of extras) {
       const source = code(`Extras/${file}`);
       expect(source, file).not.toMatch(/\.(Easting|Northing|Elevation|Location|PointNumber|RawDescription)\s*=(?!=)/);
@@ -143,6 +143,17 @@ describe("Civil 3D Extras", () => {
     expect(source).not.toContain(".FormatMeasurement(");
     expect(source).not.toMatch(/(XLine[12]Point|DefiningPoint|DimLinePoint|LeaderEndPoint|DimensionText)\s*=(?!=|>)/);
     expect(source).toMatch(/catch\s*\{[\s\S]{0,250}OpenMode\.ForWrite\)\.Erase\(\);[\s\S]{0,80}throw;/);
+  });
+
+  it("changes a surface's boundaries and nothing else, and puts a changed one back in its place", () => {
+    const source = code("Extras/SurfaceBoundaries.cs");
+    // Written: the surface (one place, after its checks) and the links kept on it. Outlines are only read.
+    expect(source.match(/UpgradeOpen\(\)/g)).toHaveLength(1);
+    expect(source).toMatch(/IsReferenceObject\) throw[\s\S]{0,200}OnLockedLayer\(transaction, surface\)\) throw[\s\S]{0,120}surface\.UpgradeOpen\(\);/);
+    for (const line of source.split("\n").filter((one) => one.includes("OpenMode.ForWrite"))) expect(line).toMatch(/surface\.ExtensionDictionary|LinksKey/);
+    expect(source).toContain("surface.Operations.Remove(oldGuid);");
+    expect(source).toMatch(/operation\.MoveUp\(\);\s*if \(surface\.Operations\[place\]\.Guid != operation\.Guid\) throw/);
+    expect(source).not.toMatch(/AddVert|DeleteVert|DeleteLine|PointGroupsDefinition/);
   });
 
   it("answers Civil 3D's window before it is drawn, and never leaves it hidden", () => {

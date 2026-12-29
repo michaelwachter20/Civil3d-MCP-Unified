@@ -136,9 +136,10 @@ Most domains are thin: each action forwards its arguments to one plugin method. 
 | `docsDomain.ts` | `civil3d_docs` (the catalog) and `civil3d_orchestrate` |
 
 `civil3d_help` (`helpTool.ts`, `src/help/`) and the approval tools (`approvalTool.ts`) are registered directly, not
-through the manifest. Help searches the Autodesk Offline Help installed with Civil 3D (index cached under
+through the manifest. `search` asks Autodesk's online help and
+falls back to the Autodesk Offline Help installed with Civil 3D (`search_installed`; index cached under
 `%LOCALAPPDATA%\Civil3DMcp\help-index`, or `CIVIL3D_HELP_CACHE_ROOT`) and doesn't need the plugin; its `reindex`
-action is refused unless `CIVIL3D_ENABLE_HELP_REINDEX=true`. Its `search_online` action (`src/help/onlineHelp.ts`) is the
+action is refused unless `CIVIL3D_ENABLE_HELP_REINDEX=true`. The online half (`search_online`, `src/help/onlineHelp.ts`) is the
 server's only internet call: one search on Autodesk's public Product Help MCP server, refused before sending when the
 query names a job, file or folder, and off with `CIVIL3D_ONLINE_HELP=false`.
 

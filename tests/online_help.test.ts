@@ -1,4 +1,4 @@
-// Guards civil3d_help action=search_online (src/help/onlineHelp.ts): what is sent to Autodesk's public help server, what
+// Guards the online half of civil3d_help (search, search_online; src/help/onlineHelp.ts): what is sent to Autodesk's public help server, what
 // is refused before anything is sent, how its answers and failures are reported, and that one connection serves many
 // searches. The server here is made up (in memory, or a stand-in for fetch); no test touches the internet.
 

@@ -59,6 +59,10 @@ const ParcelDetailResponseSchema = z.object({
   style: z.string().optional(),
 }).passthrough();
 
+/** `lot_line_adjust` pivot: a spot at (or near) the end of the lot line that stays put. */
+const LotLinePivotSchema = z.object({ x: z.number(), y: z.number() })
+  .describe("lot_line_adjust: swing the line around this end (at or near it) instead of sliding it");
+
 /**
  * Every argument any `civil3d_parcel` action takes, all optional except `action`: the one input schema MCP clients
  * see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
@@ -86,6 +90,7 @@ const canonicalParcelInputShape = {
   description: z.string().optional(),
   targetAreaSqFt: z.number().optional(),
   lotLineHandle: z.string().optional(),
+  pivot: LotLinePivotSchema.optional(),
   tolerance: z.number().optional(),
   parcelNames: z.array(z.string()).optional(),
   outputPath: z.string().optional(),
@@ -141,7 +146,8 @@ const ParcelEditArgsSchema = z.object({
 });
 
 /**
- * `lot_line_adjust`: slides the straight lot line the parcel shares with one other lot, staying parallel, until the parcel
+ * `lot_line_adjust`: slides the straight lot line the parcel shares with one other lot, staying parallel (or swings it
+ * around its end at `pivot`), until the parcel
  * has `targetAreaSqFt` within `tolerance` (square feet, default 1). `lotLineHandle` says which line when there are several;
  * the plugin's refusal lists them.
  */
@@ -151,6 +157,7 @@ const ParcelLotLineAdjustArgsSchema = z.object({
   parcelName: z.string(),
   targetAreaSqFt: z.number().positive(),
   lotLineHandle: z.string().optional(),
+  pivot: LotLinePivotSchema.optional(),
   tolerance: z.number().positive().optional(),
 });
 
@@ -292,6 +299,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
           parcelName: args.parcelName,
           targetAreaSqFt: args.targetAreaSqFt,
           lotLineHandle: args.lotLineHandle ?? null,
+          pivot: args.pivot ?? null,
           tolerance: args.tolerance ?? 1.0,
         }),
       ),
@@ -347,7 +355,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel",
       displayName: "Civil 3D Parcel",
-      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust slides the straight lot line two lots share, staying parallel, until parcelName has targetAreaSqFt (square feet); the lot on the other side gives or takes the difference, and lotLineHandle picks the line when there are several (the refusal lists them). When two lot lines lie exactly on each other (lots drawn separately), one is deleted and the answer says so (duplicateLinesRemoved). Parcels need a site: create_site makes one when list_sites shows none.",
+      description: "Reads, creates, edits, and reports Civil 3D parcel and site data through a single domain tool. lot_line_adjust slides the straight lot line two lots share, staying parallel, until parcelName has targetAreaSqFt (square feet), or with pivot {x, y} swings it around that end; the lot on the other side gives or takes the difference, and lotLineHandle picks the line when there are several (the refusal lists them). When two lot lines lie exactly on each other (lots drawn separately), one is deleted and the answer says so (duplicateLinesRemoved). Parcels need a site: create_site makes one when list_sites shows none.",
       inputShape: canonicalParcelInputShape,
       supportedActions: ["list_sites", "create_site", "list", "get", "create", "edit", "lot_line_adjust", "report", "export_report"],
       resolveAction: (rawArgs) => ({
@@ -410,12 +418,13 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_parcel_lot_line_adjust",
       displayName: "Civil 3D Parcel Lot Line Adjust",
-      description: "Slides the straight lot line a parcel shares with one other lot, staying parallel, until the parcel has the target area (square feet). The other lot gives or takes the difference.",
+      description: "Slides the straight lot line a parcel shares with one other lot, staying parallel, until the parcel has the target area (square feet); with pivot {x, y} it swings around that end instead. The other lot gives or takes the difference.",
       inputShape: {
         siteName: z.string(),
         parcelName: z.string(),
         targetAreaSqFt: z.number().positive(),
         lotLineHandle: z.string().optional(),
+        pivot: LotLinePivotSchema.optional(),
         tolerance: z.number().positive().optional(),
       },
       supportedActions: ["lot_line_adjust"],
@@ -427,6 +436,7 @@ export const PARCEL_DOMAIN_DEFINITION: DomainToolDefinition = {
           parcelName: rawArgs.parcelName,
           targetAreaSqFt: rawArgs.targetAreaSqFt,
           lotLineHandle: rawArgs.lotLineHandle,
+          pivot: rawArgs.pivot,
           tolerance: rawArgs.tolerance,
         },
       }),

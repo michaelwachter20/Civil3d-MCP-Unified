@@ -335,7 +335,9 @@ try
   NetworkMathChecks.Run();
   // Paper choice, fit, plot-scale text and PDF page sizes for PDF publishing (PaperMathChecks.cs).
   PaperMathChecks.Run();
-  // Sliding a lot line to an area (LotLineMathChecks.cs).
+  // Swapping a surface's triangle edges (EdgeSwapMathChecks.cs).
+  EdgeSwapMathChecks.Run();
+  // Sliding or swinging a lot line to an area (LotLineMathChecks.cs).
   LotLineMathChecks.Run();
 // The PI table of an alignment (AlignmentPiChecks.cs).
 AlignmentPiChecks.Run();

@@ -14,8 +14,7 @@
  * hydraulic_analysis) need none. Every create/add/edit/delete action needs an approvalToken, and so do size_network
  * with applyChanges (without it, it only recommends and needs none), automate_profile_view and
  * export_pressure_network (a read that returns data, but "export" in its name triggers the name rule).
- * set_pressure_cover and connect_pressure_networks are declared `unsupported` (the plugin always refuses them) and are in
- * no exposure. The composite actions make one
+ * set_pressure_cover is declared `unsupported` (the plugin always refuses it) and is in no exposure. The composite actions make one
  * plugin write per step, so each step is its own undo step (the tool descriptions say so).
  */
 import { z } from "zod";
@@ -96,9 +95,16 @@ const canonicalPipeInputShape = {
     "add_pressure_fitting",
     "get_pressure_fitting_properties",
     "add_pressure_appurtenance",
+    "connect_pressure_networks",
+    "export_storm_sewers",
   ]),
   name: z.string().optional(),
   networkName: z.string().optional(),
+  targetNetwork: z.string().optional().describe("connect_pressure_networks: the network that stays"),
+  sourceNetwork: z.string().optional().describe("connect_pressure_networks: the network whose parts move into it; it is gone afterwards"),
+  outputPath: z.string().optional().describe("export_storm_sewers: the .stm file to write"),
+  networkNames: z.array(z.string()).optional().describe("export_storm_sewers: gravity networks to write (default all with pipes)"),
+  overwrite: z.boolean().optional().describe("export_storm_sewers: replace an existing file (default false)"),
   pipeName: z.string().optional(),
   structureName: z.string().optional(),
   fittingName: z.string().optional(),
@@ -409,6 +415,12 @@ const PipeConnectPressureNetworksArgsSchema = z.object({
   action: z.literal("connect_pressure_networks"),
   targetNetwork: z.string(),
   sourceNetwork: z.string(),
+});
+const PipeExportStormSewersArgsSchema = z.object({
+  action: z.literal("export_storm_sewers"),
+  outputPath: z.string().min(1),
+  networkNames: z.array(z.string().min(1)).optional(),
+  overwrite: z.boolean().optional(),
 });
 const PipeAddPressurePipeArgsSchema = z.object({
   action: z.literal("add_pressure_pipe"),
@@ -969,8 +981,8 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     // Pressure networks (PressureNetworkCommands.cs): one plugin call per action. Reads: list_pressure_networks,
     // get_pressure_network, export_pressure_network (approval by its name), get_pressure_pipe_properties,
-    // get_pressure_fitting_properties, validate_pressure_network. Unsupported and in no exposure: set_pressure_cover,
-    // connect_pressure_networks. Everything else writes the drawing and needs approval.
+    // get_pressure_fitting_properties, validate_pressure_network. Unsupported and in no exposure: set_pressure_cover.
+    // Everything else writes the drawing and needs approval.
     list_pressure_networks: {
       action: "list_pressure_networks",
       inputSchema: PipeListPressureNetworksArgsSchema,
@@ -1070,6 +1082,22 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         includeCoordinates: args.includeCoordinates,
       })),
     },
+    // Whole gravity networks to a Storm Sewers .stm file (StormSewersCommands.cs); writes a file, so it needs approval.
+    export_storm_sewers: {
+      action: "export_storm_sewers",
+      inputSchema: PipeExportStormSewersArgsSchema,
+      responseSchema: GenericPipeResponseSchema,
+      capabilities: ["export", "generate"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["exportStormSewers"],
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("exportStormSewers", {
+        outputPath: args.outputPath,
+        networkNames: args.networkNames,
+        overwrite: args.overwrite ?? false,
+      })),
+    },
+    // Civil 3D's own merge command, its windows hidden and answered by the plugin (DialogRowPicker.cs): one undo step.
     connect_pressure_networks: {
       action: "connect_pressure_networks",
       inputSchema: PipeConnectPressureNetworksArgsSchema,
@@ -1078,7 +1106,6 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["connectPressureNetworks"],
-      unsupported: "Pressure networks can't be merged from here (the API would leave a part listed in both networks). Use Civil 3D's Connect command.",
       execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("connectPressureNetworks", {
         targetNetwork: args.targetNetwork,
         sourceNetwork: args.sourceNetwork,
@@ -1197,7 +1224,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own, and two can't be merged from here (Civil 3D's Connect command does it).",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own. connect_pressure_networks merges sourceNetwork into targetNetwork in one undo step (sourceNetwork is gone afterwards). export_storm_sewers writes whole gravity networks to a Storm Sewers .stm file.",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
@@ -1206,6 +1233,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "assign_pressure_parts_list", "validate_pressure_network", "export_pressure_network",
         "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
         "add_pressure_fitting", "get_pressure_fitting_properties", "add_pressure_appurtenance",
+        "connect_pressure_networks", "export_storm_sewers",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

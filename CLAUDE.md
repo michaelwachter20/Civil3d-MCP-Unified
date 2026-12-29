@@ -41,7 +41,7 @@ AI client --stdio (MCP)--> build/index.js (TypeScript, Node.js 22.15+) --JSON-RP
 | `src/tools/projectDb.ts`, `projectNotes.ts`, `userKnowledge.ts`, `openDrawing.ts` | The suite's project database (one SQLite file per job), `civil3d_project_notes`, a job's User Knowledge folder, `civil3d_drawing action=open` |
 | `src/tools/practices.ts` | The suite's good practices, `<shared folder>\practices.json` (`civil3d_practices`) |
 | `src/tools/project-db.sql` | Copy of Project Analyzer's `schema/project-db.sql` (a test checks it) |
-| `src/help/`, `src/tools/helpTool.ts` | `civil3d_help`: search of the Autodesk Offline Help installed with Civil 3D, plus the tutorial video catalog (`autodesk_videos.json`) |
+| `src/help/`, `src/tools/helpTool.ts` | `civil3d_help`: Autodesk's online help (the default), the Autodesk Offline Help installed with Civil 3D when that can't answer, and the tutorial video catalog (`autodesk_videos.json`) |
 | `src/standards/` | Framework standards data and service (`civil3d://standards/framework`, standards domain) |
 | `src/utils/` | `SocketClient.ts` / `ConnectionManager.ts` (the TCP client), `logger.ts` (stderr), `requestContext.ts` (request ids, cancellation), `atomicFiles.ts` (locks, backups, atomic writes) |
 | `Civil3D-MCP-Plugin/PluginEntry.cs`, `McpRibbon.cs` | Plugin load, the `C3DMCP*` / `MCPRUN` / `MCPSCRIPTS` commands, the ribbon tab |

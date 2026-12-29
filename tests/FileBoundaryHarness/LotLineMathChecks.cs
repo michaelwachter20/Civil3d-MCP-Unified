@@ -48,7 +48,20 @@ internal static class LotLineMathChecks
     // A line that isn't the whole boundary between the two lots is refused.
     var backs = Lot((100, 0), (200, 0), (200, 50), (100, 50));
     Check(Slide(left, backs, a, b, 100, 1e-4) == null, "A line bordering two lots on one side was taken.");
-    Console.WriteLine("Lot line slide checks passed.");
+
+    // Swinging around its foot: the top end runs along y = 100, sweeping a triangle 100 high, so 1500 is 30 along.
+    var swung = Swing(left, right, a, b, 1500, 1e-4)!;
+    Check(swung.Reached && swung.Start == a && Near(swung.End.X, 130) && Near(swung.End.Y, 100) && Near(swung.Distance, Math.Atan(0.3)), "A lot didn't grow by 1500 around its foot.");
+    Check(Near(Swing(left, right, a, b, -2500, 1e-4)!.End.X, 50), "A lot didn't shrink by 2500 around its foot.");
+    Check(Swing(left, right, b, a, 1500, 1e-4)! is var top && Near(top.End.X, 130) && Near(top.End.Y, 0), "A lot didn't grow around its top.");
+    Check(Near(Swing(Turned(left), right, a, b, 1500, 1e-4)!.End.X, 130), "The way round the boundary changed the swing.");
+    Check(Near(Swing(right, left, a, b, 1500, 1e-4)!.End.X, 70), "The neighbor didn't grow the other way.");
+    // Past the neighbor's far corner: 5000 to the corner, then down its side, 100 x 50 / 2 more.
+    Check(Swing(left, right, a, b, 7500, 1e-4)! is { Reached: true } round && Near(round.End.X, 200) && Math.Abs(round.End.Y - 50) < 0.01, "The swing didn't go round the corner.");
+    Check(Swing(left, right, a, b, 12000, 1e-4)! is { Reached: false, Gained: > 9000 and < 10001 }, "The line swung past the end of the neighbor.");
+    Check(Swing(curvedLeft, curvedRight, new Spot(100, 200), OnArc(100), 1000, 1e-4)! is { Reached: true } onCurve && Near(onCurve.End.Y, OnArc(onCurve.End.X).Y), "The swinging end left the curve.");
+    Check(Swing(left, backs, a, b, 100, 1e-4) == null, "A line bordering two lots on one side was swung.");
+    Console.WriteLine("Lot line slide and swing checks passed.");
   }
 
   private static Piece Line(Spot from, Spot to) => new(from, new((from.X + to.X) / 2, (from.Y + to.Y) / 2), to);
