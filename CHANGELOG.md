@@ -82,6 +82,7 @@ both parts.
 - **A lot line can be slid to an area.** `civil3d_parcel` `lot_line_adjust` always refused. It now slides the straight line
   two lots share, staying parallel, until the lot has the area asked for; the other lot gives or takes the difference.
   Civil 3D's own area is checked, and when the lot can't get there nothing changes and the answer says how far it could go.
+  When two lot lines lie exactly on each other (lots drawn separately), one is deleted, and the answer says so.
 - **A sheet set over several drawings exports to one PDF.** `sheet_set_export` refused a set with sheets in other drawings.
   Each sheet is now plotted from its own drawing's saved file, and none of them has to be open. It warns about an open
   drawing with changes that aren't saved.
