@@ -539,6 +539,60 @@ approves, test, commit, then delete the clone.
   **Fixed 2026-12-10:** those commands now open the same Allow / Don't allow window as the points question first,
   showing the command and the path (FileWriteGate, ConsentWindow).
 
+## Second look at ten of them - done 2026-12-29 (nothing built yet: the user picks)
+
+Checked again for what is new since the reviews above. No code change: antonhofstader (af872ce), DaniGhosy (10b1900),
+HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). Sacred-G (9e437a3) and barbosaihan
+(344ad15) have nothing we don't already build on. Read again: nezolder at cb27fd8 (131 commits since; measured on Civil
+3D 2025.2.6), Jjo37/new-acad at 80d8b15 (v1.21 / Hank 1.0.1), arihov at 1206337 (v0.5.0), medmonie at 2d52856 (v0.33.0,
+**noncommercial license: ideas only**). New: thanhvannguyendiy-tech/civil3d-mcp-server at 9615a56 (v1.2.0, MIT,
+"Copyright (c) 2026 thanhvannguyendiy-tech", 36 tools, Civil 3D 2022-2024).
+
+"Read" = the gap was confirmed in our code. "Live" = whether it happens on 2027 needs a test on a throwaway drawing.
+
+**Wrong or risky in ours**
+
+- **F1** Missing subassembly files (a .pkt on an unreachable drive): a rebuild drops those parts without an error and the
+  corridor reads up to date. We never read `Subassembly.Status` before `Corridor.Rebuild()`. nezolder. Read; live.
+- **F2** `size_network` judges velocity as flow over the full pipe area, so a steep, part-full pipe is upsized for
+  nothing and its velocity reported too low. PipeMath already has the part-full math. arihov. Read.
+- **F3** Undo that only changed existing objects answers `ok: true` though nothing was checked (UndoGuard.RunCheck);
+  undoing a change to an existing TIN surface crashed 2025 or left the change in place. nezolder. Read; crash live.
+- **F4** Profile view bands: `view_band_set` and `view_create` never set which profiles the bands show and report
+  success; medmonie saw labels off and empty rows on 2027. medmonie, arihov. Read; symptom live.
+- **F5** Script calls that ended Civil 3D and that we don't refuse: `Profile.IsEditable`, `Feature.IsEditableFeature`,
+  `Point.IsHidden` on a subassembly opened for read, `QTOUtility.GenerateXMLReport`, looping over the triangles of an
+  empty TIN (three of our skills loop without checking `Count`), display components of an assembly or intersection style
+  opened for read. nezolder, medmonie. Read.
+- **F6** The preview's walk over `GetAllObjects()` (ScriptChangeList.cs) leaves wrappers finalized on another thread;
+  theirs led to crashes and unreadable corridors until `GC.SuppressFinalize` was called on each. nezolder. Read; live.
+- **F7** `requireSaved` / `backup` treat a changed sheet viewport (DBMOD bit 8) as saved. nezolder. Read.
+- **F8** Shape quantities at a station shared by two regions use one region's section for both; `section_at` gives
+  offset-assembly points in the assembly's own system. nezolder. Read; live.
+- **F9** A changed subassembly parameter answers without saying the corridors need a rebuild, and a rebuild in the same
+  transaction built the old values. medmonie. Read; live.
+- **F10** Smaller: `LockToStation` survives a preview; the superelevation maximum check passes an alignment never
+  designed; a region added between others is accepted with an overlap up to 0.001; a moved 3D polyline target can be
+  ignored by a rebuild. nezolder. Read; live.
+
+**Worth offering**
+
+- **N1** Pipes and structures drawn in the profile view, with labels (`Part.AddToProfileView`). arihov.
+- **N2** Edit an existing corridor region: frequency, stations, at sample lines. medmonie, nezolder.
+- **N3** Change a design profile's grade points in place (raise, move, replace). nezolder.
+- **N4** "Not found" answers that name the closest matches; feature lines by handle when unnamed. new-acad.
+- **N5** Point groups' full rules and the point list filtered by raw description, elevation or area (read only). thanhvan.
+- **N6** Change a pipe's inverts or slope holding one end; maximum cover. arihov (its own math is half a diameter off).
+- **N7** Many corridor regions from a table with one rebuild. new-acad.
+- **N8** Corridor transitions (lane width or slope by station). arihov, nezolder.
+- **N9** Find and replace text across a drawing, with a preview; missing-font check. new-acad.
+- **N10** Surface build options (maximum triangle length). medmonie.
+- **N11** Stakeout list; built edge against target check; breaklines from shots by code; section sheet helpers. nezolder.
+- **N12** Import an assembly or .pkt; per-station corridor overrides; LandXML of surfaces and pipes. medmonie, new-acad.
+
+**Not better, or not carried over:** holding garbage collection after every write (nezolder; F6 is the likelier cause),
+corridor targets surviving an undo (ours were put back on 2027), thanhvan's dry run and unit guards, COGO points made
+without asking (thanhvan), bulk COGO edits (medmonie), the fixed-shape typical-section generator (new-acad).
 ## Queue (found 2026-12-03 by GitHub search "civil 3d mcp", "civil3d mcp", "autocad mcp"; forks and empty repos skipped)
 
 Civil 3D focused, in planned order. "Ideas only" = no license or one that doesn't allow reuse: re-implement ideas,
