@@ -35,6 +35,10 @@ public sealed class ScriptContext
   private BlockTableRecord? _modelSpace;
   private readonly Dictionary<string, ReferenceDrawing> _references = new(StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>The first handle this run can hand out: an object from here on was made by the run itself.
+  /// (DBObject.IsNewObject is false for a sample line made a moment ago.)</summary>
+  private readonly long _firstNewHandle;
+
   /// <summary>Built by ScriptEngine for one run; the transaction belongs to the engine, which commits or aborts it.</summary>
   public ScriptContext(
     Document document,
@@ -53,6 +57,7 @@ public sealed class ScriptContext
     Args = new ScriptArgs(args);
     IsWriteMode = isWriteMode;
     CancellationToken = cancellationToken;
+    _firstNewHandle = database.Handseed.Value;
   }
 
   /// <summary>Active AutoCAD document.</summary>
@@ -207,7 +212,8 @@ public sealed class ScriptContext
   /// unsampled and sampled again. Sample lines that existed before a source was sampled may still get no section
   /// data through the API; with <paramref name="rebuildExistingLines"/> those lines are recreated (same name,
   /// vertices, layer, style) together with their section views (same location, style, layer, ranges), which always
-  /// gives them sections. Returns the resulting sources.
+  /// gives them sections. Returns the resulting sources. Refused, before anything changes, when a rebuild would erase
+  /// lines this same run made in a group that was already there: that can't be rolled back (see below).
   /// </summary>
   public IReadOnlyList<SectionSourceInfo> SetSectionSources(ObjectId sampleLineGroupId, IEnumerable<string> sampledNames, ObjectId sectionStyleId, bool rebuildExistingLines = true)
   {
@@ -224,6 +230,17 @@ public sealed class ScriptContext
       sources.Select(source => source.SourceId),
       id => Get<DBObject>(id) is Autodesk.Civil.DatabaseServices.Entity civilEntity ? civilEntity.Name : null,
       names, Database);
+    // A line made in this run, then a sampling change, then that line erased: rolling that back (a preview, or an error
+    // later in the script) left the group listing erased lines and its real lines renamed "(1)", so reads of it failed
+    // (live 2026-12-29). A group made in the same run goes away whole and is fine, and so is sampling first.
+    if (rebuildExistingLines && wanted.Count > 0 && !IsFromThisRun(sampleLineGroupId)
+      && group.GetSampleLineIds().Cast<ObjectId>().Any(id => !id.IsErased && IsFromThisRun(id)))
+    {
+      throw new InvalidOperationException(
+        $"SetSectionSources would rebuild sample lines this script made itself in group '{group.Name}' (an earlier SetSectionSources call makes them too), and Civil 3D can't take that back. "
+        + "Turn on all the sampling before the script makes lines: name every source in one call, or, for a style per source, pass rebuildExistingLines: false in every call but the last. Create new sample lines after that.");
+    }
+
     foreach (var source in sources)
     {
       if (!wanted.Contains(source.SourceId))
@@ -252,14 +269,15 @@ public sealed class ScriptContext
     return SectionSources(sampleLineGroupId);
   }
 
+  private bool IsFromThisRun(ObjectId id) => id.Handle.Value >= _firstNewHandle;
+
   /// <summary>Erases and recreates every sample line of the group (same name, vertices, layer, style) and its section
   /// views (same name, location, style, layer, offset and elevation ranges), so lines made before a source was sampled
   /// get its sections. Changes the drawing (write mode only, inside the run's transaction).</summary>
   private void RecreateSampleLines(Autodesk.Civil.DatabaseServices.SampleLineGroup group)
   {
-    // Not the erased ones: until the commit the group still lists the lines an earlier call in this script erased.
-    // Erasing one again failed on its name, and the rollback then left erased lines in the group and real lines
-    // renamed "(1)" (live 2026-12-29).
+    // Not the erased ones: until the commit the group still lists the lines an earlier call in this script erased, and
+    // recreating one of those fails on its name.
     foreach (var lineId in group.GetSampleLineIds().Cast<ObjectId>().Where(id => !id.IsErased).ToList())
     {
       var line = Get<Autodesk.Civil.DatabaseServices.SampleLine>(lineId, OpenMode.ForWrite);

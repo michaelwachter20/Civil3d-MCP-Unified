@@ -58,6 +58,8 @@ to show the settings. Make the rest so each lands exactly where the sheet expect
 - Sampling: a new sample line group samples nothing. Turn sources on with the `SetSectionSources(groupId, names, styleId)`
   helper (write mode). Through the API, sample lines that existed before their sources were sampled never get section data
   (unsample/resample does not fix it; the dialog does); the helper recreates such lines and their views by default.
+  In one script, turn on all the sampling before making lines in a group that already exists: name every source in one
+  call or, for a style per source, pass `rebuildExistingLines: false` in all but the last. The other order is refused.
   Simplest: sample first, then create the sample lines. Section point counts are only valid in a later run.
 - `SectionView.Create(name, sampleLineId, location)` makes a view with automatic ranges and the default style; set
   `StyleId`, `Layer`, and turn off automatic ranges before setting them.
