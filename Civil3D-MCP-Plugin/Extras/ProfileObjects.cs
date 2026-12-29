@@ -12,7 +12,7 @@ using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;
 namespace Civil3DMcpPlugin.Extras;
 
 /// <summary>What Civil 3D doesn't show, counted per view. <paramref name="Outside"/>: left out, above or below the view.
-/// <paramref name="Through"/>: left out, a line with no corner inside the view. <paramref name="Cut"/>: added, but a part of
+/// <paramref name="Through"/>: left out, a line of which nothing or only dots would be drawn. <paramref name="Cut"/>: added, but a part of
 /// the line that leads past an end of the alignment isn't drawn.</summary>
 internal sealed record NotShown(int Outside, int Through, int Cut);
 
@@ -67,7 +67,8 @@ internal static class ProfileObjects
         var beside = along.Near.Where(one => one.Station >= view.StationStart - 1e-6 && one.Station <= view.StationEnd + 1e-6).ToList();
         if (beside.Count == 0) continue;
         var inside = along.Corners.Select(station => station >= view.StationStart && station <= view.StationEnd).ToList();
-        if (inside.Count > 0 && !inside.Contains(true))
+        var pieces = Enumerable.Range(0, Math.Max(inside.Count - 1, 0)).Where(i => inside[i] || inside[i + 1]).ToList();
+        if (inside.Count > 0 && !pieces.Any(Whole))
         {
           through++;
           continue;
@@ -75,7 +76,9 @@ internal static class ProfileObjects
 
         if (grows || beside.Any(one => one.Elevation >= view.ElevationMin - 1e-6 && one.Elevation <= view.ElevationMax + 1e-6)) fits.Add(source);
         else outside++;
-        if (fits.Contains(source) && Enumerable.Range(0, Math.Max(inside.Count - 1, 0)).Any(i => inside[i] && along.Corners[i + 1] == null || inside[i + 1] && along.Corners[i] == null)) cut++;
+        if (fits.Contains(source) && !pieces.All(Whole)) cut++;
+
+        bool Whole(int i) => along.Corners[i] != null && along.Corners[i + 1] != null;
       }
 
       if (fits.Count > 0) plans.Add(new ViewPlan(id, view.Name, fits.ToArray()));

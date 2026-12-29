@@ -117,8 +117,9 @@ describe("Civil 3D Extras", () => {
   it("says which lines a profile view can't show, instead of counting them as added", () => {
     // Seen live: Civil 3D draws a line only from a corner inside the view, and not to a corner past the alignment's end.
     const source = code("Extras/ProfileObjects.cs");
-    expect(source).toMatch(/if \(inside\.Count > 0 && !inside\.Contains\(true\)\)\s*\{\s*through\+\+;\s*continue;/);
-    expect(source).toContain("inside[i] && along.Corners[i + 1] == null || inside[i + 1] && along.Corners[i] == null");
+    expect(source).toContain("Where(i => inside[i] || inside[i + 1])");
+    expect(source).toMatch(/if \(inside\.Count > 0 && !pieces\.Any\(Whole\)\)\s*\{\s*through\+\+;\s*continue;/);
+    expect(source).toMatch(/!pieces\.All\(Whole\)\) cut\+\+;\s*bool Whole\(int i\) => along\.Corners\[i\] != null && along\.Corners\[i \+ 1\] != null;/);
     const commands = code("Extras/ProfileCommands.cs");
     expect(commands).toContain("if (missing.Through > 0)");
     expect(commands).toContain("if (missing.Cut > 0)");

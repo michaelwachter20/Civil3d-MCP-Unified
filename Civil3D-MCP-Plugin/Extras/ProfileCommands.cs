@@ -47,7 +47,7 @@ public sealed partial class ExtrasCommands
     }
 
     SayOutside(editor, missing.Outside, "profile view");
-    if (missing.Through > 0) editor.WriteMessage($"\nLeft out {Count(missing.Through, "placement")} of a line that runs through a profile view without a corner inside it: Civil 3D shows a line only where it has one. Add a corner or elevation point on the line inside the view, then add it again.");
+    if (missing.Through > 0) editor.WriteMessage($"\nLeft out {Count(missing.Through, "placement")} of a line Civil 3D wouldn't draw there: it draws a line only from a corner inside the profile view to the next corner beside the alignment. Add a corner or elevation point on the line inside the view (and one just before the end of the alignment, if the line goes past it), then add it again.");
     if (plans.Count == 0)
     {
       if (missing != new NotShown(0, 0, 0)) return;
