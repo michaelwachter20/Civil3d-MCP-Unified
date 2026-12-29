@@ -87,6 +87,37 @@ public static class PluginRuntime
   private static readonly AsyncLocal<string?> CurrentRequestId = new();
   private static readonly AsyncLocal<CancellationToken> CurrentRequestCancellation = new();
   private static readonly AsyncLocal<string?> CurrentExpectedDrawingIdentity = new();
+  private static readonly AsyncLocal<CivilWarnings?> CurrentCivilWarnings = new();
+
+  /// <summary>What Civil 3D logged in its event list during one request.</summary>
+  private sealed class CivilWarnings
+  {
+    public List<CivilEvent> Events { get; } = new();
+
+    public int More { get; set; }
+  }
+
+  /// <summary>Adds the events one run logged to this request's answer (`civil3dWarnings`). Main thread, one run at a time.</summary>
+  internal static void NoteCivilWarnings(List<CivilEvent> events, int more)
+  {
+    if (events.Count == 0 || CurrentCivilWarnings.Value is not { } warnings) return;
+    warnings.Events.AddRange(events.Where(one => !warnings.Events.Contains(one)));
+    warnings.More += more;
+  }
+
+  /// <summary>An object answer with <c>civil3dWarnings</c> when Civil 3D logged any; every other answer as it is.</summary>
+  private static object? WithCivilWarnings(object? result)
+  {
+    if (CurrentCivilWarnings.Value is not { Events.Count: > 0 } warnings
+      || JsonRpcProtocol.ToNode(result) is not System.Text.Json.Nodes.JsonObject answer) return result;
+    answer["civil3dWarnings"] = JsonRpcProtocol.ToNode(new Dictionary<string, object?>
+    {
+      ["events"] = warnings.Events,
+      ["more"] = warnings.More > 0 ? warnings.More : null,
+      ["note"] = "Civil 3D logged these during this call. Its event window was kept closed, so tell the user (View tab, Event Viewer lists them).",
+    });
+    return answer;
+  }
   private const int MaxQueuedHostOperations = 64;
   private static int _queueDepth;
   private static int _activeOperations;
@@ -267,6 +298,7 @@ public static class PluginRuntime
     CurrentRequestOperation.Value = method;
     CurrentRequestId.Value = id?.ToJsonString();
     CurrentRequestCancellation.Value = cancellationToken;
+    CurrentCivilWarnings.Value = new CivilWarnings();
 
     var timer = System.Diagnostics.Stopwatch.StartNew();
     var ended = "completed";
@@ -277,7 +309,7 @@ public static class PluginRuntime
       PluginLog.Info("Dispatch", $"-> {method} [{CurrentRequestId.Value ?? "no-id"}]");
       var result = await CommandDispatcher.DispatchAsync(method, parameters, cancellationToken);
       PluginLog.Debug("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] ok durationMs={timer.ElapsedMilliseconds}");
-      return JsonRpcProtocol.SerializeResult(id, result);
+      return JsonRpcProtocol.SerializeResult(id, WithCivilWarnings(result));
     }
     catch (JsonRpcDispatchException ex)
     {

@@ -31,6 +31,8 @@
 
 **Changed**
 
+- **Civil 3D's event window (Panorama) no longer pops up during an AI change.** The warnings Civil 3D logs come back to the AI
+  as `civil3dWarnings`, for it to tell you, and stay in the Event Viewer. A window you have open or docked stays as it is.
 - **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
   when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
   **Search Autodesk's online help** is off.

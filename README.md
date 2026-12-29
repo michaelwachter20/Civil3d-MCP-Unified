@@ -251,7 +251,8 @@ Several independent layers decide what the AI may do. The first two are yours, o
   changing any of them makes it invalid. Your AI app shows these calls, so you see what is asked.
 - **Previews and checks.** `preview: true` runs a write and rolls it back, showing what it would change. Every write
   reports what it added, changed and erased, and dedicated tools re-read what they promised (`verified: match`, or a
-  `verificationWarning` the AI must tell you about). Before a long or risky write the AI can ask for
+  `verificationWarning` the AI must tell you about). When Civil 3D logs a warning during an AI change, its event window
+  (Panorama) stays closed and the AI tells you the warning instead (`civil3dWarnings`). Before a long or risky write the AI can ask for
   `requireSaved: true` (nothing runs with unsaved changes) and `backup: true` (the saved DWG is copied to
   `%LOCALAPPDATA%\Civil3DMcpPlugin\backups` first; the newest 5 per drawing are kept).
 - **A failed call says whether it ran** (`outcome`): `not_started`, `failed` (rolled back) or `unknown` (no answer

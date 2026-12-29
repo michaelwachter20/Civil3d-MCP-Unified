@@ -24,11 +24,14 @@ internal static class JsonRpcProtocol
     {
       ["jsonrpc"] = "2.0",
       ["id"] = id?.DeepClone(),
-      ["result"] = result == null ? null : JsonSerializer.SerializeToNode(result, SerializerOptions),
+      ["result"] = ToNode(result),
     };
 
     return response.ToJsonString(SerializerOptions);
   }
+
+  /// <summary>A handler's return value as JSON, the way every answer is written.</summary>
+  public static JsonNode? ToNode(object? value) => value == null ? null : JsonSerializer.SerializeToNode(value, SerializerOptions);
 
   /// <summary>An error response: <c>{jsonrpc, id, error: {code: numericCode, message, data: {code: domainCode}}}</c>.</summary>
   public static string SerializeError(JsonNode? id, int numericCode, string domainCode, string message)

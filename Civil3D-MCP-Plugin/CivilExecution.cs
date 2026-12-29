@@ -370,6 +370,8 @@ public static class CivilExecution
     // all read as no request (2026-12-03 review). Restored at the start of Callback.
     var requestContext = ExecutionContext.Capture();
     var cancellationToken = PluginRuntime.GetCurrentRequestCancellationToken();
+    EventWindow? events = null;
+    Document? drawing = null;
 
     async Task Callback(object? _)
     {
@@ -404,19 +406,28 @@ public static class CivilExecution
       var keptNothing = new System.Runtime.CompilerServices.StrongBox<bool>(false);
       RunKeptNothing.Value = keptNothing;
       var succeeded = false;
+      // A warning Civil 3D logs during an AI change goes into the answer, not into a window over the user's work.
+      drawing = document;
+      if (PluginRuntime.InAiRequest && _mainThreadContext != null) events = EventWindow.Start();
+      T result = default!;
+      Exception? failure = null;
       try
       {
-        completion.TrySetResult(await action());
+        result = await action();
         succeeded = true;
       }
       catch (Exception ex)
       {
-        completion.TrySetException(ex);
+        failure = ex;
       }
       finally
       {
         if (document != null) UndoGuard.RunEnded(document, succeeded, keptNothing.Value);
       }
+
+      // Last: the request goes on from here on another thread.
+      if (failure != null) completion.TrySetException(failure);
+      else completion.TrySetResult(result);
     }
 
     // DocumentManager.ExecuteInCommandContextAsync must be called on the main thread in
@@ -459,7 +470,49 @@ public static class CivilExecution
       throw BusyError();
     }
 
-    return await completion.Task;
+    try
+    {
+      return await completion.Task;
+    }
+    finally
+    {
+      if (events != null) await FinishEventsAsync(events, drawing);
+    }
+  }
+
+  /// <summary>
+  /// Closes the event window a run opened and notes what was logged. After the run, not in it: Civil 3D adds the row to
+  /// its list only once the command has ended (seen live 2026-12-29), so this waits for it, half a second at most, and
+  /// only when the window was about to open or is open.
+  /// </summary>
+  private static async Task FinishEventsAsync(EventWindow events, Document? drawing)
+  {
+    var patience = TimeSpan.FromSeconds(2);
+    try
+    {
+      while (await OnMainThreadAsync(events.RowsStillComing, patience)) await Task.Delay(30);
+    }
+    catch (TimeoutException)
+    {
+      // Civil 3D is busy; the end below runs once it is free.
+    }
+
+    try
+    {
+      await OnMainThreadAsync(() =>
+      {
+        using (events)
+        {
+          var logged = events.End(read: App.DocumentManager.MdiActiveDocument == drawing, out var more);
+          PluginRuntime.NoteCivilWarnings(logged, more);
+          return true;
+        }
+      }, patience);
+    }
+    catch (TimeoutException)
+    {
+      PluginLog.Warn("EventWindow", "Civil 3D is busy: the event window is closed once it is free, and this answer has no civil3dWarnings.");
+    }
   }
 
   /// <summary>Runs a small read on the main thread outside the request queue, with a timeout.</summary>

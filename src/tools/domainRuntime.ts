@@ -243,14 +243,14 @@ export function withIgnoredArguments(result: unknown, ignored: string[]): unknow
 }
 
 /**
- * The plugin's post-commit verification (`verified`, `verificationWarning`; PostCommitVerification.cs) kept on an
- * answer whose response schema doesn't list them: a strict schema would otherwise drop the one field saying the
- * drawing doesn't hold what was asked.
+ * The plugin's post-commit verification (`verified`, `verificationWarning`; PostCommitVerification.cs) and what Civil 3D
+ * logged during the call (`civil3dWarnings`; EventWindow.cs) kept on an answer whose response schema doesn't list them:
+ * a strict schema would otherwise drop the fields saying the drawing doesn't hold what was asked, or why.
  */
 export function keepVerification(raw: unknown, validated: unknown): unknown {
   if (!isRecord(raw) || !isRecord(validated)) return validated;
   const kept = { ...validated };
-  for (const key of ["verified", "verificationWarning"]) {
+  for (const key of ["verified", "verificationWarning", "civil3dWarnings"]) {
     if (key in raw && !(key in kept)) kept[key] = raw[key];
   }
   return kept;

@@ -21,7 +21,7 @@ export const SERVER_INSTRUCTIONS = [
   "Civil 3D MCP drives a live Autodesk Civil 3D drawing.",
   `FIRST in every chat, read the skill '${BRIEFING_SKILL}' (civil3d_skills action=read): it has the full rules and, with it, the user's standing preferences, the suite's good practices and the user's own skills. Follow them.`,
   "Each Civil 3D window with the AI connection on is a numbered session; when calls say several are on, ask the user which session number to work in and call civil3d_session action=use.",
-  "The user sets what you may do on the ribbon (AI Permissions). A refusal coded CIVIL3D.PERMISSION_DENIED or CIVIL3D.PAUSED is their decision: don't work around it; say what you would do and ask them. When a write's answer has verificationWarning, tell the user what differs before building on it.",
+  "The user sets what you may do on the ribbon (AI Permissions). A refusal coded CIVIL3D.PERMISSION_DENIED or CIVIL3D.PAUSED is their decision: don't work around it; say what you would do and ask them. When a write's answer has verificationWarning, tell the user what differs before building on it; tell them what civil3dWarnings lists too.",
   "Before writing new C#, look for an existing solution: civil3d_script action=list (saved scripts) and civil3d_skills action=search (proven templates). Prefer a dedicated civil3d_* tool when one fits.",
   "Never move, explode or edit COGO points or other survey data unless the user explicitly asks; point labels can be moved.",
   "Points from a file come in only through civil3d_point action=import_file. Make points any other way only when the user asks for them; Civil 3D then asks the user in a window first, and a no means nothing is created.",
