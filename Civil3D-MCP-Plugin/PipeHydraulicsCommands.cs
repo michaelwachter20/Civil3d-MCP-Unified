@@ -379,7 +379,7 @@ public static class PipeHydraulicsCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{name}' was not found.");
+    throw LookupUtils.NotFound("Pipe network", name, LookupUtils.NamesOf(transaction, candidates.SelectMany(ToObjectIds)));
   }
 
   /// <summary>The structure of this network named <paramref name="structureName"/> (case-insensitive), or
@@ -392,7 +392,9 @@ public static class PipeHydraulicsCommands
       if (string.Equals(CivilObjectUtils.GetName(structure), structureName, StringComparison.OrdinalIgnoreCase))
         return structure;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Structure '{structureName}' was not found.");
+    throw LookupUtils.NotFound("Structure", structureName,
+      LookupUtils.NamesOf(transaction, GetChildObjectIds(network, "GetStructureIds", "StructureIds", "Structures", "StructureCollection")),
+      $"in network '{CivilObjectUtils.GetName(network)}'");
   }
 
   /// <summary>A pipe's least cover, or null with no reference surface: Civil 3D gives 0 then, not a real depth.</summary>

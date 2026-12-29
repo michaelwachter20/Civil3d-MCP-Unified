@@ -352,7 +352,7 @@ public static class SectionCommands
         };
       }
 
-      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sample line group '{sampleLineGroupName}' was not found.");
+      throw LookupUtils.NotFound("Sample line group", sampleLineGroupName, LookupUtils.NamesOf(transaction, groupIds), $"on alignment '{alignment.Name}'");
     });
   }
 
@@ -698,7 +698,7 @@ public static class SectionCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Sample line group '{sampleLineGroupName}' was not found.");
+    throw LookupUtils.NotFound("Sample line group", sampleLineGroupName, LookupUtils.NamesOf(transaction, groupIds), $"on alignment '{alignment.Name}'");
   }
 
   /// <summary>The alignment's sample line groups, or only the one named (empty when none match).</summary>

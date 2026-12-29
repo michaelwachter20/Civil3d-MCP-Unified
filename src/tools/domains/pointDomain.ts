@@ -53,7 +53,22 @@ const PointGroupSchema = z.object({
   pointCount: z.number(),
   includePattern: z.string().nullable(),
   excludePattern: z.string().nullable(),
+  // Optional from here: a plugin older than 3.5 doesn't send them.
+  rules: z.object({}).passthrough().nullable().optional(),
+  isOutOfDate: z.boolean().optional(),
+  isLocked: z.boolean().optional(),
+  isAllPointsGroup: z.boolean().optional(),
+  overridesElevation: z.boolean().optional(),
+  overridesRawDescription: z.boolean().optional(),
 });
+
+/** list: only the points that match, all filters together. */
+const PointListFilterShape = {
+  rawDescriptionMatch: z.string().optional().describe("list: only points whose raw description matches one of these comma-separated patterns, * and ? allowed, case ignored (e.g. \"EP*, CL\")"),
+  minElevation: z.number().optional().describe("list: only points at or above this elevation"),
+  maxElevation: z.number().optional().describe("list: only points at or below this elevation"),
+  area: z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() }).optional().describe("list: only points inside this box (x easting, y northing, drawing units)"),
+};
 
 const PointGroupsResponseSchema = z.object({
   groups: z.array(PointGroupSchema),
@@ -100,6 +115,7 @@ const canonicalPointInputShape = {
   groupName: z.string().optional(),
   limit: z.number().optional(),
   offset: z.number().optional(),
+  ...PointListFilterShape,
   pointNumber: z.number().int().positive().optional(),
   points: z.array(PointCreateSchema).optional(),
   startNumber: z.number().int().positive().optional(),
@@ -137,6 +153,7 @@ const PointListArgsSchema = z.object({
   groupName: z.string().optional(),
   limit: z.number().optional(),
   offset: z.number().optional(),
+  ...PointListFilterShape,
 });
 
 const PointGetArgsSchema = z.object({
@@ -276,6 +293,10 @@ export const POINT_DOMAIN_DEFINITION: DomainToolDefinition = {
           // Every point of a real job is hundreds of KB. totalCount says how many there are; limit and offset page them.
           limit: args.limit ?? 500,
           offset: args.offset,
+          rawDescriptionMatch: args.rawDescriptionMatch,
+          minElevation: args.minElevation,
+          maxElevation: args.maxElevation,
+          area: args.area,
         }),
       ),
     },

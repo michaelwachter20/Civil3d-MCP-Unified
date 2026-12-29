@@ -275,7 +275,7 @@ public static class CivilObjectUtils
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Alignment '{name}' was not found.");
+    throw LookupUtils.NotFound("Alignment", name, LookupUtils.NamesOf(transaction, civilDoc.GetAlignmentIds()));
   }
 
   /// <summary>The profile named <paramref name="name"/> (case-insensitive) on <paramref name="alignment"/>. CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
@@ -292,7 +292,7 @@ public static class CivilObjectUtils
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Profile '{name}' was not found on alignment '{alignment.Name}'.");
+    throw LookupUtils.NotFound("Profile", name, LookupUtils.NamesOf(transaction, alignment.GetProfileIds()), $"on alignment '{alignment.Name}'");
   }
 
   /// <summary>The surface named <paramref name="name"/> (case-insensitive), any surface type. CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
@@ -308,7 +308,7 @@ public static class CivilObjectUtils
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Surface '{name}' was not found.");
+    throw LookupUtils.NotFound("Surface", name, LookupUtils.NamesOf(transaction, civilDoc.GetSurfaceIds()));
   }
 
   /// <summary>The corridor named <paramref name="name"/> (case-insensitive). CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
@@ -324,7 +324,7 @@ public static class CivilObjectUtils
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Corridor '{name}' was not found.");
+    throw LookupUtils.NotFound("Corridor", name, LookupUtils.NamesOf(transaction, civilDoc.CorridorCollection));
   }
 
   /// <summary>

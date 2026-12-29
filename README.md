@@ -147,7 +147,9 @@ the plugin can run in a second Civil 3D next to your working one.
   (session 1).` after a quiet spell, and each write's one-line description appears as `[AI] ...` before it runs.
 - **One change = one undo.** Each write (a tool, `civil3d_execute` or a saved script) is one undo group, so `UNDO 1`
   reverts exactly that change. Reads leave no undo steps. `civil3d_drawing action=undo` takes back only the AI's own
-  changes, and refuses when you worked in the drawing after them unless you agree (`force=true`).
+  changes, and refuses when you worked in the drawing after them unless you agree (`force=true`). One exception: undoing a
+  change to a surface that was already there closed Civil 3D 2025 or left the change in place (Ctrl+Z does the same), so
+  the AI asks first (`undoSurfaceEdits=true`). Save before letting it edit a surface.
 - **The view follows the work.** After a write the model-space view pans to what changed, zooming out only if it
   doesn't fit. `C3DMCPFOLLOW` or `CIVIL3D_FOLLOW_VIEW=false` turns that off.
 - **It can see what you see.** `civil3d_drawing action=command_line` returns the command line and recent commands;
@@ -327,7 +329,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_point` | Lists, reads, imports (`import_file` with a Civil 3D point file format), creates, deletes, exports and transforms COGO points; point groups |
+| `civil3d_point` | Lists (by group, raw description, elevation or area), reads, imports (`import_file` with a Civil 3D point file format), creates, deletes, exports and transforms COGO points; point groups and their rules |
 | `create_cogo_point` | Creates one COGO point (asks you in Civil 3D first) |
 | `civil3d_point_export` | Exports COGO points to a text/CSV file |
 | `civil3d_point_transform` | Moves, rotates and scales points (all points only with `allPoints: true`) |
@@ -372,7 +374,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_profile` | Lists, reads, samples, creates (from a surface or as a layout) and deletes profiles; PVIs one at a time or in a checked batch with vertical curves (`add_pvis`); grades, K-value check, as-built vs design comparison (`compare`), profile views |
+| `civil3d_profile` | Lists, reads, samples, creates (from a surface or as a layout) and deletes profiles; PVIs one at a time or in a checked batch with vertical curves (`add_pvis`); existing PVIs raised, lowered or moved in place (`edit_pvis`); grades, K-value check, as-built vs design comparison (`compare`), profile views |
 | `civil3d_profile_report` | Structured profile report with station/elevation sampling |
 | `civil3d_profile_get_elevation` | Elevation and grade at a station |
 | `civil3d_profile_add_pvi` | Adds a PVI to a layout profile |
@@ -381,7 +383,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 | `civil3d_profile_set_grade` | Sets the grade of a tangent |
 | `civil3d_profile_check_k_values` | Checks K-values against AASHTO minimums for the design speed |
 | `civil3d_profile_view_create` | Creates a profile view at an insertion point |
-| `civil3d_profile_view_band_set` | Applies a band set to a profile view |
+| `civil3d_profile_view_band_set` | Applies a band set to a profile view and sets the profiles its bands show |
 
 </details>
 
@@ -448,7 +450,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions, corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`); shape quantities such as pavement and base (`shape_quantities`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`); shape quantities such as pavement and base (`shape_quantities`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -514,15 +516,15 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views |
+| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`) |
 | `civil3d_pipe_catalog` | Parts lists and part names |
 | `civil3d_pipe_network` | Reads networks, pipes and structures; interference check |
 | `civil3d_pipe_network_edit` | Creates networks, adds pipes and structures |
 | `civil3d_pipe_network_hgl_calculate` | Hydraulic grade line for a gravity network |
 | `civil3d_pipe_hydraulic_analysis` | Hydraulic capacity analysis |
 | `civil3d_pipe_structure_properties` | Properties of a structure |
-| `civil3d_pipe_network_size` | Sizes pipes from Manning full-flow capacity with catalog parts |
-| `civil3d_pipe_profile_view_automation` | Profile view setup for a gravity run, with an EG profile |
+| `civil3d_pipe_network_size` | Smallest catalog part that carries each pipe's flow (Manning), with the depth and velocity it runs at |
+| `civil3d_pipe_profile_view_automation` | Profile view setup for a gravity run, with an EG profile and, if asked, the pipes |
 
 </details>
 

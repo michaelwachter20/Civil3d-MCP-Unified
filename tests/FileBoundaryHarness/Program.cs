@@ -446,6 +446,7 @@ DesignCheckChecks.Run();
 
 // Script tools: await refusal, compile hints, API lookup, backup copies (ScriptToolChecks.cs).
 ScriptToolChecks.Run(testRoot);
+  ScriptCrashChecks.Run();
 
   Console.WriteLine("P1 disconnect cancellation, P2 filesystem/JSON-RPC, P4 bounded-job, UTF-8 request, point text, pipe arithmetic, station and point creation checks passed.");
 }

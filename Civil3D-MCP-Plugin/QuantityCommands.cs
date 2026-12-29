@@ -261,7 +261,7 @@ public static class QuantityCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var networkObj = FindPipeNetworkByName(civilDoc, transaction, name)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{name}' was not found.");
+        ?? throw LookupUtils.NotFound("Pipe network", name, LookupUtils.NamesOf(transaction, civilDoc.GetPipeNetworkIds()));
 
       var totalLength = 0.0;
       var pipeCount = 0;
@@ -332,7 +332,7 @@ public static class QuantityCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var networkObj = FindPressureNetworkByName(civilDoc, transaction, name)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pressure network '{name}' was not found.");
+        ?? throw LookupUtils.NotFound("Pressure network", name, LookupUtils.NamesOf(transaction, civilDoc.GetPressurePipeNetworkIds()));
 
       var totalLength = 0.0;
       var pipeCount = 0;

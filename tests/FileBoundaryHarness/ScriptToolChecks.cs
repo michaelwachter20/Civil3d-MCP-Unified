@@ -29,6 +29,41 @@ internal static class ScriptToolChecks
     GeoreferenceFactorsAreRight();
     TimeOfConcentrationIsInHours();
     PviBatchIsChecked();
+    PviLayoutIsChecked();
+    NameHintsPickTheClosest();
+  }
+
+  /// <summary>StationMath.PviLayout: what a raised or moved PVI does to its curves, and the layouts that don't work.</summary>
+  private static void PviLayoutIsChecked()
+  {
+    // 0/100, 400/108 (+2 %), 800/100 (-2 %): the grade change at the middle PVI is 4 %.
+    (double, double, double?, double?)[] Layout(double station, double elevation, double? length, double? k) =>
+      new (double, double, double?, double?)[] { (0, 100, null, null), (station, elevation, length, k), (800, 100, null, null) };
+
+    var kept = StationMath.PviLayout(Layout(400, 108, 200, null));
+    Assert(kept.Problems.Count == 0 && kept.Lengths[1] == 200 && kept.Lengths[0] is null, "A curve set by length keeps its length.");
+    var byK = StationMath.PviLayout(Layout(400, 104, null, 50));
+    Assert(byK.Problems.Count == 0 && Math.Abs(byK.Lengths[1]!.Value - 100) < 1e-9, "A K of 50 over a 2 % change is 100 long.");
+    Assert(StationMath.PviLayout(Layout(400, 124, null, 80)).Problems.Count > 0, "K 80 over a 12 % change is 960, longer than its tangents.");
+    Assert(StationMath.PviLayout(Layout(400, 100, 200, null)).Problems.Count == 1, "No grade change is left for the curve.");
+    Assert(StationMath.PviLayout(Layout(800, 108, null, null)).Problems.Count == 1, "A PVI can't reach its neighbour.");
+    Assert(StationMath.PviLayout(Layout(720, 108, 200, null)).Problems.Count == 1, "A 200 curve 80 from the end runs past it.");
+  }
+
+  /// <summary>NameHints: the closest names for a "not found" answer, and the patterns listCogoPoints takes.</summary>
+  private static void NameHintsPickTheClosest()
+  {
+    Assert(NameHints.Describe("Elm", Array.Empty<string>()) == "There are none.", "No names at all.");
+    Assert(NameHints.Describe("elm stret", new[] { "Standard", "Elm Street", "ELM STREET" }) == "Available: Elm Street, Standard.", "Few names are all listed, the closest first, each once.");
+    var many = Enumerable.Range(1, 60).Select(number => $"MH-{number}").ToList();
+    var hint = NameHints.Describe("MH 07", many);
+    Assert(hint.StartsWith("Closest of 60: ", StringComparison.Ordinal) && hint.Split(',').Length == 8 && hint.Contains("MH-7,"), "Many names: the 8 closest and how many there are: " + hint);
+    Assert(NameHints.Distance("Elm-Street", "elm street") == 0, "Case, spaces and punctuation don't count.");
+    Assert(NameHints.Distance("FG", "Elm FG") < NameHints.Distance("FG", "EG"), "A name that holds the other comes first.");
+
+    Assert(NameHints.Matches("EP*, CL", "EP LT") && NameHints.Matches("EP*, CL", "cl"), "Any of the patterns, ignoring case.");
+    Assert(!NameHints.Matches("EP", "EP LT") && NameHints.Matches("T?P", "TOP") && !NameHints.Matches("T.P", "TOP"), "The whole text, ? for one character, other signs as they are.");
+    Assert(!NameHints.Matches("EP*", null), "No description matches only a pattern that allows it.");
   }
 
   /// <summary>StationMath.PviBatchProblems: duplicates, curves at the ends, and two curves sharing a short tangent.</summary>

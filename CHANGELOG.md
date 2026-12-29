@@ -1,5 +1,60 @@
 # Changelog
 
+## v3.5.0 — 2026-12-29
+
+Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`
+`add_to_profile_view`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`. The plugin changed too, so install
+both parts.
+
+**Fixed**
+
+- **A corridor rebuild no longer drops parts without a word.** When Civil 3D can't find a subassembly's .pkt file (a drive
+  that isn't connected), a rebuild leaves that part out and reports nothing. Every action that rebuilds a corridor now
+  checks first and refuses, naming the files; `allowMissingSubassemblyFiles=true` goes on anyway. Corridor reads list
+  them as `missingSubassemblyFiles`.
+- **`size_network` sizes for flow, not for velocity.** It judged velocity as flow over the full pipe, so a steep, part-full
+  pipe was upsized for nothing. It now takes the smallest part that carries the flow, reports the depth, the percent of
+  capacity and the velocity the water really runs at, and warns (`velocityWarning`) outside the wanted range.
+  `maxDepthRatio` keeps the flow below a depth, e.g. 0.8 for 80 % full. **Recommended sizes can differ from before.**
+- **An undo that couldn't be checked says so.** When the AI's change only touched objects that were already there, the
+  check answered ok; it now answers "not checked". Undoing a change to a surface that was already there asks first
+  (`undoSurfaceEdits`): Civil 3D's own undo of one closed Civil 3D 2025 or left the change in place.
+- **Profile view bands show their profiles.** A band set applied through the API came without the profiles its bands show,
+  and sometimes with the labels off. `view_create` and `view_band_set` now set the ground and design profile, turn the
+  labels on where the band set has them, and list the bands; `bandGroundProfile` and `bandDesignProfile` name the
+  profiles when the alignment has several.
+- **Scripts that would close Civil 3D are refused**, with what to use instead: `IsEditable` and `IsEditableFeature`,
+  `IsHidden` of a subassembly's points opened for read, `QTOUtility.GenerateXMLReport`, `GetAllObjects`, and a loop over a
+  TIN surface's triangles that doesn't check `Triangles.Count` first. **A saved script with such a loop needs that check
+  added**; the three built-in skills that had one are fixed.
+- **A change on a sheet counts as unsaved.** `requireSaved` and the backup took a drawing for saved when only a sheet's
+  viewport had changed.
+- **Corridor quantities at a region boundary** use each region's own section, and `section_at` says when a station is
+  shared and places an offset assembly's points where they are.
+- **A changed subassembly parameter names the corridors to rebuild.**
+- **Smaller corridor fixes:** a new region takes its neighbour's exact boundary when it is within 0.001; `rebuild` has
+  `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
+  superelevation was never designed; a script that sets a sample line's `LockToStation` is refused in a preview, where it
+  couldn't be taken back.
+
+**New**
+
+- **Pipes in a profile view:** `civil3d_pipe` `add_to_profile_view` draws a run (from one structure to another), named
+  parts or the whole network in a profile view, with labels, as one undo step. `automate_profile_view` does it too when
+  told which parts.
+- **Edit grade points in place:** `civil3d_profile` `edit_pvis` raises, lowers or moves PVIs of a design profile. The
+  profile stays the same object, so its labels, views and corridors stay connected. Curves keep their length or K, the
+  whole layout is checked first, and the answer names the corridors to rebuild.
+- **Edit a corridor region:** `civil3d_corridor` `region_edit` changes its stations and section spacing and adds sections,
+  also at a sample line group's stations.
+- **"Not found" answers name the closest matches**, for alignments, profiles, surfaces, corridors, pipes, point groups,
+  feature lines and more. A feature line without a name can be given by its handle.
+- **Points:** `list_groups` shows each group's full rules and whether it is out of date; `list` can be narrowed by raw
+  description, elevation and area. Both only read.
+
+Ideas from nezolder/civil3d-mcp-roslyn, arihov/civil3d-mcp-bridge, Jjo37/new-acad and
+thanhvannguyendiy-tech/civil3d-mcp-server (all MIT) and medmonie's server (ideas only); written fresh for this project.
+
 ## v3.4.7 — 2026-12-24
 
 Finds the latest version of a drawing more reliably. No new tools; the plugin inside Civil 3D does the same as in 3.4.6.

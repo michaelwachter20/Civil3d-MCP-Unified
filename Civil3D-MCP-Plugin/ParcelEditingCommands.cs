@@ -476,8 +476,7 @@ public static class ParcelEditingCommands
       var site = CivilObjectUtils.GetRequiredObject<Site>(transaction, sid, OpenMode.ForRead);
       if (string.Equals(site.Name, siteName, StringComparison.OrdinalIgnoreCase)) return site;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-      $"Site '{siteName}' was not found. list_sites shows the sites; create_site makes a new one.");
+    throw LookupUtils.NotFound("Site", siteName, LookupUtils.NamesOf(transaction, EnumerateSiteIds(civilDoc)), "in this drawing (create_site makes a new one)");
   }
 
   /// <summary>The parcel named <paramref name="parcelName"/> (ignoring case) in the site, opened in
@@ -494,7 +493,7 @@ public static class ParcelEditingCommands
         return parcel;
       }
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Parcel '{parcelName}' was not found in site '{site.Name}'.");
+    throw LookupUtils.NotFound("Parcel", parcelName, LookupUtils.NamesOf(transaction, EnumerateParcelIds(site, transaction)), $"in site '{site.Name}'");
   }
 
   /// <summary>A parcel's corners. The parcel itself is the boundary curve (Civil 3D 2027 has no BaseCurve or

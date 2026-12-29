@@ -60,6 +60,9 @@ Read them: they are mistakes someone already made.
 - Look first: run the read-only version (`civil3d_query`, or a script's `dryRun: true`) and report what would change.
 - Each `civil3d_execute` run is one undo step (`UNDO 1` reverts it), runs in one transaction, and rolls back
   completely if it throws. Keep runs focused so undo stays meaningful.
+- Don't count on undo for a change to a surface that was already there: Civil 3D's undo of one closed Civil 3D 2025 or
+  left the change in place. Before such a change, tell the user and suggest saving first; to take it back, remove the
+  operation or edit it added. After an undo, `verified.ok` null means "not checked": look at the drawing.
 - Never move, explode or edit COGO points, survey figures or other survey data unless the user explicitly asks.
   Point labels can be moved without touching the point.
 - Points from a file come in only through Civil 3D's own importer: `civil3d_point` `import_file` (`list_formats` for

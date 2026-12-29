@@ -84,13 +84,15 @@ describe("units the plugin reads", () => {
     expect(parsed.targetVelocityMax).toBeUndefined();
   });
 
-  it("in a metric drawing a pipe faster than 3.05 m/s is moved up a size, as a 2-10 m/s window would not", async () => {
-    // 300 mm at 10 %: capacity about 0.31 m³/s, so 0.25 m³/s fits but runs at about 3.5 m/s; 450 mm runs at about 1.6.
+  it("in a metric drawing a pipe faster than 3.05 m/s gets a warning, as a 2-10 m/s window would not give", async () => {
+    // 300 mm at 10 %: capacity about 0.31 m³/s, so 0.25 m³/s fits and runs at about 4.9 m/s; a 450 mm pipe would run
+    // about as fast on that slope, so the size stays (until 2026-12-29 it was moved up to 450 mm).
     sendCommandMock.mockImplementation(async (method: string) => method === "getPipeNetwork"
       ? { name: "Storm 1", partsList: "Metric", units: "meters", pipes: [{ name: "P-1", diameter: 0.3, slope: 10, slopePercent: 10, partSizeName: "300 mm PVC", length: 50 }] }
       : { partsLists: [{ name: "Metric", parts: ["300 mm PVC", "450 mm PVC"] }] });
     const result = await PIPE_DOMAIN_DEFINITION.actions.size_network.execute({ action: "size_network", networkName: "Storm 1", defaultDesignFlow: 0.25 } as never) as { recommendations: Array<Record<string, unknown>> };
-    expect(result.recommendations[0]).toMatchObject({ status: "ok", selectedPart: "450 mm PVC", changeNeeded: true, applied: false });
+    expect(result.recommendations[0]).toMatchObject({ status: "ok", selectedPart: "300 mm PVC", changeNeeded: false, applied: false });
+    expect(result.recommendations[0]!.velocityWarning).toMatch(/m\/s, faster than 3\.05/);
     expect(sendCommandMock).not.toHaveBeenCalledWith("resizePipeInNetwork", expect.anything());
   });
 });

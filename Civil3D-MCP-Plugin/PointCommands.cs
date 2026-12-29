@@ -24,15 +24,35 @@ public static class PointCommands
 {
   /// <summary>
   /// listCogoPoints (read-only): the drawing's points sorted by number, optionally only those in point group
-  /// <c>groupName</c>, paged with <c>offset</c> (default 0) and <c>limit</c> (default all). Returns totalCount,
-  /// returnedCount, points (CivilObjectUtils.ToPointData) and units. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown
-  /// group (names compared ignoring case).
+  /// <c>groupName</c>, paged with <c>offset</c> (default 0) and <c>limit</c> (default all). Narrowed further by
+  /// <c>rawDescriptionMatch</c> (comma-separated patterns with * and ?, ignoring case), <c>minElevation</c> /
+  /// <c>maxElevation</c> and <c>area</c> {minX, minY, maxX, maxY}, all together when several are given. Returns
+  /// totalCount (of the points that match), returnedCount, points (CivilObjectUtils.ToPointData) and units. Throws
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown group (names compared ignoring case), CIVIL3D.INVALID_INPUT for an
+  /// incomplete or inside-out area or elevation range.
   /// </summary>
   public static Task<object?> ListCogoPointsAsync(JsonObject? parameters)
   {
     var groupName = PluginRuntime.GetOptionalString(parameters, "groupName");
     var limit = PluginRuntime.GetOptionalInt(parameters, "limit") ?? int.MaxValue;
     var offset = PluginRuntime.GetOptionalInt(parameters, "offset") ?? 0;
+    var descriptions = PluginRuntime.GetOptionalString(parameters, "rawDescriptionMatch");
+    var minElevation = PluginRuntime.GetOptionalDouble(parameters, "minElevation");
+    var maxElevation = PluginRuntime.GetOptionalDouble(parameters, "maxElevation");
+    var area = PluginRuntime.GetParameter(parameters, "area") as JsonObject;
+    double Side(string key) => PluginRuntime.GetOptionalDouble(area, key)
+      ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"area needs minX, minY, maxX and maxY; '{key}' is missing.");
+    var box = area == null ? ((double MinX, double MinY, double MaxX, double MaxY)?)null : (Side("minX"), Side("minY"), Side("maxX"), Side("maxY"));
+    if (box is { } corners && (corners.MinX > corners.MaxX || corners.MinY > corners.MaxY) || minElevation > maxElevation)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "A minimum is larger than its maximum (area or elevation), so no point could match.");
+    }
+
+    bool Wanted(CogoPoint point) =>
+      (string.IsNullOrWhiteSpace(descriptions) || NameHints.Matches(descriptions, point.RawDescription))
+      && (minElevation is not { } low || point.Elevation >= low)
+      && (maxElevation is not { } high || point.Elevation <= high)
+      && (box is not { } b || point.Easting >= b.MinX && point.Easting <= b.MaxX && point.Northing >= b.MinY && point.Northing <= b.MaxY);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -44,6 +64,7 @@ public static class PointCommands
 
       var allPoints = EnumeratePoints(civilDoc, transaction)
         .Where(p => allowedNumbers == null || allowedNumbers.Contains(p.PointNumber))
+        .Where(Wanted)
         .OrderBy(p => p.PointNumber)
         .ToList();
 
@@ -424,8 +445,10 @@ public static class PointCommands
     });
   }
 
-  /// <summary>listPointGroups (read-only, no parameters): every point group with name, description, pointCount and the
-  /// include/exclude number patterns of a standard query (null for other query types).</summary>
+  /// <summary>listPointGroups (read-only, no parameters): every point group with name, description, pointCount, the
+  /// include/exclude number patterns of a standard query (null for other query types), its <c>rules</c>
+  /// (<see cref="GroupRules"/>), and whether it is out of date (its points no longer match its rules, so pointCount is
+  /// old), locked, the _All Points group, or changes its points' elevation or raw description.</summary>
   public static Task<object?> ListPointGroupsAsync()
   {
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -436,7 +459,8 @@ public static class PointCommands
         // A group erased directly leaves a null slot in the collection; opening it fails with eNullObjectId.
         if (objectId.IsNull || objectId.IsErased) continue;
         var group = CivilObjectUtils.GetRequiredObject<PointGroup>(transaction, objectId, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead);
-        var query = group.GetQuery() as StandardPointGroupQuery;
+        var rules = group.GetQuery();
+        var query = rules as StandardPointGroupQuery;
         groups.Add(new Dictionary<string, object?>
         {
           ["name"] = group.Name,
@@ -444,6 +468,12 @@ public static class PointCommands
           ["pointCount"] = group.PointsCount,
           ["includePattern"] = query?.IncludeNumbers,
           ["excludePattern"] = query?.ExcludeNumbers,
+          ["rules"] = GroupRules(rules),
+          ["isOutOfDate"] = group.IsOutOfDate,
+          ["isLocked"] = group.IsLocked,
+          ["isAllPointsGroup"] = group.IsAllPointsGroup,
+          ["overridesElevation"] = group.IsElevationOverridden,
+          ["overridesRawDescription"] = group.IsRawDescriptionOverridden,
         });
       }
 
@@ -452,6 +482,45 @@ public static class PointCommands
         ["groups"] = groups,
       };
     });
+  }
+
+  /// <summary>
+  /// What decides a point group's members, only the rules that are set: type (standard or custom), includeAllPoints,
+  /// include/exclude lists for numbers, elevations, names, raw and full descriptions, the groups it takes in, whether
+  /// upper and lower case count, and for a custom query its text. Null for a group with no query.
+  /// </summary>
+  private static Dictionary<string, object?>? GroupRules(PointGroupQuery? query)
+  {
+    if (query == null) return null;
+    var rules = new Dictionary<string, object?>
+    {
+      ["type"] = query is StandardPointGroupQuery ? "standard" : "custom",
+      ["caseSensitive"] = query.UseCaseSensitiveMatch,
+    };
+    void Add(string key, string? value)
+    {
+      if (!string.IsNullOrWhiteSpace(value)) rules[key] = value;
+    }
+
+    if (query is not StandardPointGroupQuery standard)
+    {
+      Add("query", query.QueryString);
+      return rules;
+    }
+
+    if (standard.IncludeAllPoints) rules["includeAllPoints"] = true;
+    Add("includeNumbers", standard.IncludeNumbers);
+    Add("excludeNumbers", standard.ExcludeNumbers);
+    Add("includeElevations", standard.IncludeElevations);
+    Add("excludeElevations", standard.ExcludeElevations);
+    Add("includeNames", standard.IncludeNames);
+    Add("excludeNames", standard.ExcludeNames);
+    Add("includeRawDescriptions", standard.IncludeRawDescriptions);
+    Add("excludeRawDescriptions", standard.ExcludeRawDescriptions);
+    Add("includeFullDescriptions", standard.IncludeFullDescriptions);
+    Add("excludeFullDescriptions", standard.ExcludeFullDescriptions);
+    if (standard.PointGroups is { Count: > 0 } nested) rules["pointGroups"] = nested.ToList();
+    return rules;
   }
 
   /// <summary>Opens every COGO point of the drawing for read, lazily.</summary>
@@ -492,6 +561,6 @@ public static class PointCommands
       return new HashSet<uint>(group.GetPointNumbers());
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Point group '{groupName}' was not found.");
+    throw LookupUtils.NotFound("Point group", groupName, LookupUtils.NamesOf(transaction, civilDoc.PointGroups));
   }
 }

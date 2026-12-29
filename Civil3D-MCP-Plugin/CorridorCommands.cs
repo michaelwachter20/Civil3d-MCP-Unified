@@ -49,8 +49,9 @@ public static class CorridorCommands
   }
 
   /// <summary>
-  /// One corridor by <c>name</c>: style, layer, state, its baselines (alignment, profile and regions with assembly
-  /// and station range), corridor surfaces and the number of feature line codes. Read only.
+  /// One corridor by <c>name</c>: style, layer, state, its baselines (alignment, profile and regions with assembly,
+  /// station range and section spacing), corridor surfaces, the number of feature line codes and any subassembly files
+  /// Civil 3D can't find (<c>missingSubassemblyFiles</c>, null when all are there). Read only.
   /// CIVIL3D.OBJECT_NOT_FOUND for an unknown corridor.
   /// </summary>
   public static Task<object?> GetCorridorAsync(JsonObject? parameters)
@@ -73,6 +74,11 @@ public static class CorridorCommands
             ["startStation"] = region.StartStation,
             ["endStation"] = region.EndStation,
             ["frequency"] = region.AppliedAssemblySetting.FrequencyAlongTangents,
+            ["frequencyAtCurves"] = region.AppliedAssemblySetting.FrequencyAlongCurves,
+            ["frequencyAlongSpirals"] = region.AppliedAssemblySetting.FrequencyAlongSpirals,
+            ["frequencyAlongProfileCurves"] = region.AppliedAssemblySetting.FrequencyAlongProfileCurves,
+            ["curveSpacingRule"] = region.AppliedAssemblySetting.CorridorAlongCurvesOption.ToString(),
+            ["addedStations"] = corridor.IsReferenceObject ? null : region.AdditionalStations(),
           });
         }
 
@@ -87,6 +93,7 @@ public static class CorridorCommands
 
       var surfaces = ReadCorridorSurfaces(corridor, transaction);
       var featureLines = ReadCorridorFeatureLines(corridor);
+      var missingFiles = CorridorAssemblies.MissingFiles(transaction, corridor);
 
       return new Dictionary<string, object?>
       {
@@ -98,6 +105,7 @@ public static class CorridorCommands
         ["surfaces"] = surfaces,
         ["featureLineCount"] = featureLines.Count,
         ["state"] = GetCorridorState(corridor),
+        ["missingSubassemblyFiles"] = missingFiles.Count > 0 ? missingFiles : null,
       };
     });
   }
@@ -116,16 +124,22 @@ public static class CorridorCommands
   /// <c>CivilExecution.WriteAsync</c> (one undo step) on the drawing that was active when the job started; another
   /// drawing active by then makes the job fail with nothing changed. Cancelling only works before
   /// <c>Corridor.Rebuild()</c> starts or is noticed after it returns, because Civil 3D's rebuild can't be interrupted.
-  /// The name is checked first with a read, so an unknown corridor is CIVIL3D.OBJECT_NOT_FOUND before any job exists.
+  /// The name is checked first with a read, so an unknown corridor is CIVIL3D.OBJECT_NOT_FOUND before any job exists;
+  /// so are the subassembly files (CIVIL3D.CONFLICT when one is missing, unless <c>allowMissingSubassemblyFiles</c>).
+  /// <c>rereadTargets</c> also rebuilds the regions with targets that Civil 3D takes as unchanged, for a 3D polyline
+  /// target that was moved: a plain rebuild kept the old line (nezolder, live 2025.2.6; 2026-12-29).
   /// </summary>
   public static async Task<object?> RebuildCorridorAsync(JsonObject? parameters)
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
+    var allowMissingFiles = PluginRuntime.GetOptionalBool(parameters, "allowMissingSubassemblyFiles") ?? false;
+    var rereadTargets = PluginRuntime.GetOptionalBool(parameters, "rereadTargets") ?? false;
 
     // Checked here, or a misspelled name answers "queued" and fails unseen in the background.
     await CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      CivilObjectUtils.FindCorridorByName(civilDoc, transaction, name, OpenMode.ForRead);
+      var found = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, name, OpenMode.ForRead);
+      CorridorAssemblies.RequireFiles(transaction, found, allowMissingFiles);
       return null;
     });
 
@@ -167,6 +181,7 @@ public static class CorridorCommands
               // Corridor.Rebuild() is synchronous and exposes no cancellation
               // handle. Abort before entering and after it returns.
               JobRegistry.Progress(job.JobId, 40, $"Rebuilding corridor {name}", null);
+              int? reread = rereadTargets ? MarkRegionsWithTargets(corridor) : null;
               corridor.Rebuild();
               cancellationToken.ThrowIfCancellationRequested();
 
@@ -174,6 +189,7 @@ public static class CorridorCommands
               {
                 ["corridorName"] = name,
                 ["state"] = GetCorridorState(corridor),
+                ["regionsReread"] = reread,
               };
             });
 
@@ -330,6 +346,45 @@ public static class CorridorCommands
   private static string GetCorridorState(Corridor corridor) => corridor.IsOutOfDate ? "out_of_date" : "built";
 
   /// <summary>
+  /// Makes Civil 3D take every region that has targets as changed, by moving its end station a hundredth in and back:
+  /// that leaves its sections, spacing and targets as they were. Returns how many regions.
+  /// </summary>
+  private static int MarkRegionsWithTargets(Corridor corridor)
+  {
+    var marked = 0;
+    foreach (Baseline baseline in corridor.Baselines)
+    {
+      foreach (BaselineRegion region in baseline.BaselineRegions)
+      {
+        if (region.EndStation - region.StartStation <= 0.02 || !region.GetTargets().Any(target => target.TargetIds.Count > 0)) continue;
+        var end = region.EndStation;
+        region.EndStation = end - 0.01;
+        region.EndStation = end;
+        marked++;
+      }
+    }
+
+    return marked;
+  }
+
+  /// <summary>
+  /// The built sections of one region, by station. They come from the region's own list by position: at a station two
+  /// regions share, asking by station answers with one region's section for both (nezolder, live 2025.2.6; 2026-12-29),
+  /// so the other region got its neighbour's shapes. When the list and its stations don't match up, the baseline is
+  /// asked by station as before. <c>Foreign</c> marks a section made by another assembly than the region's.
+  /// </summary>
+  private static IEnumerable<(double Station, Func<AppliedAssembly> Section)> RegionSections(Baseline baseline, BaselineRegion region)
+  {
+    var applied = region.AppliedAssemblies;
+    var built = applied.Stations();
+    foreach (var station in region.SortedStations())
+    {
+      var index = built.Length == applied.Count ? Array.FindIndex(built, item => Math.Abs(item - station) <= 1e-6) : -1;
+      yield return (station, () => index >= 0 ? applied[index] : baseline.GetAppliedAssemblyAtStation(station));
+    }
+  }
+
+  /// <summary>
   /// The built surface behind corridor surface <paramref name="name"/>. CIVIL3D.OBJECT_NOT_FOUND when the corridor
   /// has no such corridor surface, CIVIL3D.API_ERROR when it was never built.
   /// </summary>
@@ -337,7 +392,7 @@ public static class CorridorCommands
   {
     var definition = corridor.CorridorSurfaces.Cast<CorridorSurface>()
       .FirstOrDefault(surface => string.Equals(surface.Name, name, StringComparison.OrdinalIgnoreCase))
-      ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Corridor surface '{name}' was not found on corridor '{corridor.Name}'.");
+      ?? throw LookupUtils.NotFound("Corridor surface", name, corridor.CorridorSurfaces.Cast<CorridorSurface>().Select(surface => surface.Name), $"on corridor '{corridor.Name}'");
 
     if (definition.SurfaceId == ObjectId.Null)
     {
@@ -393,7 +448,8 @@ public static class CorridorCommands
   /// station. Civil 3D keeps sections only at the stations it processed (its frequencies), so another station gives the
   /// nearest processed one, with <c>exact</c> false and a note saying so. Points are sorted by offset (negative = left
   /// of the baseline) with their codes, offset, elevation (absolute) and x, y; links list their codes and points;
-  /// shapes their codes and area. Read only. CIVIL3D.INVALID_INPUT for a station outside every baseline or an unknown
+  /// shapes their codes and area. <c>assembly</c> is the one that made the section; where two regions meet, the note says
+  /// so, since Civil 3D gives only one of the two sections there. Read only. CIVIL3D.INVALID_INPUT for a station outside every baseline or an unknown
   /// baseline, CIVIL3D.CONFLICT for an out-of-date or never-built corridor (rebuild it first).
   /// </summary>
   public static Task<object?> GetCorridorSectionAsync(JsonObject? parameters)
@@ -450,18 +506,33 @@ public static class CorridorCommands
           $"Civil 3D has no section of corridor '{corridor.Name}' at station {used:0.###} ({exception.Message}): rebuild it, then try again.");
       }
 
+      var regionsHere = baseline.BaselineRegions.Cast<BaselineRegion>()
+        .Where(region => used >= region.StartStation - 1e-6 && used <= region.EndStation + 1e-6).ToList();
+      // An offset assembly that follows its own alignment measures from that one, so its points can't be placed from here.
+      var ownAlignment = regionsHere.SelectMany(region => region.OffsetBaselines.Cast<OffsetBaseline>())
+        .Any(offset => offset.BaselineType == CorridorBaselineType.OffsetBaseline);
+      var unplaced = false;
+
       static List<string> Codes(CorridorCodeCollection codes) => codes.Cast<object>().Select(code => code?.ToString() ?? "").Where(code => code.Length > 0).ToList();
-      static Dictionary<string, object?> Point(CalculatedPoint point)
+      Dictionary<string, object?> Point(CalculatedPoint point)
       {
         var soe = point.StationOffsetElevationToBaseline;
-        var xyz = point.XYZ;
+        Autodesk.AutoCAD.Geometry.Point3d? xyz = point.XYZ;
+        // A point of an offset assembly answers XYZ in the assembly's own system: X is the station and Z the height above
+        // the baseline (nezolder, live 2025.2.6; 2026-12-29). Placed from the main baseline here, or left out.
+        if (Math.Abs(xyz.Value.X - soe.X) <= 1e-6)
+        {
+          xyz = ownAlignment ? null : baseline.StationOffsetElevationToXYZ(soe);
+          unplaced |= ownAlignment;
+        }
+
         return new Dictionary<string, object?>
         {
           ["codes"] = Codes(point.CorridorCodes),
           ["offset"] = Math.Round(soe.Y, 4),
-          ["elevation"] = Math.Round(xyz.Z, 4),
-          ["x"] = Math.Round(xyz.X, 4),
-          ["y"] = Math.Round(xyz.Y, 4),
+          ["elevation"] = xyz is { } place ? Math.Round(place.Z, 4) : null,
+          ["x"] = xyz is { } placeX ? Math.Round(placeX.X, 4) : null,
+          ["y"] = xyz is { } placeY ? Math.Round(placeY.Y, 4) : null,
         };
       }
 
@@ -478,6 +549,13 @@ public static class CorridorCommands
       }).ToList();
 
       var nearby = processed.Where(item => Math.Abs(item - station) <= Math.Abs(used - station) * 3 + 1e-6).Take(5).ToList();
+      var assembly = NameOrEmpty(transaction, applied.AssemblyId);
+      var shared = regionsHere.Count > 1
+        ? $" Regions {string.Join(" and ", regionsHere.Select(region => $"'{region.Name}' ({NameOrEmpty(transaction, region.AssemblyId)})"))} meet at {used:0.###}; Civil 3D gives one section there, made by assembly '{assembly}'. For the other region, ask for a station inside it."
+        : string.Empty;
+      var noPlace = unplaced
+        ? " Points without x, y and elevation belong to an offset assembly on its own alignment; their offset is from that alignment."
+        : string.Empty;
       return new Dictionary<string, object?>
       {
         ["corridorName"] = corridor.Name,
@@ -485,13 +563,15 @@ public static class CorridorCommands
         ["stationAsked"] = station,
         ["station"] = used,
         ["exact"] = exact,
+        ["assembly"] = assembly,
         ["points"] = points,
         ["links"] = links,
         ["shapes"] = shapes,
         ["units"] = CivilObjectUtils.LinearUnits(database),
-        ["note"] = exact
+        ["note"] = (exact
           ? "Offsets are from the baseline (negative = left); elevations are absolute; shape areas are in square drawing units."
-          : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For a section exactly at {station:0.###}, add it to the region's stations and rebuild.",
+          : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For a section exactly at {station:0.###}, add it with region_edit (addStations).")
+          + shared + noPlace,
       };
     });
   }
@@ -502,8 +582,10 @@ public static class CorridorCommands
   /// between regions), over every baseline or <c>baselineName</c>; <c>shapeCodes</c> narrows the codes. A shape with
   /// several codes counts toward each. Civil 3D's own QTO can't take corridor shapes through the API on 2027
   /// (QTOMaterial.Add(corridorId, shapeCode) refused them, seen live 2026-12-10), so this reads the corridor itself, as
-  /// section_at does. No curve correction: on curves the volume is that of the straight run between stations. Read
-  /// only. CIVIL3D.CONFLICT for an out-of-date corridor; CIVIL3D.INVALID_INPUT for an unknown baseline.
+  /// section_at does. No curve correction: on curves the volume is that of the straight run between stations. Where two
+  /// regions meet and Civil 3D answers with the other region's section, this region's next section inside is used up to
+  /// the boundary (counted in the note). Read only. CIVIL3D.CONFLICT for an out-of-date corridor;
+  /// CIVIL3D.INVALID_INPUT for an unknown baseline.
   /// </summary>
   public static Task<object?> GetCorridorShapeQuantitiesAsync(JsonObject? parameters)
   {
@@ -537,24 +619,32 @@ public static class CorridorCommands
       var totals = new Dictionary<string, (double Volume, double Length, int Stations)>(StringComparer.OrdinalIgnoreCase);
       var regions = new List<Dictionary<string, object?>>();
       var skipped = new List<string>();
+      var boundariesFromInside = 0;
       foreach (var baseline in baselines)
       {
         foreach (BaselineRegion region in baseline.BaselineRegions)
         {
-          double[] stations;
-          try { stations = region.SortedStations(); }
+          List<(double Station, Func<AppliedAssembly> Section)> sections;
+          try { sections = RegionSections(baseline, region).ToList(); }
           catch (Exception exception) { skipped.Add($"{baseline.Name} / {region.Name}: {exception.Message}"); continue; }
-          if (stations.Length == 0) { skipped.Add($"{baseline.Name} / {region.Name}: no stations"); continue; }
+          if (sections.Count == 0) { skipped.Add($"{baseline.Name} / {region.Name}: no stations"); continue; }
 
-          var regionTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-          Dictionary<string, double>? previous = null;
-          var previousStation = 0.0;
-          foreach (var station in stations)
+          // Each station's shape areas by code; null where Civil 3D couldn't give the section.
+          var read = new Dictionary<string, double>?[sections.Count];
+          var foreign = new List<int>();
+          for (var i = 0; i < sections.Count; i++)
           {
             var areas = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             try
             {
-              foreach (CalculatedShape shape in baseline.GetAppliedAssemblyAtStation(station).Shapes)
+              var section = sections[i].Section();
+              if ((i == 0 || i == sections.Count - 1) && section.AssemblyId != region.AssemblyId)
+              {
+                foreign.Add(i);
+                continue;
+              }
+
+              foreach (CalculatedShape shape in section.Shapes)
               {
                 foreach (var code in shape.CorridorCodes.Cast<object>().Select(code => code?.ToString() ?? "").Where(code => code.Length > 0))
                 {
@@ -562,10 +652,30 @@ public static class CorridorCommands
                   areas[code] = areas.GetValueOrDefault(code) + shape.Area;
                 }
               }
+
+              read[i] = areas;
             }
             catch (Exception exception) when (exception is not JsonRpcDispatchException)
             {
-              skipped.Add($"{baseline.Name} / {region.Name} at {station:0.###}: {exception.Message}");
+              skipped.Add($"{baseline.Name} / {region.Name} at {sections[i].Station:0.###}: {exception.Message}");
+            }
+          }
+
+          foreach (var i in foreign)
+          {
+            read[i] = sections.Count > 2 ? read[i == 0 ? 1 : i - 1] : null;
+            if (read[i] != null) boundariesFromInside++;
+            else skipped.Add($"{baseline.Name} / {region.Name} at {sections[i].Station:0.###}: Civil 3D gave the neighbouring region's section");
+          }
+
+          var regionTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+          Dictionary<string, double>? previous = null;
+          var previousStation = 0.0;
+          for (var i = 0; i < sections.Count; i++)
+          {
+            var station = sections[i].Station;
+            if (read[i] is not { } areas)
+            {
               previous = null; // don't bridge a station Civil 3D couldn't give
               continue;
             }
@@ -596,9 +706,9 @@ public static class CorridorCommands
           {
             ["baseline"] = baseline.Name,
             ["region"] = region.Name,
-            ["startStation"] = stations[0],
-            ["endStation"] = stations[^1],
-            ["stations"] = stations.Length,
+            ["startStation"] = sections[0].Station,
+            ["endStation"] = sections[^1].Station,
+            ["stations"] = sections.Count,
             ["volumes"] = regionTotals.OrderBy(pair => pair.Key).ToDictionary(pair => pair.Key, pair => (object?)Math.Round(pair.Value, 4)),
           });
         }
@@ -623,7 +733,8 @@ public static class CorridorCommands
         },
         ["note"] = totals.Count == 0
           ? (wanted != null ? "None of those shape codes is in the corridor's assemblies." : "The corridor's assemblies make no shapes.")
-          : "Average end area of each code's shape areas at the processed stations, region by region; no curve correction. More stations (smaller frequencies) give a closer figure.",
+          : "Average end area of each code's shape areas at the processed stations, region by region; no curve correction. More stations (smaller frequencies) give a closer figure."
+            + (boundariesFromInside > 0 ? $" At {boundariesFromInside} region end(s) Civil 3D gave only the neighbouring region's section, so the region's next section inside was used up to there." : string.Empty),
       };
     });
   }

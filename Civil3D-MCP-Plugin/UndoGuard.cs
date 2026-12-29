@@ -7,12 +7,16 @@
 // command nor an AI request runs). A run that itself ran AutoCAD commands has an unknown undo effect and is never
 // undone by the AI. Reads add nothing (they run outside command context). Each AI run also records the objects it
 // added and erased; when the AI's queued UNDO ends, they are checked (added ones gone, erased ones back) and the result
-// kept for getUndoCheck (idea from meococ/765T-Forge, MIT, written fresh, 2026-12-10).
+// kept for getUndoCheck (idea from meococ/765T-Forge, MIT, written fresh, 2026-12-10). Objects it only changed are
+// counted, not checked: the answer says so instead of "ok". A step that changed a surface that was already there is
+// undone only when the caller says so (undoSurfaceEdits): Civil 3D's own undo of one ended Civil 3D 2025 or left the
+// change in place (nezolder/civil3d-mcp-roslyn, MIT, live 2025.2.6; written fresh, 2026-12-29; not yet tried on 2027).
 // The approach follows ctrlxbruce/Autocad-Civil3D-MCP (MIT, Util/UndoTracker.cs); written for this plugin's host gate.
 // Main thread only (document and database events, and the calls from CivilExecution).
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
+using CivilSurface = Autodesk.Civil.DatabaseServices.Surface;
 
 namespace Civil3DMcpPlugin;
 
@@ -31,10 +35,16 @@ internal static class UndoGuard
     /// checked afterwards: the added ones must be gone and the erased ones back.</summary>
     public List<ObjectId> Added { get; } = new();
     public List<ObjectId> Erased { get; } = new();
+    /// <summary>Everything the run made, without a limit: what separates a new object from one that was already there.</summary>
+    public HashSet<ObjectId> Created { get; } = new();
+    /// <summary>Objects that were there before and that the run changed (up to <see cref="TrackedPerStep"/>), and the
+    /// surfaces among them (all of them). An undo can't be checked on these.</summary>
+    public HashSet<ObjectId> Changed { get; } = new();
+    public HashSet<ObjectId> ChangedSurfaces { get; } = new();
   }
 
-  /// <summary>How many added and erased objects each step remembers for the check after an undo (a sample is enough
-  /// to tell an undo that didn't take).</summary>
+  /// <summary>How many added, erased and changed objects each step remembers for the check after an undo (a sample is
+  /// enough to tell an undo that didn't take).</summary>
   private const int TrackedPerStep = 500;
 
   /// <summary>The check of one queued AI undo: what it should take back, and once the UNDO command ended, the result.</summary>
@@ -43,6 +53,8 @@ internal static class UndoGuard
     public required int Id { get; init; }
     public required List<ObjectId> Added { get; init; }
     public required List<ObjectId> Erased { get; init; }
+    /// <summary>How many objects that were already there the undone steps changed: whether those are back isn't known.</summary>
+    public required int Changed { get; init; }
     public bool Done { get; set; }
     public Dictionary<string, object?>? Result { get; set; }
   }
@@ -107,7 +119,7 @@ internal static class UndoGuard
       // again survive them (2026-12-04, from the review of bimwright/dwg-mcp).
       state.Watched = database;
       database.ObjectAppended += (_, e) => { RecordAiChange(state, e.DBObject, erased: false); OnDatabaseChange(state, e.DBObject); };
-      database.ObjectModified += (_, e) => OnDatabaseChange(state, e.DBObject);
+      database.ObjectModified += (_, e) => { RecordAiEdit(state, e.DBObject); OnDatabaseChange(state, e.DBObject); };
       database.ObjectErased += (_, e) => { if (e.Erased) RecordAiChange(state, e.DBObject, erased: true); OnDatabaseChange(state, e.DBObject); };
     }
     catch (Exception exception)
@@ -162,6 +174,7 @@ internal static class UndoGuard
       if (state.Running is not { } step || changed == null) return;
       var id = changed.ObjectId;
       if (id.IsNull) return;
+      if (!erased) step.Created.Add(id);
       if (erased)
       {
         if (step.Added.Remove(id)) return;
@@ -178,31 +191,59 @@ internal static class UndoGuard
     }
   }
 
+  /// <summary>Remembers an object that was there before and that an AI run changed (tables and dictionaries, which change
+  /// whenever something is put into them, left out). Called for every notification, so it only looks at ids and types.</summary>
+  private static void RecordAiEdit(State state, DBObject? changed)
+  {
+    try
+    {
+      if (state.Running is not { } step || changed is not (Entity or SymbolTableRecord)) return;
+      if (changed is BlockTableRecord) return; // changes whenever an entity is added to it
+      var surface = changed is CivilSurface;
+      if (!surface && step.Changed.Count >= TrackedPerStep) return;
+      var id = changed.ObjectId;
+      if (id.IsNull || step.Changed.Contains(id) || step.Created.Contains(id)) return;
+      if (step.Changed.Count < TrackedPerStep) step.Changed.Add(id);
+      if (surface) step.ChangedSurfaces.Add(id);
+    }
+    catch (Exception)
+    {
+      // Never throw inside Civil 3D's notifications.
+    }
+  }
+
   /// <summary>
   /// After the AI's queued UNDO ended: every object its undone steps added should be gone (erased) and every object
   /// they erased back. Idea from meococ/765T-Forge (MIT, UndoVerifier.cs; written fresh, 2026-12-10). The undo answered
-  /// before UNDO ran, so the result is kept for <see cref="CheckResult"/>.
+  /// before UNDO ran, so the result is kept for <see cref="CheckResult"/>. <c>ok</c> is null when the steps only changed
+  /// objects that were already there: nothing could be checked, which used to be answered as ok (2026-12-29).
   /// </summary>
   private static void RunCheck(UndoCheck check)
   {
     var stillThere = check.Added.Where(id => id.IsValid && !id.IsErased).Select(id => id.Handle.ToString()).ToList();
     var notBack = check.Erased.Where(id => id.IsValid && id.IsErased).Select(id => id.Handle.ToString()).ToList();
-    var ok = stillThere.Count == 0 && notBack.Count == 0;
+    var looked = check.Added.Count + check.Erased.Count;
+    bool? ok = stillThere.Count > 0 || notBack.Count > 0 ? false : looked > 0 ? true : null;
+    var changedNote = check.Changed > 0
+      ? " They also changed objects that were already there; whether those are back wasn't checked: read them before building on them."
+      : string.Empty;
     check.Result = new Dictionary<string, object?>
     {
       ["done"] = true,
       ["ok"] = ok,
-      ["checked"] = check.Added.Count + check.Erased.Count,
+      ["checked"] = looked,
+      ["changedNotChecked"] = check.Changed > 0 ? check.Changed : null,
       ["addedStillThere"] = stillThere.Count > 0 ? stillThere.Take(20).ToList() : null,
       ["erasedNotBack"] = notBack.Count > 0 ? notBack.Take(20).ToList() : null,
-      ["note"] = ok
-        ? (check.Added.Count + check.Erased.Count == 0
-          ? "The undone changes added or erased no objects to check (a change to existing objects only)."
-          : "Checked: what the AI's changes added is gone, and what they erased is back.")
-        : "The undo didn't take everything back: some objects the AI added are still there, or some it erased aren't back. Tell the user; check the drawing (Ctrl+Z history, civil3d_query) before going on.",
+      ["note"] = ok switch
+      {
+        true => "Checked: what the AI's changes added is gone, and what they erased is back." + changedNote,
+        false => "The undo didn't take everything back: some objects the AI added are still there, or some it erased aren't back. Tell the user; check the drawing (Ctrl+Z history, civil3d_query) before going on.",
+        null => "NOT checked: the undone changes added or erased nothing, they only changed objects that were already there. Read those objects to see that the change is gone before building on it.",
+      },
     };
     check.Done = true;
-    PluginLog.Info("UndoGuard", $"Undo check {check.Id}: {(ok ? "ok" : $"{stillThere.Count} added still there, {notBack.Count} erased not back")}.");
+    PluginLog.Info("UndoGuard", $"Undo check {check.Id}: {(ok switch { true => "ok", null => "nothing to check", _ => $"{stillThere.Count} added still there, {notBack.Count} erased not back" })}.");
   }
 
   /// <summary>The result of undo check <paramref name="checkId"/> in <paramref name="document"/>: done with ok and what
@@ -306,9 +347,10 @@ internal static class UndoGuard
   /// <summary>
   /// How many of Civil 3D's undo steps undoing the AI's last <paramref name="changes"/> changes takes, and which runs
   /// they were. Throws CIVIL3D.CONFLICT, nothing undone, when that would undo the user's work or a run with an unknown
-  /// undo effect, or there aren't that many AI changes left.
+  /// undo effect, there aren't that many AI changes left, or one of them changed a surface that was already there and
+  /// <paramref name="surfaceEditsToo"/> isn't given.
   /// </summary>
-  public static (int Groups, IReadOnlyList<string> Runs, int Left) Plan(Document document, int changes)
+  public static (int Groups, IReadOnlyList<string> Runs, int Left) Plan(Document document, int changes, bool surfaceEditsToo)
   {
     var state = For(document);
     var edits = 0;
@@ -350,7 +392,39 @@ internal static class UndoGuard
       if (step.Edit) found++;
     }
 
+    // A surface that one of the undone steps made goes with them, so it wasn't "already there".
+    var undone = state.Steps.Skip(state.Steps.Count - groups).Where(step => step.Edit).ToList();
+    var surfaces = SurfaceNames(undone.SelectMany(step => step.ChangedSurfaces).Except(undone.SelectMany(step => step.Created)));
+    if (surfaces.Count > 0 && !surfaceEditsToo)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+        $"Not undone yet: this would undo a change to a surface that was already there ({string.Join(", ", surfaces)}). Civil 3D's own undo of such a change " +
+        "closed Civil 3D 2025, or left the change in place (Ctrl+Z does the same). Better: put the surface back by hand (remove the operation or edit it added). " +
+        "To undo anyway, tell the user, let them save first if they want to, and call again with undoSurfaceEdits=true.");
+    }
+
     return (groups, runs, edits - changes);
+  }
+
+  /// <summary>The names of the surfaces that are still in the drawing (their handles when they can't be read).</summary>
+  private static List<string> SurfaceNames(IEnumerable<ObjectId> ids)
+  {
+    var names = new List<string>();
+    foreach (var id in ids.Where(id => id.IsValid && !id.IsErased).Take(10))
+    {
+      try
+      {
+        using var reader = id.Database.TransactionManager.StartOpenCloseTransaction();
+        names.Add(((CivilSurface)reader.GetObject(id, OpenMode.ForRead)).Name);
+        reader.Commit();
+      }
+      catch (Exception)
+      {
+        names.Add($"handle {id.Handle}");
+      }
+    }
+
+    return names;
   }
 
   /// <summary>Queues UNDO for <paramref name="groups"/> steps and drops them from the AI's list (main thread). Returns the
@@ -364,6 +438,7 @@ internal static class UndoGuard
       Id = Interlocked.Increment(ref _nextCheckId),
       Added = undone.SelectMany(step => step.Added).Distinct().ToList(),
       Erased = undone.SelectMany(step => step.Erased).Distinct().ToList(),
+      Changed = undone.SelectMany(step => step.Changed).Except(undone.SelectMany(step => step.Created)).Count(),
     };
     state.CheckArmed = false;
     state.Steps.RemoveRange(state.Steps.Count - groups, groups);

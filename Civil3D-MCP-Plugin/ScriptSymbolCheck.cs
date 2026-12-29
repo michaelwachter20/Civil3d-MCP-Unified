@@ -2,7 +2,9 @@
 // calls Validate with the compiled script on every call (cached or not), because the same code can be allowed in a
 // write run and refused in a read run. It refuses names that resolve to blocked types or members, with the same
 // reasons and CIVIL3D.SANDBOX_VIOLATION code as ScriptSandbox. In a write or a preview it also refuses a direct write
-// to an object the script opened only for read (RefuseWritesToReadOpened). Some type names are split ("System." + ...) on purpose
+// to an object the script opened only for read (RefuseWritesToReadOpened), and in every mode the Civil 3D reads that end
+// Civil 3D itself (RefuseHostCrash, RefuseUnaskedTriangles; tests/FileBoundaryHarness/ScriptCrashChecks.cs runs them on a
+// made-up Civil 3D). Some type names are split ("System." + ...) on purpose
 // so the repository's reflection boundary test doesn't flag this file; keep them that way. No drawing, no files.
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -55,6 +57,33 @@ internal static class ScriptSymbolCheck
   {
     new("System.Threading.Tasks.", new[] { "Wait", "Result$" }, "waiting on a task blocks Civil 3D's main thread"),
     new("System.Runtime.CompilerServices.", new[] { "GetResult$" }, "waiting on a task blocks Civil 3D's main thread"),
+  };
+
+  /// <summary>
+  /// Refused in every mode: calls that ended Civil 3D whatever the drawing. Found live by nezolder/civil3d-mcp-roslyn
+  /// (MIT) on Civil 3D 2025.2.6; the rules are written fresh (2026-12-29). A crash can't be caught and takes the user's
+  /// unsaved work with it, so these are refused on 2027 without waiting to see them there.
+  /// </summary>
+  private static readonly Rule[] HostCrash =
+  {
+    new("Autodesk.Civil.DatabaseServices.QTOUtility", new[] { "GenerateXMLReport$" },
+      "QTOUtility.GenerateXMLReport ended Civil 3D with an access violation every time a script called it; use civil3d_quantity_takeoff, or ask the user to run TAKEOFF"),
+    new(CivilFeature, new[] { "IsEditableFeature$" },
+      "Feature.IsEditableFeature ends Civil 3D when the id is a profile's; use IsReferenceObject"),
+  };
+
+  private const string CivilFeature = "Autodesk.Civil.DatabaseServices.Feature";
+  private const string CivilProfile = "Autodesk.Civil.DatabaseServices.Profile";
+
+  /// <summary>
+  /// Reads that end Civil 3D (fatal eNotOpenForWrite) when their owner is open only for read, so a query can't make them
+  /// at all, and a write or preview only when the script opens something for write.
+  /// </summary>
+  private static readonly Rule[] NeedsOwnerForWrite =
+  {
+    new("Autodesk.Civil.DatabaseServices.Point", new[] { "IsHidden$" }, "the hidden flag of a subassembly's point"),
+    new("Autodesk.Civil.DatabaseServices.Styles.AssemblyStyle", new[] { "GetDisplayStyle" }, "a display component of an assembly style"),
+    new("Autodesk.Civil.DatabaseServices.Styles.IntersectionStyle", new[] { "GetDisplayStyle" }, "a display component of an intersection style"),
   };
 
   private static readonly Rule[] HostProtection =
@@ -142,6 +171,7 @@ internal static class ScriptSymbolCheck
       // A query can't write at all (the read-only rules below); a write or a preview can, so a write to an object it
       // opened only for read is caught here instead of failing halfway through the run.
       if (mode != ScriptMode.Read) RefuseWritesToReadOpened(tree, model);
+      RefuseUnaskedTriangles(tree, model);
       foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
       {
         var symbol = model.GetSymbolInfo(name).Symbol
@@ -158,6 +188,8 @@ internal static class ScriptSymbolCheck
         var member = symbol is INamedTypeSymbol ? string.Empty : symbol!.Name;
         RefusePluginInternals(definition, typeName, name);
         Refuse(Always, typeName, member, name, "is blocked because it can freeze Civil 3D");
+        Refuse(HostCrash, typeName, member, name, "is blocked because it can close Civil 3D");
+        RefuseHostCrash(typeName, member, name, model, mode);
         RefuseRawTabSwitch(typeName, member, name);
         // x.GetType().Name only reads a type's name, but the compiler resolves Name to reflection's MemberInfo, so the
         // reflection rule refused it, in four of the shipped skills too (seen live 2026-12-22). Nothing else there is let by.
@@ -173,6 +205,94 @@ internal static class ScriptSymbolCheck
   }
 
   /// <summary>
+  /// Refuses the reads that end Civil 3D for some objects only: <c>IsEditable</c> of a profile (an alignment's is fine; a
+  /// variable typed as a plain Feature may hold a profile, so it is refused too), the <see cref="NeedsOwnerForWrite"/>
+  /// ones in a script that opens nothing for write, and walking <c>GetAllObjects()</c>, whose items each believe they own
+  /// the drawing's object and damage it when .NET cleans them up.
+  /// </summary>
+  private static void RefuseHostCrash(string typeName, string member, SimpleNameSyntax name, SemanticModel model, ScriptMode mode)
+  {
+    string? reason = null;
+    if (typeName == CivilFeature && member == "IsEditable")
+    {
+      var receiver = ReceiverType(name, model);
+      if (receiver == null || IsOrDerives(receiver, CivilProfile) || receiver.ToDisplayString() == CivilFeature)
+      {
+        reason = "reading IsEditable of a profile ends Civil 3D, and no error handler can stop it. IsReferenceObject tells whether it is a data reference; for an alignment, use a variable of type Alignment";
+      }
+    }
+    else if (NeedsOwnerForWrite.FirstOrDefault(rule => rule.Matches(typeName, member)) is { } rule)
+    {
+      var opensForWrite = name.SyntaxTree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+        .Any(identifier => identifier.Identifier.Text is "ForWrite" or "UpgradeOpen");
+      if (mode == ScriptMode.Read || !opensForWrite)
+      {
+        reason = $"{rule.Reason} can be read only with its owner opened for write; opened for read, Civil 3D closes. Open the owner ForWrite in civil3d_execute (preview: true keeps nothing)";
+      }
+    }
+    else if (member == "GetAllObjects" && typeName is "Autodesk.AutoCAD.DatabaseServices.Transaction"
+      or "Autodesk.AutoCAD.DatabaseServices.TransactionManager" or "Autodesk.AutoCAD.DatabaseServices.DBTransactionManager")
+    {
+      reason = "the objects GetAllObjects hands out damage the drawing when .NET cleans them up later (a corridor that can't be read or saved, a crash on closing). Keep the ids your script opens in a list of its own instead";
+    }
+
+    if (reason == null) return;
+    var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION", $"Script line {line}: '{name.Identifier.Text}' is blocked: {reason}.");
+  }
+
+  /// <summary>The type of what a member is read from (<c>x</c> in <c>x.Name</c>, <c>x?.Name</c>); null when it isn't
+  /// plain (a property pattern, for example).</summary>
+  private static ITypeSymbol? ReceiverType(SimpleNameSyntax name, SemanticModel model)
+  {
+    if (name.Parent is MemberAccessExpressionSyntax access && access.Name == name) return model.GetTypeInfo(access.Expression).Type;
+    if (name.Parent is MemberBindingExpressionSyntax binding
+      && binding.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault() is { } conditional)
+    {
+      return model.GetTypeInfo(conditional.Expression).Type;
+    }
+
+    return null;
+  }
+
+  private static bool IsOrDerives(ITypeSymbol type, string fullName)
+  {
+    for (var current = type; current != null; current = current.BaseType)
+    {
+      if (current.ToDisplayString() == fullName) return true;
+    }
+
+    return false;
+  }
+
+  /// <summary>
+  /// Refuses a script that takes a TIN surface's triangles and nowhere asks whether there are any: walking the list of a
+  /// surface without triangles (an empty one, or everything hidden) ended Civil 3D 2025, through LINQ too. Asking is
+  /// <c>Count</c> on the list, or reading the surface's statistics. Whether it asks before it walks isn't checked: the
+  /// reminder is what counts.
+  /// </summary>
+  private static void RefuseUnaskedTriangles(SyntaxTree tree, SemanticModel model)
+  {
+    const string triangles = "Autodesk.Civil.DatabaseServices.TinSurfaceTriangleCollection";
+    SimpleNameSyntax? taken = null;
+    foreach (var name in tree.GetRoot().DescendantNodes().OfType<SimpleNameSyntax>())
+    {
+      if (name.Identifier.Text is not ("GetTriangles" or "Triangles" or "Count" or "GetGeneralProperties" or "GetTinProperties")) continue;
+      var symbol = model.GetSymbolInfo(name).Symbol;
+      if (symbol?.ContainingType is not { } holder) continue;
+      if (symbol.Name == "Count" && holder.ToDisplayString() == triangles) return;
+      if (symbol.Name is "GetGeneralProperties" or "GetTinProperties" && holder.ToDisplayString().StartsWith("Autodesk.Civil.", StringComparison.Ordinal)) return;
+      var given = (symbol as IPropertySymbol)?.Type ?? (symbol as IMethodSymbol)?.ReturnType;
+      if (given?.ToDisplayString() == triangles) taken ??= name;
+    }
+
+    if (taken == null) return;
+    var line = taken.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+      $"Script line {line}: '{taken.Identifier.Text}' takes a surface's triangles, but the script never asks whether there are any, and walking the triangles of a surface without them ends Civil 3D. Take the list first (var triangles = surface.GetTriangles(false);) and walk it only when triangles.Count > 0.");
+  }
+
+  /// <summary>
   /// A Civil 3D change in a run that must keep nothing. Civil 3D applies edits to sub-objects (a profile's grade points
   /// and segments: ProfilePVI, ProfilePVICollection, ProfileEntityCollection, none of them a DBObject) straight to the
   /// drawing when their profile was opened for read, outside the transaction, so the rollback doesn't take them back
@@ -182,11 +302,18 @@ internal static class ScriptSymbolCheck
   /// take a change outside the transaction (an alignment's Description, seen live 2026-12-10; see
   /// RefuseWritesToReadOpened). A preview refuses them on sub-objects only (a profile's grade points, a surface's
   /// definition collections, drawing settings): changes to a whole object opened for write roll back as they should,
-  /// so those still preview.
+  /// so those still preview. One whole-object setting is known to stay: a sample line's LockToStation (nezolder, live
+  /// 2025.2.6), so a preview refuses it (2026-12-29).
   /// </summary>
   private static void RefuseCivilChange(INamedTypeSymbol type, string typeName, ISymbol symbol, SimpleNameSyntax name, ScriptMode mode)
   {
     if (!typeName.StartsWith("Autodesk.Civil.", StringComparison.Ordinal)) return;
+    if (mode == ScriptMode.Preview && typeName == "Autodesk.Civil.DatabaseServices.SampleLine" && symbol.Name == "LockToStation" && IsAssignedTo(name))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+        $"Script line {name.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: a preview can't take back a sample line's LockToStation: Civil 3D keeps the change after the rollback. Run it with civil3d_execute (approval-gated), not as a preview.");
+    }
+
     var changes = symbol switch
     {
       IMethodSymbol method => method.MethodKind is MethodKind.Ordinary or MethodKind.ReducedExtension

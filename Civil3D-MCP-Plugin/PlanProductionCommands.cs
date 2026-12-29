@@ -119,7 +119,7 @@ public static class PlanProductionCommands
       RequireSheetLayouts(doc, layoutNames);
       // 2026-12-03 review: sheets are read from the saved file, so a layout made since the last save failed only after
       // CreateDatabase had already written (or overwritten) the .dst. Refused before anything is written.
-      if (layoutNames.Count > 0 && (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) != 0)
+      if (layoutNames.Count > 0 && WriteSafety.HasUnsavedContent())
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
           "The drawing has unsaved changes, and a sheet points at a layout in the saved file. Save the drawing first (ask the user), then create the sheet set. Nothing was written.");

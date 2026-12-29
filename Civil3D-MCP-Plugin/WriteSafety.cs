@@ -41,9 +41,6 @@ internal sealed record WriteSafetyReport(int? UnsavedFlagsBefore, string? Backup
 /// </summary>
 internal static class WriteSafety
 {
-  /// <summary>DBMOD bits that mean unsaved drawing content: objects (1), drawing variables (4), fields (32). The window
-  /// and view bits (8, 16) are left out: zooming doesn't put work at risk.</summary>
-  internal const int ContentFlags = 1 | 4 | 32;
 
   /// <summary>How many copies of one drawing the backup folder keeps (CIVIL3D_BACKUP_KEEP, 1-100, default 5).</summary>
   internal static int KeepPerDrawing
@@ -90,7 +87,8 @@ internal static class WriteSafety
         "CIVIL3D.DRAWING_NOT_SAVED",
         (flags == null
           ? "It couldn't be read whether the drawing has unsaved changes, so nothing was run."
-          : $"The drawing has unsaved changes (DBMOD {flags.Value.ToString(CultureInfo.InvariantCulture)}), so nothing was run.") +
+          : $"The drawing has unsaved changes (DBMOD {flags.Value.ToString(CultureInfo.InvariantCulture)}), so nothing was run."
+            + ((flags.Value & (UnsavedContent.Objects | UnsavedContent.Variables | UnsavedContent.Fields)) == 0 ? " Only a view on this sheet changed (a zoom or pan, perhaps inside a viewport)." : string.Empty)) +
         (options.Backup ? " A backup copies the saved file, which wouldn't have them." : string.Empty) +
         " Ask the user to save the drawing first, then call again; or call without requireSaved if working on the unsaved state is intended.");
     }
@@ -106,16 +104,35 @@ internal static class WriteSafety
     return new WriteSafetyReport(flags, backupPath, reused, removed);
   }
 
-  /// <summary>The unsaved-content bits of DBMOD (0 when saved), or null when DBMOD can't be read.</summary>
+  /// <summary>The DBMOD bits a backup or a requireSaved write would lose (0 when saved; on a sheet a changed view counts,
+  /// see <see cref="UnsavedContent"/>), or null when DBMOD can't be read.</summary>
   private static int? UnsavedContentFlags()
   {
     try
     {
-      return Convert.ToInt32(App.GetSystemVariable("DBMOD"), CultureInfo.InvariantCulture) & ContentFlags;
+      return UnsavedContent.BeforeWrite(Convert.ToInt32(App.GetSystemVariable("DBMOD"), CultureInfo.InvariantCulture), OnModelTab());
     }
     catch (Exception)
     {
       return null;
+    }
+  }
+
+  /// <summary>Whether the active drawing has unsaved content (<see cref="UnsavedContent.Reported"/>): objects, variables,
+  /// fields, or on a sheet a changed viewport window; a plain zoom doesn't count.</summary>
+  internal static bool HasUnsavedContent() =>
+    UnsavedContent.Reported(Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0, CultureInfo.InvariantCulture), OnModelTab()) != 0;
+
+  /// <summary>Whether the model tab is current; false (a sheet, where more counts as unsaved) when it can't be read.</summary>
+  private static bool OnModelTab()
+  {
+    try
+    {
+      return Convert.ToInt32(App.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) == 1;
+    }
+    catch (Exception)
+    {
+      return false;
     }
   }
 

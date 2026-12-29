@@ -630,7 +630,7 @@ public static class QcCommands
       {
         // Find the pipe network via reflection (same pattern as PipeNetworkCommands)
         var networkObj = FindPipeNetworkByNameReflection(civilDoc, transaction, name)
-          ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{name}' was not found.");
+          ?? throw LookupUtils.NotFound("Pipe network", name, LookupUtils.NamesOf(transaction, civilDoc.GetPipeNetworkIds()));
 
         var findings = new List<Dictionary<string, object?>>();
 

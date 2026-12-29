@@ -247,7 +247,8 @@ foreach (var id in pointIds) {
 string Key(Point3d a, Point3d b) => a.X < b.X || (a.X == b.X && a.Y < b.Y) ? $"{a.X:0.###},{a.Y:0.###}|{b.X:0.###},{b.Y:0.###}" : $"{b.X:0.###},{b.Y:0.###}|{a.X:0.###},{a.Y:0.###}";
 Point2d Cut(Point3d a, Point3d b, double z) { if (a.X > b.X || (a.X == b.X && a.Y > b.Y)) { var t = a; a = b; b = t; } double f = (z - a.Z) / (b.Z - a.Z); return new Point2d(Math.Round(a.X + f * (b.X - a.X), 4), Math.Round(a.Y + f * (b.Y - a.Y), 4)); }
 var pieces = new Dictionary<double, List<(Point2d, Point2d)>>();
-foreach (var t in surf.GetTriangles(false)) {
+var triangles = surf.GetTriangles(false);
+if (triangles.Count > 0) foreach (var t in triangles) { // walking the triangles of a surface without any closes Civil 3D
   var v = new[] { t.Vertex1.Location, t.Vertex2.Location, t.Vertex3.Location };
   var c = new Point2d((v[0].X + v[1].X + v[2].X) / 3, (v[0].Y + v[1].Y + v[2].Y) / 3);
   if (!InView(c, -5 * mpp)) continue;

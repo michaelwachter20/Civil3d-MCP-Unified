@@ -90,12 +90,16 @@ Saves the current drawing. Requires explicit confirmation from the LLM.
 
 #### `undo`
 
-Undoes the last operation. Uses Civil 3D's built-in undo stack.
+Undoes the AI's last changes with Civil 3D's own undo, and refuses when the user worked in the drawing after them. The
+answer's `verified.ok` is true or false for what was checked, and null when the changes only touched objects that were
+already there (not checked).
 
 | Parameter | Type       | Required | Description                               |
 | --------- | ---------- | -------- | ----------------------------------------- |
 | action    | `"undo"` | yes      | —                                        |
 | steps     | number     | no       | Number of undo steps. Default: 1. Max: 10 |
+| force     | boolean    | no       | Undo although the user worked in the drawing since; only when they agree |
+| undoSurfaceEdits | boolean | no   | Also undo a change to a surface that was already there, which closed Civil 3D 2025; only when they agree |
 
 #### `redo`
 
@@ -2820,10 +2824,13 @@ Automates gravity pipe network design.
 
 #### `size_network`
 
-Sizes gravity-network pipes from Manning full-flow capacity, in the drawing's units: catalog sizes ("15 inch",
-"375 mm") are converted to them, Manning's uses k = 1.486 in feet and 1 in meters, and each pipe's slope comes from
-its ends. With `applyChanges`, a pipe whose part isn't the chosen one is swapped to it; nothing is changed in a
-drawing whose units aren't feet or meters.
+Sizes gravity-network pipes with Manning's equation, in the drawing's units: catalog sizes ("15 inch", "375 mm") are
+converted to them, Manning's uses k = 1.486 in feet and 1 in meters, and each pipe's slope comes from its ends. The part
+picked is the smallest that carries the design flow, full or no deeper than `maxDepthRatio`. Each recommendation gives
+the depth (`depthRatio`), `percentOfCapacity` and the part-full velocity (`selectedVelocity`), with a `velocityWarning`
+outside the wanted range: a bigger pipe on the same slope flows about as fast, so velocity never changes the size. With
+`applyChanges`, a pipe whose part isn't the chosen one is swapped to it; nothing is changed in a drawing whose units
+aren't feet or meters.
 
 | Parameter          | Type     | Required | Description                                                    |
 | ------------------ | -------- | -------- | -------------------------------------------------------------- |
@@ -2833,18 +2840,33 @@ drawing whose units aren't feet or meters.
 | defaultDesignFlow  | number   | no       | Design flow for every pipe: cfs in feet, cubic meters per second in meters |
 | perPipeDesignFlows | array    | no       | `{ pipeName, designFlow }` per pipe                            |
 | manningsN          | number   | no       | Default 0.013                                                  |
-| targetVelocityMin / targetVelocityMax | number | no | Velocity range, drawing units per second (default 2 to 10) |
+| targetVelocityMin / targetVelocityMax | number | no | Velocity range wanted, drawing units per second (default 2 to 10 ft/s, 0.61 to 3.05 m/s); outside it a pipe gets a warning |
+| maxDepthRatio      | number   | no       | Deepest the flow may run, 0.1 to 1 of the diameter (default: full) |
 | applyChanges       | boolean  | no       | Swap the parts (default false: recommend only)                 |
 
 #### `automate_profile_view`
 
-Automates gravity-pipe profile-view setup.
+Automates gravity-pipe profile-view setup: the EG profile when missing, the profile view with its bands, and the pipe run
+when told which parts (as `add_to_profile_view` below).
 
 | Parameter   | Type                 | Required | Description                |
 | ----------- | -------------------- | -------- | -------------------------- |
 | action      | `"automate_profile_view"` | yes | —                       |
 | networkName | string              | yes      | Network name                |
 | alignmentName | string             | yes      | Alignment name              |
+
+#### `add_to_profile_view` (`civil3d_pipe`)
+
+Draws pipes and structures of a gravity network in an existing profile view, with labels, in one undo step. Parts beyond
+the view's stations are listed, not drawn.
+
+| Parameter   | Type                 | Required | Description                |
+| ----------- | -------------------- | -------- | -------------------------- |
+| action      | `"add_to_profile_view"` | yes   | —                          |
+| networkName / profileViewName | string | yes  | The network and the view   |
+| startStructure + endStructure, partNames, or allParts | string / array / boolean | one of them | The run between two structures, named parts, or the whole network |
+| labels      | boolean              | no       | Default true               |
+| pipeLabelStyle / structureLabelStyle | string | no | Default: the network's profile label styles |
 
 ---
 

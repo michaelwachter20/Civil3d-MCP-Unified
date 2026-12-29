@@ -539,7 +539,7 @@ approves, test, commit, then delete the clone.
   **Fixed 2026-12-10:** those commands now open the same Allow / Don't allow window as the points question first,
   showing the command and the path (FileWriteGate, ConsentWindow).
 
-## Second look at ten of them - done 2026-12-29 (nothing built yet: the user picks)
+## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N5 built for v3.5.0; N6-N12 wait for the user)
 
 Checked again for what is new since the reviews above. No code change: antonhofstader (af872ce), DaniGhosy (10b1900),
 HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). Sacred-G (9e437a3) and barbosaihan

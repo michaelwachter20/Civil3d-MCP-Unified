@@ -311,7 +311,8 @@ public static class AssemblyCreationCommands
   /// editAssembly on assembly <c>assemblyName</c> (required). Without <c>subassemblyName</c>: lists its subassemblies
   /// as a read (CivilExecution.ReadAsync: no undo step, the view doesn't move). With it, a write (one undo step):
   /// <c>delete</c> true erases that subassembly; otherwise the <c>parameters</c> object sets its stock parameters or
-  /// properties. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown assembly or subassembly, CIVIL3D.INVALID_INPUT when any
+  /// properties. A change names the corridors that use the assembly (<c>corridorsToRebuild</c>): they keep the old shape
+  /// until rebuilt. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown assembly or subassembly, CIVIL3D.INVALID_INPUT when any
   /// parameter couldn't be written (nothing is committed).
   /// </summary>
   public static Task<object?> EditAssemblyAsync(JsonObject? parameters)
@@ -352,17 +353,20 @@ public static class AssemblyCreationCommands
         return string.Equals(CivilObjectUtils.GetName(candidate), subassemblyName, StringComparison.OrdinalIgnoreCase);
       });
       if (targetId.IsNull)
-        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Subassembly '{subassemblyName}' not found in assembly '{assemblyName}'.");
+        throw LookupUtils.NotFound("Subassembly", subassemblyName!, LookupUtils.NamesOf(transaction, subassemblyIds), $"in assembly '{assemblyName}'");
 
       var target = CivilObjectUtils.GetRequiredObject<AcDbObject>(transaction, targetId, OpenMode.ForWrite);
       if (deleteSubassembly)
       {
         target.Erase();
+        var corridorsLeft = CorridorAssemblies.CorridorsUsing(civilDoc, transaction, assembly.ObjectId);
         return new Dictionary<string, object?>
         {
           ["assemblyName"] = assemblyName,
           ["subassemblyName"] = subassemblyName,
           ["deleted"] = true,
+          ["corridorsToRebuild"] = corridorsLeft,
+          ["note"] = RebuildNote(corridorsLeft),
         };
       }
 
@@ -375,15 +379,23 @@ public static class AssemblyCreationCommands
           $"Subassembly parameters were not writable: {string.Join(", ", missing)}. The transaction was not committed.");
       }
 
+      var corridors = updated.Count > 0 ? CorridorAssemblies.CorridorsUsing(civilDoc, transaction, assembly.ObjectId) : new List<string>();
       return new Dictionary<string, object?>
       {
         ["assemblyName"] = assemblyName,
         ["subassemblyName"] = subassemblyName,
         ["updatedParameters"] = updated,
         ["updated"] = updated.Count > 0,
+        ["corridorsToRebuild"] = corridors,
+        ["note"] = RebuildNote(corridors),
       };
     });
   }
+
+  /// <summary>What to do about the corridors that use a changed assembly; null when none does.</summary>
+  private static string? RebuildNote(List<string> corridors) => corridors.Count == 0
+    ? null
+    : $"Corridor(s) {string.Join(", ", corridors)} use this assembly and still have the old shape: rebuild them now (civil3d_corridor action=rebuild), and read or measure them only after that.";
 
   /// <summary>A JSON object of parameter values as a case-insensitive dictionary: numbers as double, booleans, everything else as text.</summary>
   private static Dictionary<string, object?> ReadParameters(JsonObject? values)
@@ -414,7 +426,7 @@ public static class AssemblyCreationCommands
       if (string.Equals(assembly.Name, name, StringComparison.OrdinalIgnoreCase))
         return assembly;
     }
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Assembly '{name}' was not found in the drawing.");
+    throw LookupUtils.NotFound("Assembly", name, LookupUtils.NamesOf(transaction, civilDocument.AssemblyCollection));
   }
 
   /// <summary>Every subassembly in the assembly's groups, without duplicates.</summary>

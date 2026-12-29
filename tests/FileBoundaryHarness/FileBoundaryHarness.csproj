@@ -36,6 +36,10 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\PaperMath.cs" Link="PaperMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\AlignmentPiMath.cs" Link="AlignmentPiMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\LandXml.cs" Link="LandXml.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptSymbolCheck.cs" Link="ScriptSymbolCheck.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\ScriptSandbox.cs" Link="ScriptSandbox.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\UnsavedContent.cs" Link="UnsavedContent.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\NameHints.cs" Link="NameHints.cs" />
   </ItemGroup>
 
   <ItemGroup>

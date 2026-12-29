@@ -446,7 +446,7 @@ public static class DrawingCommands
       else
       {
         checks.Add(VerificationCheck.Fact("no unsaved changes after the save",
-          (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) == 0, "Civil 3D still shows unsaved changes"));
+          !WriteSafety.HasUnsavedContent(), "Civil 3D still shows unsaved changes"));
       }
 
       var answer = new Dictionary<string, object?>
@@ -743,14 +743,16 @@ public static class DrawingCommands
   /// counts the Civil 3D undo steps those changes take (a failed AI run left an empty one). UndoGuard refuses with
   /// CIVIL3D.CONFLICT when that would undo the user's work (a command, Ctrl+Z, or an edit without a command such as the
   /// Properties palette came after the AI's change), a change whose undo effect isn't known (it ran AutoCAD commands),
-  /// or more changes than the AI made; <c>force</c> = true (the user agreed) undoes <c>steps</c> raw steps instead. The
-  /// command is queued, so it runs just after this answer, outside the host queue.
+  /// or more changes than the AI made; <c>force</c> = true (the user agreed) undoes <c>steps</c> raw steps instead. A
+  /// change to a surface that was already there needs <c>undoSurfaceEdits</c> = true (Civil 3D's undo of one crashed
+  /// 2025). The command is queued, so it runs just after this answer, outside the host queue.
   /// </summary>
   public static Task<object?> UndoDrawingAsync(JsonObject? parameters)
   {
     AiPermissions.RequireDrawingWrite();
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
     var force = parameters?["force"]?.GetValue<bool>() ?? false;
+    var undoSurfaceEdits = PluginRuntime.GetOptionalBool(parameters, "undoSurfaceEdits") ?? false;
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
@@ -760,7 +762,7 @@ public static class DrawingCommands
         return new Dictionary<string, object?> { ["steps"] = steps, ["action"] = "undo", ["forced"] = true };
       }
 
-      var plan = UndoGuard.Plan(doc, steps);
+      var plan = UndoGuard.Plan(doc, steps, undoSurfaceEdits);
       var checkId = UndoGuard.StartUndo(doc, plan.Groups);
       // Survey writes change the survey database on disk, not the drawing: undo only uses up their (empty) steps. They
       // were listed as undone, though their data stayed (seen live 2026-12-10).
@@ -862,7 +864,7 @@ public static class DrawingCommands
   {
     // Content only: a zoom or pan sets DBMOD's view bits, which made a saved drawing read as unsaved and, as this is in
     // the approval's fingerprint, cancelled approvals (audit 2026-12-22).
-    var unsavedChanges = (Convert.ToInt32(App.GetSystemVariable("DBMOD") ?? 0) & WriteSafety.ContentFlags) != 0;
+    var unsavedChanges = WriteSafety.HasUnsavedContent();
     var angularUnits = CivilObjectUtils.AngularUnits(Convert.ToInt16(App.GetSystemVariable("AUNITS") ?? 0));
     var coordinateSystemCode = ReadCoordinateSystemCode(civilDoc);
 

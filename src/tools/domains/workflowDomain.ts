@@ -54,7 +54,7 @@ const QC_FIX_MAX_NAME_LENGTH_NOTE = "qc_fix_and_verify: RENAMES every layer whos
 const AUDIT_LINEWEIGHTS_NOTE = "also report layers whose lineweight is ByLayer (default false)";
 const AUDIT_COLORS_NOTE = "also report layers whose color is ByLayer or ByBlock (default false)";
 // pipe.size_network reads the velocity window in the drawing's units and defaults it to match them.
-const TARGET_VELOCITY_NOTE = "pipe_network_design: preferred full-flow velocity, in the drawing's velocity units (ft/s in a drawing in feet, m/s in a metric one); default window 2-10 ft/s or 0.61-3.05 m/s";
+const TARGET_VELOCITY_NOTE = "pipe_network_design: velocity wanted at the design flow, in the drawing's velocity units (ft/s in a drawing in feet, m/s in a metric one); default window 2-10 ft/s or 0.61-3.05 m/s. Outside it a pipe gets a velocityWarning, not another size";
 const WorkflowShortcutReferenceSchema = z.object({
   projectFolder: z.string(),
   shortcutName: z.string(),
@@ -274,6 +274,7 @@ const PipeNetworkDesignArgsSchema = z.object({
   manningsN: z.number().positive().optional(),
   targetVelocityMin: z.number().positive().optional(),
   targetVelocityMax: z.number().positive().optional(),
+  maxDepthRatio: z.number().min(0.1).max(1).optional(),
   applyChanges: z.boolean().optional(),
   runHydraulicAnalysis: z.boolean().optional(),
   designFlow: z.number().positive().optional(),
@@ -588,6 +589,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           manningsN: args.manningsN,
           targetVelocityMin: args.targetVelocityMin,
           targetVelocityMax: args.targetVelocityMax,
+          maxDepthRatio: args.maxDepthRatio,
           applyChanges: args.applyChanges ?? false,
         });
 
@@ -1049,6 +1051,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
         manningsN: z.number().positive().optional(),
         targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
         targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_NOTE),
+        maxDepthRatio: z.number().min(0.1).max(1).optional().describe("deepest the design flow may run, as a fraction of the diameter (0.8 = 80 % full); default full"),
         applyChanges: z.boolean().optional(),
         runHydraulicAnalysis: z.boolean().optional(),
         designFlow: z.number().positive().optional(),
@@ -1069,6 +1072,7 @@ export const WORKFLOW_DOMAIN_DEFINITION: DomainToolDefinition = {
           manningsN: rawArgs.manningsN,
           targetVelocityMin: rawArgs.targetVelocityMin,
           targetVelocityMax: rawArgs.targetVelocityMax,
+          maxDepthRatio: rawArgs.maxDepthRatio,
           applyChanges: rawArgs.applyChanges,
           runHydraulicAnalysis: rawArgs.runHydraulicAnalysis,
           designFlow: rawArgs.designFlow,

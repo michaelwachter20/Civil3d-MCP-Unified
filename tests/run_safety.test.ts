@@ -208,7 +208,8 @@ describe("a write can ask for a saved drawing and a backup first", () => {
 
   it("ignores zooming, copies only into the plugin's own local folder through FileBoundary", () => {
     const safety = plugin("WriteSafety.cs");
-    expect(safety).toContain("internal const int ContentFlags = 1 | 4 | 32;");
+    // Which bits count is in UnsavedContent.cs, checked by tests/FileBoundaryHarness.
+    expect(safety).toContain("UnsavedContent.BeforeWrite(");
     expect(safety).toContain("Environment.SpecialFolder.LocalApplicationData");
     expect(safety).toContain("FileBoundary.CopyFileIntoDirectoryAtomic(");
     expect(safety).toContain("FileBoundary.DeleteFileWithinDirectory(BackupDirectory");
@@ -400,7 +401,7 @@ describe("an AI undo never reaches the user's work", () => {
 
   it("ends the AI's list on the user's commands and on edits made without a command, not on the AI's own reads", () => {
     const guard = plugin("UndoGuard.cs");
-    expect(guard).toContain("database.ObjectModified += (_, e) => OnDatabaseChange(state, e.DBObject);");
+    expect(guard).toContain("database.ObjectModified += (_, e) => { RecordAiEdit(state, e.DBObject); OnDatabaseChange(state, e.DBObject); };");
     expect(guard).toContain("if (changed is not (Entity or SymbolTableRecord)) return;");
     expect(guard).toContain("if (PluginRuntime.AiActiveWithin(TimeSpan.FromSeconds(2))) return;");
     expect(guard).toContain("if (!OwnOrHarmless.Contains(name) && name != \"UNDO\") state.Running.RanCommands = true;");
@@ -408,7 +409,7 @@ describe("an AI undo never reaches the user's work", () => {
 
   it("undoes only as many AI changes as there are, and plans the undo from the guard", () => {
     const drawing = plugin("DrawingCommands.cs");
-    expect(drawing).toContain("var plan = UndoGuard.Plan(doc, steps);");
+    expect(drawing).toContain("var plan = UndoGuard.Plan(doc, steps, undoSurfaceEdits);");
     expect(drawing).not.toContain("UserCommandsSinceLastAiChange");
     expect(plugin("UndoGuard.cs")).toContain("can be undone safely here");
   });

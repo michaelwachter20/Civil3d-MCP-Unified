@@ -229,6 +229,50 @@ public static class StationMath
   }
 
   /// <summary>
+  /// Checks a whole PVI layout before an edit (profileEditPvis), PVIs in the order they have now: each curve given by the
+  /// length or the K (length per percent of grade change) it keeps. Returns the problems, one sentence each (a PVI at or
+  /// past its neighbour, no grade change left under a curve, curves that no longer fit), and each PVI's curve length in
+  /// the new layout (null without a curve).
+  /// </summary>
+  public static (List<string> Problems, double?[] Lengths) PviLayout(IReadOnlyList<(double Station, double Elevation, double? Length, double? K)> pvis)
+  {
+    var problems = new List<string>();
+    var lengths = new double?[pvis.Count];
+    for (var i = 1; i < pvis.Count; i++)
+    {
+      if (!(pvis[i].Station - pvis[i - 1].Station >= 0.001))
+      {
+        problems.Add($"The PVI at station {pvis[i - 1].Station} would be at or past the next one ({pvis[i].Station}): a PVI can't pass its neighbour.");
+      }
+    }
+
+    if (problems.Count > 0) return (problems, lengths);
+    for (var i = 0; i < pvis.Count; i++)
+    {
+      if (pvis[i].Length is null && pvis[i].K is null) continue;
+      lengths[i] = pvis[i].Length;
+      if (i == 0 || i == pvis.Count - 1) continue; // PviBatchProblems refuses a curve at an end
+      var gradeIn = (pvis[i].Elevation - pvis[i - 1].Elevation) / (pvis[i].Station - pvis[i - 1].Station);
+      var gradeOut = (pvis[i + 1].Elevation - pvis[i].Elevation) / (pvis[i + 1].Station - pvis[i].Station);
+      var change = Math.Abs(gradeOut - gradeIn) * 100;
+      if (change < 1e-7)
+      {
+        problems.Add($"The grades on both sides of station {pvis[i].Station} would be the same, so its vertical curve can't stay.");
+        continue;
+      }
+
+      lengths[i] ??= pvis[i].K * change;
+    }
+
+    if (problems.Count == 0)
+    {
+      problems.AddRange(PviBatchProblems(Array.Empty<double>(), pvis.Select((pvi, i) => (pvi.Station, lengths[i])).ToList()));
+    }
+
+    return (problems, lengths);
+  }
+
+  /// <summary>
   /// A sample line's name: "SL-" and the station with up to two decimals and a dot whatever the PC's regional
   /// settings ("SL-1250", "SL-1262.5"; not "SL-1262,5" on a comma-decimal PC).
   /// </summary>

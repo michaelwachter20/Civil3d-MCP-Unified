@@ -94,6 +94,10 @@ internal sealed class ScriptChangeList : IDisposable
       var erased = new List<ObjectId>();
       foreach (DBObject opened in _database.TransactionManager.GetAllObjects())
       {
+        // Each item is a second .NET object for one the transaction has open, and it believes it owns it. Cleaned up by
+        // .NET later, on a thread of its own, it reached for an object that wasn't its to touch: a new corridor nobody
+        // could read or save, or a crash when Civil 3D closed (nezolder/civil3d-mcp-roslyn, MIT, live 2025.2.6; 2026-12-29).
+        if (opened != null) GC.SuppressFinalize(opened);
         try
         {
           // An object opened for read may carry an erased flag from long before; only write-opened ones count.

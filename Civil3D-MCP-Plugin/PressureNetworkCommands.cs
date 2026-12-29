@@ -891,7 +891,8 @@ public static class PressureNetworkCommands
       return network;
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pressure network '{name}' was not found.");
+    throw LookupUtils.NotFound("Pressure network", name,
+      EnumeratePressureNetworks(civilDoc, transaction, OpenMode.ForRead).Select(network => CivilObjectUtils.GetName(network) ?? string.Empty));
   }
 
   /// <summary>The pipe, fitting or appurtenance of <paramref name="network"/> named <paramref name="componentName"/>
@@ -912,8 +913,8 @@ public static class PressureNetworkCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
-      $"Component '{componentName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+    throw LookupUtils.NotFound("Component", componentName, LookupUtils.NamesOf(transaction, GetChildObjectIds(network, idMethods)),
+      $"in network '{CivilObjectUtils.GetName(network)}'");
   }
 
   /// <summary>A network's list entry: name, handle, part counts and parts list name.</summary>

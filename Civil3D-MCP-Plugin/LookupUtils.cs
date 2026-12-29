@@ -29,8 +29,6 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class LookupUtils
 {
-  /// <summary>How many of the existing names a "not found" message lists.</summary>
-  private const int NamesListed = 25;
 
   /// <summary>The layer named <paramref name="layerName"/>, or the current layer (CLAYER) when none is named. Throws
   /// CIVIL3D.OBJECT_NOT_FOUND, listing the layers, for a name that isn't there.</summary>
@@ -136,16 +134,31 @@ public static class LookupUtils
   }
 
   /// <summary>
-  /// The refusal for a name that isn't in the drawing, listing the first <see cref="NamesListed"/> that are
-  /// (e.g. "Style 'Elm Stret Design' is not in this drawing. Available: Elm Street Design, Standard").
+  /// The refusal for a name that isn't in the drawing (or <paramref name="where"/>), with the names that are, the closest
+  /// first (<see cref="NameHints"/>; e.g. "Style 'Elm Stret Design' is not in this drawing. Available: Elm Street
+  /// Design, Standard.").
   /// </summary>
-  internal static JsonRpcDispatchException NotFound(string what, string name, IReadOnlyCollection<string> available)
+  internal static JsonRpcDispatchException NotFound(string what, string name, IEnumerable<string> available, string where = "in this drawing") =>
+    new("CIVIL3D.OBJECT_NOT_FOUND", $"{what} '{name}' is not {where}. {NameHints.Describe(name, available)}");
+
+  /// <summary>The names of these objects, for <see cref="NotFound"/>; one that can't be opened is left out.</summary>
+  internal static List<string> NamesOf(Transaction transaction, System.Collections.IEnumerable ids)
   {
-    var listed = available.Count == 0
-      ? "There are none."
-      : "Available: " + string.Join(", ", available.Take(NamesListed))
-        + (available.Count > NamesListed ? $", and {available.Count - NamesListed} more." : ".");
-    return new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"{what} '{name}' is not in this drawing. {listed}");
+    var names = new List<string>();
+    foreach (var id in ids.Cast<ObjectId>())
+    {
+      if (id.IsNull || id.IsErased) continue;
+      try
+      {
+        if (CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead)) is { Length: > 0 } name) names.Add(name);
+      }
+      catch (Autodesk.AutoCAD.Runtime.Exception)
+      {
+        // Only a hint is lost.
+      }
+    }
+
+    return names;
   }
 
   // The style lookups below return the named style (a name that isn't there is refused), else with no name the
@@ -227,6 +240,18 @@ public static class LookupUtils
   public static ObjectId GetParcelAreaLabelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
   {
     return GetStyleId(civilDoc.Styles.LabelStyles.ParcelLabelStyles.AreaLabelStyles, transaction, styleName);
+  }
+
+  /// <summary>A pipe plan and profile label style by name, else the first.</summary>
+  public static ObjectId GetPipeLabelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
+  {
+    return GetStyleId(civilDoc.Styles.LabelStyles.PipeLabelStyles.PlanProfileLabelStyles, transaction, styleName);
+  }
+
+  /// <summary>A structure label style by name, else the first.</summary>
+  public static ObjectId GetStructureLabelStyleId(CivilDocument civilDoc, Transaction transaction, string? styleName)
+  {
+    return GetStyleId(civilDoc.Styles.LabelStyles.StructureLabelStyles.LabelStyles, transaction, styleName);
   }
 
   /// <summary>A section view style by name, else the drawing's default section view style, else the first.</summary>

@@ -43,7 +43,8 @@ var after = new List<string>(); for (int i = 0; i < surf.BoundariesDefinition.Co
 var poly = Enumerable.Range(0, pl.NumberOfVertices).Select(i => pl.GetPoint2dAt(i)).ToList();
 bool Inside(double x, double y) { bool c = false; for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++) if (((poly[i].Y > y) != (poly[j].Y > y)) && (x < (poly[j].X - poly[i].X) * (y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X)) c = !c; return c; }
 int visIn = 0, visOut = 0;
-foreach (var t in surf.GetTriangles(false)) { double cx = (t.Vertex1.Location.X + t.Vertex2.Location.X + t.Vertex3.Location.X) / 3, cy = (t.Vertex1.Location.Y + t.Vertex2.Location.Y + t.Vertex3.Location.Y) / 3; if (Inside(cx, cy)) visIn++; else visOut++; }
+var triangles = surf.GetTriangles(false); // walking the triangles of a surface without any closes Civil 3D
+if (triangles.Count > 0) foreach (var t in triangles) { double cx = (t.Vertex1.Location.X + t.Vertex2.Location.X + t.Vertex3.Location.X) / 3, cy = (t.Vertex1.Location.Y + t.Vertex2.Location.Y + t.Vertex3.Location.Y) / 3; if (Inside(cx, cy)) visIn++; else visOut++; }
 FocusOn(new[] { plId });
 return new { before, after, surf.IsOutOfDate, visibleInside = visIn, visibleOutside = visOut, lastOp = surf.Operations[surf.Operations.Count - 1].GetType().Name };
 ```

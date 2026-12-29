@@ -129,7 +129,7 @@ Most domains are thin: each action forwards its arguments to one plugin method. 
 | `corridorDomain.ts` | `summary`: the corridor, its surfaces and, when it can, its volumes (`getCorridor`, `getCorridorSurfaces`, `computeCorridorVolumes`) |
 | `drawingRuntimeDomain.ts` | `open`: finds "the latest C-101" among the open drawings, then in the job database (`openDrawing.ts`), before asking the plugin to open it |
 | `surfaceDomain.ts` | `comparison_workflow` (two surfaces plus their volume) and `drainage_workflow` (flow path, elevations along it, Rational runoff) |
-| `pipeDomain.ts` | `size_network` (Manning's equation picks a catalog part per pipe, optionally resizes; each resized pipe is its own undo step) and `automate_profile_view` (the EG profile and the view are two undo steps) |
+| `pipeDomain.ts` | `size_network` (Manning's equation picks a catalog part per pipe, optionally resizes; each resized pipe is its own undo step) and `automate_profile_view` (the EG profile, the view and the pipes drawn in it are separate undo steps) |
 | `profileDomain.ts`, `alignmentDomain.ts` | `report` actions that sample stations and summarize |
 | `hydrologyDomain.ts` | Nothing: every action, the runoff workflows included, is one call to `HydrologyCommands.cs` and its neighbours |
 | `scriptingDomain.ts` | Code execution (`civil3d_execute`, `civil3d_query`, `acad_command`, `civil3d_script`) and every knowledge tool (below), which work without the plugin (they only ask it, best effort, for the Civil 3D release or the active drawing) |

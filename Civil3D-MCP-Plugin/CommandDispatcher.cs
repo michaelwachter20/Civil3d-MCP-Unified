@@ -165,6 +165,7 @@ public static class CommandDispatcher
       "getCorridorTargetMappings" => CorridorEditingCommands.GetCorridorTargetMappingsAsync(parameters),
       "setCorridorTargetMappings" => CorridorEditingCommands.SetCorridorTargetMappingsAsync(parameters),
       "addCorridorRegion" => CorridorEditingCommands.AddCorridorRegionAsync(parameters),
+      "editCorridorRegion" => CorridorEditingCommands.EditCorridorRegionAsync(parameters),
       "deleteCorridorRegion" => CorridorEditingCommands.DeleteCorridorRegionAsync(parameters),
       "listIntersections" => IntersectionCommands.ListIntersectionsAsync(parameters),
       "createIntersection" => IntersectionCommands.CreateIntersectionAsync(parameters),
@@ -259,6 +260,8 @@ public static class CommandDispatcher
       "alignmentWidenTransition" => AlignmentEditCommands.WidenTransitionAsync(parameters),
       // Profile editing
       "profileAddPvi" => ProfileEditCommands.AddPviAsync(parameters),
+      "profileEditPvis" => ProfilePviEditCommands.EditPvisAsync(parameters),
+      "profileViewAddPipeParts" => ProfileViewPartCommands.AddPipePartsAsync(parameters),
       "profileDeletePvi" => ProfileEditCommands.DeletePviAsync(parameters),
       "profileAddCurve" => ProfileEditCommands.AddCurveAsync(parameters),
       "profileSetGrade" => ProfileEditCommands.SetGradeAsync(parameters),

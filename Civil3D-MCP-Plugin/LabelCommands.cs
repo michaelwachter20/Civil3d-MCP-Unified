@@ -385,7 +385,9 @@ public static class LabelCommands
         }
       }
 
-      throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Profile '{objectName}' was not found.");
+      throw LookupUtils.NotFound("Profile", objectName,
+        ((Autodesk.Civil.ApplicationServices.CivilDocument)civilDoc).GetAlignmentIds().Cast<ObjectId>().SelectMany(id => LookupUtils.NamesOf(transaction,
+          CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Alignment>(transaction, id, OpenMode.ForRead).GetProfileIds())), "on any alignment");
     }
 
     if (string.Equals(objectType, "surface", StringComparison.OrdinalIgnoreCase))
@@ -424,7 +426,7 @@ public static class LabelCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{objectName}' was not found.");
+    throw LookupUtils.NotFound("Pipe network", objectName, LookupUtils.NamesOf(transaction, GetPipeNetworkIds(civilDoc)));
   }
 
   /// <summary>The first pipe (<paramref name="pipe"/> true) or structure with this name in any gravity network, or
@@ -444,7 +446,8 @@ public static class LabelCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"{(pipe ? "Pipe" : "Structure")} '{objectName}' was not found.");
+    throw LookupUtils.NotFound(pipe ? "Pipe" : "Structure", objectName, GetPipeNetworkIds(civilDoc).SelectMany(id => LookupUtils.NamesOf(transaction,
+      GetPipeRelatedObjectIds(CivilObjectUtils.GetRequiredObject<DBObject>(transaction, id, OpenMode.ForRead), pipe))), "in any pipe network");
   }
 
   /// <summary>Pipe network ids, from whichever of several member names this release has; ids can repeat if more

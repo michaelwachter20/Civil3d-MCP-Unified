@@ -1,6 +1,6 @@
 /**
  * The corridor domain: `civil3d_corridor` and its aliases (`civil3d_corridor_summary`,
- * `civil3d_corridor_target_mapping_get/set`, `civil3d_corridor_region_add/delete`). The reads, the rebuild and the
+ * `civil3d_corridor_target_mapping_get/set`, `civil3d_corridor_region_add/edit/delete`). The reads, the rebuild and the
  * volumes are CorridorCommands.cs; target mappings and regions are CorridorEditingCommands.cs. domainRuntime.ts turns
  * the definition at the bottom into validated, approval-checked MCP tools.
  *
@@ -11,8 +11,10 @@
  * methods take `corridorName` again.
  *
  * Approval (approvalPolicy.ts): list, get, get_surfaces, get_feature_lines, section_at, shape_quantities, compute_volumes, summary and
- * target_mapping_get are reads. create, rebuild, target_mapping_set, region_add and region_delete change the drawing
- * and need an approvalToken. `create` commits the corridor, then starts the same rebuild job as `rebuild`.
+ * target_mapping_get are reads. create, rebuild, target_mapping_set, surface_add, region_add, region_edit and
+ * region_delete change the drawing and need an approvalToken. `create` commits the corridor, then starts the same
+ * rebuild job as `rebuild`. Each of them refuses while Civil 3D can't find a subassembly's file (it would build the
+ * corridor without that part) unless `allowMissingSubassemblyFiles`.
  */
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
@@ -40,13 +42,21 @@ const CorridorListResponseSchema = z.object({
   corridors: z.array(CorridorSummarySchema),
 });
 
-/** One region of a baseline: the assembly applied between two stations, sampled every `frequency` drawing units. */
+/**
+ * One region of a baseline: the assembly applied between two stations, sampled every `frequency` drawing units along
+ * tangents, with its other spacings and the stations added by hand.
+ */
 const CorridorRegionSchema = z.object({
   name: z.string(),
   assemblyName: z.string(),
   startStation: z.number(),
   endStation: z.number(),
   frequency: z.number(),
+  frequencyAtCurves: z.number().nullish(),
+  frequencyAlongSpirals: z.number().nullish(),
+  frequencyAlongProfileCurves: z.number().nullish(),
+  curveSpacingRule: z.string().nullish(),
+  addedStations: z.array(z.number()).nullish(),
 });
 
 const CorridorBaselineSchema = z.object({
@@ -73,6 +83,8 @@ const CorridorDetailResponseSchema = z.object({
   surfaces: z.array(CorridorSurfaceSchema),
   featureLineCount: z.number(),
   state: CorridorStateSchema,
+  /** Subassembly files Civil 3D can't find; a rebuild would leave those parts out. Null when all are there. */
+  missingSubassemblyFiles: z.array(z.object({ file: z.string(), assembly: z.string(), subassemblies: z.array(z.string()) })).nullish(),
 });
 
 const CorridorSurfacesResponseSchema = z.object({
@@ -135,6 +147,9 @@ const CorridorFullSummaryResponseSchema = z.object({
 
 // ─── Per-action input schemas ─────────────────────────────────────────────────
 
+/** On every action that rebuilds: build although some subassembly files are missing, leaving those parts out. */
+const allowMissingSubassemblyFiles = z.boolean().optional();
+
 const CorridorListArgsSchema = z.object({
   action: z.literal("list"),
 });
@@ -163,11 +178,15 @@ const CorridorCreateArgsSchema = z.object({
   corridorSurface: z.string().optional(),
   surfaceLinkCode: z.string().optional(),
   layer: z.string().optional(),
+  allowMissingSubassemblyFiles,
 });
 
+/** `rereadTargets` also rebuilds regions Civil 3D takes as unchanged, for a 3D polyline target that was moved. */
 const CorridorRebuildArgsSchema = z.object({
   action: z.literal("rebuild"),
   name: z.string(),
+  rereadTargets: z.boolean().optional(),
+  allowMissingSubassemblyFiles,
 });
 
 const CorridorGetSurfacesArgsSchema = z.object({
@@ -255,6 +274,7 @@ const CorridorTargetMappingSetArgsSchema = z.object({
   targets: z.array(CorridorTargetSchema.refine((target) => target.parameterName !== undefined || target.targetIndex !== undefined, {
     message: "Each target needs parameterName or targetIndex.",
   })),
+  allowMissingSubassemblyFiles,
 });
 
 /**
@@ -273,6 +293,28 @@ const CorridorRegionAddArgsSchema = z.object({
   frequencyAtCurves: z.number().positive().optional(),
   frequencyAlongProfileCurves: z.number().positive().optional(),
   frequencyAlongSpirals: z.number().positive().optional(),
+  allowMissingSubassemblyFiles,
+});
+
+/**
+ * Changes a region in place: its stations, section spacing, and sections added at given stations or at a sample line
+ * group's lines. What is left out stays as it is. One undo step, with the rebuild.
+ */
+const CorridorRegionEditArgsSchema = z.object({
+  action: z.literal("region_edit"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+  regionIndex: z.number().int().nonnegative(),
+  startStation: z.number().finite().optional(),
+  endStation: z.number().finite().optional(),
+  frequency: z.number().positive().optional(),
+  frequencyAtCurves: z.number().positive().optional(),
+  frequencyAlongProfileCurves: z.number().positive().optional(),
+  frequencyAlongSpirals: z.number().positive().optional(),
+  addStations: z.array(z.number().finite()).optional(),
+  sampleLineGroupName: z.string().optional(),
+  clearAddedStations: z.boolean().optional(),
+  allowMissingSubassemblyFiles,
 });
 
 const CorridorRegionDeleteArgsSchema = z.object({
@@ -280,6 +322,7 @@ const CorridorRegionDeleteArgsSchema = z.object({
   name: z.string(),
   baselineIndex: z.number().int().nonnegative().optional(),
   regionIndex: z.number().int().nonnegative(),
+  allowMissingSubassemblyFiles,
 });
 
 /**
@@ -293,6 +336,7 @@ const CorridorSurfaceAddArgsSchema = z.object({
   linkCodes: z.array(z.string().min(1)).min(1),
   asBreaklines: z.boolean().optional(),
   overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional(),
+  allowMissingSubassemblyFiles,
 });
 
 // ─── Canonical input shape ────────────────────────────────────────────────────
@@ -316,6 +360,7 @@ const canonicalCorridorInputShape = {
     "target_mapping_get",
     "target_mapping_set",
     "region_add",
+    "region_edit",
     "region_delete",
     "surface_add",
   ]),
@@ -344,6 +389,11 @@ const canonicalCorridorInputShape = {
   station: z.number().optional().describe("section_at: the station (the nearest processed station is used)"),
   baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station); shape_quantities: only this baseline"),
   shapeCodes: z.array(z.string()).optional().describe("shape_quantities: only these shape codes (default all)"),
+  addStations: z.array(z.number()).optional().describe("region_edit: raw stations to add a section at"),
+  sampleLineGroupName: z.string().optional().describe("region_edit: add a section at every sample line of this group on the baseline's alignment"),
+  clearAddedStations: z.boolean().optional().describe("region_edit: first remove the sections added by hand"),
+  rereadTargets: z.boolean().optional().describe("rebuild: also rebuild regions whose 3D polyline target was moved (a plain rebuild may keep the old line)"),
+  allowMissingSubassemblyFiles: z.boolean().optional().describe("Actions that rebuild: go on although Civil 3D can't find a subassembly's file, leaving that part out (ask the user first)"),
 };
 
 // ─── Domain definition ────────────────────────────────────────────────────────
@@ -406,6 +456,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           corridorSurface: args.corridorSurface,
           surfaceLinkCode: args.surfaceLinkCode,
           layer: args.layer,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
@@ -420,6 +471,8 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("rebuildCorridor", {
           name: args.name,
+          rereadTargets: args.rereadTargets,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
@@ -600,6 +653,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           regionIndex: args.regionIndex ?? 0,
           baselineIndex: args.baselineIndex ?? 0,
           targets: args.targets,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
@@ -618,10 +672,12 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           linkCodes: args.linkCodes,
           asBreaklines: args.asBreaklines,
           overhangCorrection: args.overhangCorrection,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
-    region_add: {      action: "region_add",
+    region_add: {
+      action: "region_add",
       inputSchema: CorridorRegionAddArgsSchema,
       responseSchema: GenericCorridorResponseSchema,
       capabilities: ["create", "edit"],
@@ -639,6 +695,33 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           frequencyAtCurves: args.frequencyAtCurves ?? null,
           frequencyAlongProfileCurves: args.frequencyAlongProfileCurves ?? null,
           frequencyAlongSpirals: args.frequencyAlongSpirals ?? null,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
+        }),
+      ),
+    },
+    region_edit: {
+      action: "region_edit",
+      inputSchema: CorridorRegionEditArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["editCorridorRegion"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("editCorridorRegion", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+          regionIndex: args.regionIndex,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          frequency: args.frequency,
+          frequencyAtCurves: args.frequencyAtCurves,
+          frequencyAlongProfileCurves: args.frequencyAlongProfileCurves,
+          frequencyAlongSpirals: args.frequencyAlongSpirals,
+          addStations: args.addStations,
+          sampleLineGroupName: args.sampleLineGroupName,
+          clearAddedStations: args.clearAddedStations,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
@@ -655,6 +738,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           corridorName: args.name,
           baselineIndex: args.baselineIndex ?? 0,
           regionIndex: args.regionIndex,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
         }),
       ),
     },
@@ -665,7 +749,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed. shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed. shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
@@ -681,6 +765,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "target_mapping_get",
         "target_mapping_set",
         "region_add",
+        "region_edit",
         "region_delete",
         "surface_add",
       ],

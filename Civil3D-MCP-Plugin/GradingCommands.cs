@@ -173,7 +173,8 @@ public static class GradingCommands
 
   /// <summary>
   /// getFeatureLine: feature line <c>name</c> (required) with layer, style, length, vertices (consecutive duplicates
-  /// removed), min/max elevation and units. Read only. CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
+  /// removed), min/max elevation and units. <c>name</c> may be the handle of one without a name. Read only.
+  /// CIVIL3D.OBJECT_NOT_FOUND for an unknown name.
   /// </summary>
   public static Task<object?> GetFeatureLineAsync(JsonObject? parameters)
   {
@@ -182,7 +183,7 @@ public static class GradingCommands
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var featureLine = FindFeatureLineByName(civilDoc, transaction, name, database)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Feature line '{name}' not found.");
+        ?? throw FeatureLineNotFound(transaction, name, database);
 
       return ToFeatureLineDetail(featureLine, database, transaction);
     });
@@ -206,7 +207,7 @@ public static class GradingCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var featureLine = FindFeatureLineByName(civilDoc, transaction, name, database)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Feature line '{name}' not found.");
+        ?? throw FeatureLineNotFound(transaction, name, database);
 
       var vertices = GetFeatureLineVertices(featureLine);
       if (vertices.Count < 2)
@@ -352,7 +353,7 @@ public static class GradingCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var found = FindFeatureLineByName(civilDoc, transaction, name, database)
-        ?? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Feature line '{name}' was not found in model space (feature_line_list lists them).");
+        ?? throw FeatureLineNotFound(transaction, name, database);
       var featureLine = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.FeatureLine>(transaction, found.ObjectId, OpenMode.ForWrite);
       var surface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, surfaceName, OpenMode.ForRead);
 
@@ -448,8 +449,18 @@ public static class GradingCommands
     }
   }
 
-  /// <summary>The model-space feature line named <paramref name="name"/> (case-insensitive), or null. Corridor
-  /// targets use it too (CorridorEditingCommands).</summary>
+  /// <summary>The refusal for an unknown feature line, with the closest names and how many have no name.</summary>
+  internal static JsonRpcDispatchException FeatureLineNotFound(Transaction transaction, string name, Database database)
+  {
+    var names = EnumerateFeatureLines(database, transaction).Select(line => CivilObjectUtils.GetName(line) ?? string.Empty).ToList();
+    var unnamed = names.Count(string.IsNullOrWhiteSpace);
+    return LookupUtils.NotFound("Feature line", name, names, "in model space" + (unnamed > 0
+      ? $" ({unnamed} feature line(s) have no name: give the handle feature_line_list shows)"
+      : string.Empty));
+  }
+
+  /// <summary>The model-space feature line named <paramref name="name"/> (case-insensitive), else the one with that
+  /// handle (a feature line often has no name), or null. Corridor targets use it too (CorridorEditingCommands).</summary>
   internal static DBObject? FindFeatureLineByName(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
     Transaction transaction,
@@ -476,7 +487,12 @@ public static class GradingCommands
         }
       }
     }
-    return null;
+
+    return long.TryParse(name.Trim(), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var handle)
+      && database.TryGetObjectId(new Handle(handle), out var byHandle) && !byHandle.IsErased
+      && transaction.GetObject(byHandle, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.FeatureLine line && line.OwnerId == modelSpaceId
+      ? line
+      : null;
   }
 
   private static Dictionary<string, object?> ToFeatureLineSummary(DBObject featureLine, Transaction transaction)

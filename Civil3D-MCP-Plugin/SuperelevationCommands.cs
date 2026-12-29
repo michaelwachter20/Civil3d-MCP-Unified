@@ -60,9 +60,7 @@ public static class SuperelevationCommands
         ["pivotPoint"] = null,
         ["superelevationType"] = alignment.SuperelevationType.ToString(),
         ["curveCount"] = curves.Count,
-        // Every curve is listed whether or not it was ever designed, with its start and end as critical stations;
-        // calculated superelevation adds the transition stations between them.
-        ["hasSuperelevation"] = alignment.SuperelevationCriticalStations.Count > curves.Count * 2,
+        ["hasSuperelevation"] = HasSuperelevation(alignment),
         ["managedApiLimit"] = "Civil 3D does not expose wizard attainment, crown, or pivot settings through the managed API.",
       };
 
@@ -74,6 +72,16 @@ public static class SuperelevationCommands
       return result;
     });
   }
+
+  /// <summary>
+  /// Whether the alignment has superelevation. Civil 3D lists every curve whether or not it was ever designed, with its
+  /// start and end as critical stations and 0 slopes; calculated superelevation adds the transition stations between
+  /// them, and one typed in by hand has slopes.
+  /// </summary>
+  private static bool HasSuperelevation(Alignment alignment) =>
+    alignment.SuperelevationCriticalStations.Count > alignment.SuperelevationCurves.Count * 2
+      || ReadSuperelevationTable(alignment).Any(row =>
+        Math.Abs(row["leftSlope"] as double? ?? 0) > 1e-9 || Math.Abs(row["rightSlope"] as double? ?? 0) > 1e-9);
 
   // -------------------------------------------------------------------------
   // setSuperelevation
@@ -233,6 +241,8 @@ public static class SuperelevationCommands
   ///   L_t = (e_NC / e_d) L_r.
   /// The length checks need <c>laneWidth</c> (drawing units) and take <c>lanesRotated</c> (default 1). A transition
   /// without the stations a check needs is listed in <c>notChecked</c>, never passed. The length checks used to be
+  /// An alignment whose superelevation was never calculated lists every curve with 0 slopes, which passed the maximum
+  /// check as a design (2026-12-29): refused as not calculated. The length checks used to be
   /// refused (and their switches defaulted to on, so leaving them out threw); the formula needs only the table Civil 3D
   /// already calculated (idea from the review of arihov/civil3d-mcp-bridge, MIT). CIVIL3D.INVALID_INPUT (nothing to
   /// check, no laneWidth for a length check, a speed outside AASHTO's table), CIVIL3D.API_ERROR (no calculated stations,
@@ -268,11 +278,11 @@ public static class SuperelevationCommands
       var notChecked = new List<Dictionary<string, object?>>();
 
       var rawTable = ReadSuperelevationTable(alignment);
-      if (rawTable.Count == 0)
+      if (rawTable.Count == 0 || !HasSuperelevation(alignment))
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.API_ERROR",
-          $"Alignment '{alignmentName}' has no calculated superelevation critical stations to check.");
+          $"Alignment '{alignmentName}' has no calculated superelevation to check: nothing was checked, which is not a pass. Calculate it in Civil 3D first (Superelevation, Calculate/Edit Superelevation).");
       }
 
       if (maxSuperelevation is { } maximum)

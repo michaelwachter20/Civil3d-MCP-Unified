@@ -456,7 +456,7 @@ public static class CatchmentCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Catchment group '{name}' was not found.");
+    throw LookupUtils.NotFound("Catchment group", name, LookupUtils.NamesOf(transaction, groupIds));
   }
 
   /// <summary>

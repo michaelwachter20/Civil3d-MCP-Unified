@@ -226,6 +226,29 @@ const ProfileAddPvisArgsSchema = z.object({
   pvis: z.array(ProfilePviRowSchema).min(1).max(500),
 });
 
+/** One PVI to change in place: the PVI at `station`, and what changes about it. */
+const ProfilePviEditSchema = z.object({
+  station: z.number().describe("the PVI's present station"),
+  newStation: z.number().optional().describe("move it here; it can't pass a neighbouring PVI"),
+  elevation: z.number().optional().describe("its new elevation"),
+  raiseBy: z.number().optional().describe("or raise it by this much (negative lowers)"),
+});
+
+const EDIT_PVIS_NOTE = "edit_pvis: PVIs to change in place, [{station, newStation?, elevation? or raiseBy?}]; curves keep their length (or their K when set by K)";
+const RAISE_BY_NOTE = "edit_pvis: raise every PVI by this much (negative lowers), or those from startStation to endStation";
+const BAND_GROUND_NOTE = "view_create, view_band_set: the ground profile the bands show (default: the alignment's only ground profile)";
+const BAND_DESIGN_NOTE = "view_create, view_band_set: the design profile the bands show (default: the alignment's only design profile)";
+
+const ProfileEditPvisArgsSchema = z.object({
+  action: z.literal("edit_pvis"),
+  alignmentName: z.string(),
+  profileName: z.string(),
+  edits: z.array(ProfilePviEditSchema).min(1).max(500).optional().describe(EDIT_PVIS_NOTE),
+  raiseBy: z.number().optional().describe(RAISE_BY_NOTE),
+  startStation: z.number().optional().describe("with raiseBy only"),
+  endStation: z.number().optional().describe("with raiseBy only"),
+});
+
 const ProfileDeletePviArgsSchema = z.object({
   action: z.literal("delete_pvi"),
   alignmentName: z.string(),
@@ -267,12 +290,16 @@ const ProfileViewCreateArgsSchema = z.object({
   style: z.string().optional(),
   bandSet: z.string().optional(),
   layer: z.string().optional(),
+  bandGroundProfile: z.string().optional().describe(BAND_GROUND_NOTE),
+  bandDesignProfile: z.string().optional().describe(BAND_DESIGN_NOTE),
 });
 
 const ProfileViewBandSetArgsSchema = z.object({
   action: z.literal("view_band_set"),
   profileViewName: z.string(),
   bandSetName: z.string(),
+  bandGroundProfile: z.string().optional().describe(BAND_GROUND_NOTE),
+  bandDesignProfile: z.string().optional().describe(BAND_DESIGN_NOTE),
 });
 
 // ─── Canonical input shape (union of all action fields) ───────────────────────
@@ -294,6 +321,7 @@ const canonicalProfileInputShape = {
     "report",
     "add_pvi",
     "add_pvis",
+    "edit_pvis",
     "delete_pvi",
     "add_curve",
     "set_grade",
@@ -311,6 +339,8 @@ const canonicalProfileInputShape = {
   station: z.number().optional(),
   elevation: z.number().optional(),
   pvis: z.array(ProfilePviRowSchema).optional().describe("add_pvis: [{station, elevation, curveLength?}], all checked before any is added, one undo step"),
+  edits: z.array(ProfilePviEditSchema).optional().describe(EDIT_PVIS_NOTE),
+  raiseBy: z.number().optional().describe(RAISE_BY_NOTE),
   startStation: z.number().optional(),
   endStation: z.number().optional(),
   interval: z.number().optional(),
@@ -332,6 +362,8 @@ const canonicalProfileInputShape = {
   insertY: z.number().optional(),
   bandSet: z.string().optional(),
   bandSetName: z.string().optional(),
+  bandGroundProfile: z.string().optional().describe(BAND_GROUND_NOTE),
+  bandDesignProfile: z.string().optional().describe(BAND_DESIGN_NOTE),
 };
 
 // ─── Report helper ────────────────────────────────────────────────────────────
@@ -629,6 +661,26 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    // ProfilePviEditCommands.cs: the same profile object, so labels and corridors on it stay connected.
+    edit_pvis: {
+      action: "edit_pvis",
+      inputSchema: ProfileEditPvisArgsSchema,
+      responseSchema: GenericProfileResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["profileEditPvis"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("profileEditPvis", {
+          alignmentName: args.alignmentName,
+          profileName: args.profileName,
+          edits: args.edits,
+          raiseBy: args.raiseBy,
+          startStation: args.startStation,
+          endStation: args.endStation,
+        }),
+      ),
+    },
     delete_pvi: {
       action: "delete_pvi",
       inputSchema: ProfileDeletePviArgsSchema,
@@ -713,6 +765,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           style: args.style,
           bandSet: args.bandSet,
           layer: args.layer,
+          bandGroundProfile: args.bandGroundProfile,
+          bandDesignProfile: args.bandDesignProfile,
         }),
       ),
     },
@@ -728,6 +782,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("profileViewBandSet", {
           profileViewName: args.profileViewName,
           bandSetName: args.bandSetName,
+          bandGroundProfile: args.bandGroundProfile,
+          bandDesignProfile: args.bandDesignProfile,
         }),
       ),
     },
@@ -737,7 +793,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_profile",
       displayName: "Civil 3D Profile",
-      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool. compare checks an as-built profile against the design profile station by station (as-built minus design, tolerance, RMSE, the 95 % accuracy figures, worst stations).",
+      description: "Reads Civil 3D vertical profiles, reports geometry, and manages creation, editing, and deletion through a single domain tool. compare checks an as-built profile against the design profile station by station (as-built minus design, tolerance, RMSE, the 95 % accuracy figures, worst stations). edit_pvis raises, lowers or moves a design profile's existing PVIs in place, so its labels, views and corridors stay connected; the answer names the corridors to rebuild. view_create and view_band_set fill the bands with the ground and design profile and list them.",
       inputShape: canonicalProfileInputShape,
       supportedActions: [
         "list",
@@ -751,6 +807,7 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "report",
         "add_pvi",
         "add_pvis",
+        "edit_pvis",
         "delete_pvi",
         "add_curve",
         "set_grade",
@@ -928,6 +985,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
         insertY: z.number(),
         style: z.string().optional(),
         bandSet: z.string().optional(),
+        bandGroundProfile: z.string().optional().describe(BAND_GROUND_NOTE),
+        bandDesignProfile: z.string().optional().describe(BAND_DESIGN_NOTE),
       },
       supportedActions: ["view_create"],
       resolveAction: (rawArgs) => ({
@@ -940,6 +999,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           insertY: rawArgs.insertY,
           style: rawArgs.style,
           bandSet: rawArgs.bandSet,
+          bandGroundProfile: rawArgs.bandGroundProfile,
+          bandDesignProfile: rawArgs.bandDesignProfile,
         },
       }),
     },
@@ -950,6 +1011,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
       inputShape: {
         profileViewName: z.string(),
         bandSetName: z.string(),
+        bandGroundProfile: z.string().optional().describe(BAND_GROUND_NOTE),
+        bandDesignProfile: z.string().optional().describe(BAND_DESIGN_NOTE),
       },
       supportedActions: ["view_band_set"],
       resolveAction: (rawArgs) => ({
@@ -958,6 +1021,8 @@ export const PROFILE_DOMAIN_DEFINITION: DomainToolDefinition = {
           action: "view_band_set",
           profileViewName: rawArgs.profileViewName,
           bandSetName: rawArgs.bandSetName,
+          bandGroundProfile: rawArgs.bandGroundProfile,
+          bandDesignProfile: rawArgs.bandDesignProfile,
         },
       }),
     },

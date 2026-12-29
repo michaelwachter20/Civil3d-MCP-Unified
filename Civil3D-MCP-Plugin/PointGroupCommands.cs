@@ -340,7 +340,7 @@ public static class PointGroupCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Point group '{name}' was not found.");
+    throw LookupUtils.NotFound("Point group", name, LookupUtils.NamesOf(transaction, civilDoc.PointGroups));
   }
 
   /// <summary>Sets the given include/exclude criteria on the group's standard query (creating one when the group has

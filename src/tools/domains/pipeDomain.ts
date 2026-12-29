@@ -6,9 +6,9 @@
  *
  * Most actions forward to one plugin method. Two run in Node and call several: `size_network` (picks a catalog part
  * for each pipe with Manning's equation, optionally resizing) and `automate_profile_view` (makes sure a surface
- * profile exists, then creates a profile view). workflowDomain.ts reuses `size_network` and `hydraulic_analysis`.
- * The sizing math (`partDiameter`, `fullFlowCapacity`, `sizePipe`, `defaultVelocityWindow`) is exported so tests can
- * check it offline.
+ * profile exists, then creates a profile view and, when asked, draws a pipe run in it). workflowDomain.ts reuses
+ * `size_network` and `hydraulic_analysis`. The sizing math (`partDiameter`, `fullFlowCapacity`, `partFullFlow`,
+ * `sizePipe`, `defaultVelocityWindow`) is exported so tests can check it offline.
  *
  * Approval (approvalPolicy.ts): reads (list, get*, check_interference, catalog_list, calculate_hgl,
  * hydraulic_analysis) need none. Every create/add/edit/delete action needs an approvalToken, and so do size_network
@@ -39,8 +39,11 @@ const STRUCTURE_DEPTH_NOTE =
 // PressurePipe.ConnectToPipe joins two pipe ends directly (checked live 2026-12-11, straight on and at 90 degrees).
 const CONNECT_ENDS_NOTE = "build_pressure_network: join pipe ends that meet (default true). Two ends at one point are joined and the answer gives the angle between them; a sharp angle may need a bend (add_pressure_fitting). Three or more ends at one point need a tee or cross fitting, so they are listed in notConnected instead.";
 /** size_network's velocity window is in the drawing's units; its default follows them (defaultVelocityWindow). */
-const TARGET_VELOCITY_MIN_NOTE = "slowest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s)";
-const TARGET_VELOCITY_MAX_NOTE = "fastest full-flow velocity preferred, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 10 ft/s or 3.05 m/s)";
+const TARGET_VELOCITY_MIN_NOTE = "slowest velocity wanted at the design flow, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 2 ft/s or 0.61 m/s). A slower pipe gets a velocityWarning; it doesn't change the size picked";
+const TARGET_VELOCITY_MAX_NOTE = "fastest velocity wanted at the design flow, in the drawing's velocity units: ft/s in a drawing in feet, m/s in a metric one (default 10 ft/s or 3.05 m/s). A faster pipe gets a velocityWarning; it isn't upsized, because a bigger pipe on the same slope flows about as fast";
+const MAX_DEPTH_RATIO_NOTE = "deepest the design flow may run, as a fraction of the pipe's diameter (0.8 = 80 % full); default: the pipe may run full";
+/** Which parts add_to_profile_view and automate_profile_view draw: exactly one of these ways. */
+const PARTS_TO_DRAW_NOTE = "add_to_profile_view, automate_profile_view: which parts to draw, one way only: startStructure + endStructure (the run between them), partNames, or allParts";
 
 const PipeFlowSchema = z.object({
   pipeName: z.string(),
@@ -78,6 +81,7 @@ const canonicalPipeInputShape = {
     "get_structure_properties",
     "size_network",
     "automate_profile_view",
+    "add_to_profile_view",
     "list_pressure_networks",
     "get_pressure_network",
     "create_pressure_network",
@@ -130,7 +134,14 @@ const canonicalPipeInputShape = {
   perPipeDesignFlows: z.array(PipeFlowSchema).optional(),
   targetVelocityMin: z.number().positive().optional().describe(`size_network: ${TARGET_VELOCITY_MIN_NOTE}`),
   targetVelocityMax: z.number().positive().optional().describe(`size_network: ${TARGET_VELOCITY_MAX_NOTE}`),
+  maxDepthRatio: z.number().min(0.1).max(1).optional().describe(`size_network: ${MAX_DEPTH_RATIO_NOTE}`),
   applyChanges: z.boolean().optional(),
+  partNames: z.array(z.string()).min(1).max(1000).optional().describe(PARTS_TO_DRAW_NOTE),
+  allParts: z.boolean().optional().describe("add_to_profile_view, automate_profile_view: true draws the whole network, branches included"),
+  labels: z.boolean().optional().describe("add_to_profile_view, automate_profile_view: label the parts drawn (default true)"),
+  pipeLabelStyle: z.string().optional().describe("add_to_profile_view, automate_profile_view: default the network's profile label style"),
+  structureLabelStyle: z.string().optional().describe("add_to_profile_view, automate_profile_view: default the network's profile label style"),
+  designProfileName: z.string().optional().describe("automate_profile_view: the design profile the view's bands show"),
   profileViewName: z.string().optional(),
   insertX: z.number().optional(),
   insertY: z.number().optional(),
@@ -277,8 +288,58 @@ const PipeSizeNetworkArgsSchema = z.object({
   manningsN: z.number().positive().optional().default(DEFAULT_MANNINGS_N),
   targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_MIN_NOTE),
   targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_MAX_NOTE),
+  maxDepthRatio: z.number().min(0.1).max(1).optional().describe(MAX_DEPTH_RATIO_NOTE),
   applyChanges: z.boolean().optional().default(false),
 });
+/** The parts to draw in a profile view and their labels, as the plugin's profileViewAddPipeParts takes them. */
+const partsToDrawShape = {
+  startStructure: z.string().optional(),
+  endStructure: z.string().optional(),
+  partNames: z.array(z.string()).min(1).max(1000).optional(),
+  allParts: z.boolean().optional(),
+  labels: z.boolean().optional(),
+  pipeLabelStyle: z.string().optional(),
+  structureLabelStyle: z.string().optional(),
+};
+const PipeAddToProfileViewArgsSchema = z.object({
+  action: z.literal("add_to_profile_view"),
+  networkName: z.string(),
+  profileViewName: z.string(),
+  ...partsToDrawShape,
+});
+
+/** The partsToDrawShape arguments of a call. */
+function partsToDraw(args: Record<string, unknown>) {
+  return Object.fromEntries(Object.keys(partsToDrawShape).map((key) => [key, args[key]]));
+}
+
+/** True when the call says which parts to draw; refuses half a run or two ways at once before anything is created. */
+function drawsParts(args: Record<string, unknown>): boolean {
+  const given = (name: unknown) => typeof name === "string" && name.trim() !== "";
+  const run = args.startStructure != null || args.endStructure != null;
+  const ways = [run, args.partNames != null, args.allParts === true].filter(Boolean).length;
+  if (ways > 1 || (run && !(given(args.startStructure) && given(args.endStructure)))) {
+    throw invalidInput("Say which parts to draw one way only: startStructure and endStructure together, partNames, or allParts.");
+  }
+  return ways === 1;
+}
+
+/** Refuses a structure or part name the network doesn't have, so automate_profile_view fails before its first write. */
+function requireParts(args: Record<string, unknown>, network: PipeNetworkDetail): void {
+  if (!network.structures) return; // the plugin checks it then
+  const known = (parts: Array<{ name: string }>) => new Set(parts.map((part) => part.name.toLowerCase()));
+  const structures = known(network.structures);
+  const all = known([...network.pipes, ...network.structures]);
+  const run = [args.startStructure, args.endStructure].filter((name): name is string => typeof name === "string");
+  const missing = [
+    ...run.filter((name) => !structures.has(name.toLowerCase())),
+    ...((args.partNames ?? []) as string[]).filter((name) => !all.has(name.toLowerCase())),
+  ];
+  if (missing.length > 0) {
+    throw invalidInput(`Pipe network '${network.name}' has no ${run.length > 0 ? "structure" : "pipe or structure"} named ${missing.map((name) => `'${name}'`).join(", ")}. Nothing was created.`);
+  }
+}
+
 const PipeAutomateProfileViewArgsSchema = z.object({
   action: z.literal("automate_profile_view"),
   networkName: z.string(),
@@ -292,6 +353,8 @@ const PipeAutomateProfileViewArgsSchema = z.object({
   createSurfaceProfileIfMissing: z.boolean().optional().default(true),
   style: z.string().optional(),
   bandSet: z.string().optional(),
+  designProfileName: z.string().optional(),
+  ...partsToDrawShape,
 });
 const PipeListPressureNetworksArgsSchema = z.object({ action: z.literal("list_pressure_networks") });
 const PipeGetPressureNetworkArgsSchema = z.object({ action: z.literal("get_pressure_network"), name: z.string() });
@@ -409,6 +472,7 @@ type PipeNetworkDetail = {
     partSizeName?: string | null;
     length: number;
   }>;
+  structures?: Array<{ name: string }>;
 };
 
 type PartsCatalogResponse = {
@@ -457,10 +521,34 @@ export function fullFlowCapacity(diameter: number, slopePct: number, manningsN: 
   return (k / manningsN) * area * Math.pow(hydraulicRadius, 2 / 3) * Math.sqrt(slope);
 }
 
-/** Full-flow velocity Q / A for a circular pipe of the given diameter. */
-function computeVelocity(flow: number, diameter: number): number {
-  const area = Math.PI * diameter * diameter / 4;
-  return area > 0 ? flow / area : 0;
+/** Depth ratio at which a circular pipe carries the most by Manning's equation; deeper than this it counts as full. */
+const DEPTH_OF_MOST_FLOW = 0.938;
+
+/** Area and flow of a circular pipe running `depthRatio` (y/D) deep, as fractions of the full pipe's. */
+function partFullRatios(depthRatio: number): { area: number; flow: number } {
+  const angle = 2 * Math.acos(1 - 2 * depthRatio);
+  if (!(angle > 0)) return { area: 0, flow: 0 };
+  const area = (angle - Math.sin(angle)) / (2 * Math.PI);
+  return { area, flow: area * Math.pow(1 - Math.sin(angle) / angle, 2 / 3) };
+}
+
+/**
+ * How deep and how fast `flow` runs in a circular pipe of this capacity (Manning's equation, uniform flow): the depth as
+ * a fraction of the diameter, and Q / wetted area. A flow at or over the capacity runs full, at Q / the whole area. The
+ * same math as the plugin's hydraulic analysis (PipeMath.cs), so the two answers agree.
+ */
+export function partFullFlow(flow: number, capacity: number, diameter: number): { depthRatio: number; velocity: number } {
+  const fullArea = Math.PI * diameter * diameter / 4;
+  const flowRatio = flow / capacity;
+  if (!(flowRatio < 1)) return { depthRatio: 1, velocity: fullArea > 0 ? flow / fullArea : 0 };
+  let low = 0;
+  let high = DEPTH_OF_MOST_FLOW;
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (partFullRatios(mid).flow >= flowRatio) high = mid;
+    else low = mid;
+  }
+  return { depthRatio: high, velocity: flow / (fullArea * partFullRatios(high).area) };
 }
 
 /** The smallest diameter whose full-flow capacity carries `flow`, by bisection (doubling the upper bound first). */
@@ -481,38 +569,46 @@ function solveRequiredDiameter(flow: number, slopePct: number, manningsN: number
 }
 
 /**
- * Picks the catalog part for one pipe: the smallest part at least `requiredDiameter` whose velocity is inside
- * [velocityMin, velocityMax]; else the smallest large enough; else the largest part. Null when no part name has a
- * size that can be read in the drawing's units.
+ * Picks the catalog part for one pipe: the smallest at least `requiredDiameter`, else the largest there is. Null when no
+ * part name has a size that can be read in the drawing's units. Velocity doesn't choose the size: until 2026-12-29 a
+ * steep pipe was upsized until flow / full area fell inside the window, though the water in a bigger pipe on the same
+ * slope runs about as fast (20 cfs at 10 %: 19.7 ft/s in an 18" and in a 21").
  */
-function chooseBestPart(partNames: string[], requiredDiameter: number, flow: number, velocityMin: number,
-  velocityMax: number, drawingUnits: string) {
+function chooseBestPart(partNames: string[], requiredDiameter: number, drawingUnits: string) {
   const candidates = partNames
     .map((name) => ({ name, diameter: partDiameter(name, drawingUnits) }))
     .filter((candidate): candidate is { name: string; diameter: number } => candidate.diameter != null)
     .sort((a, b) => a.diameter - b.diameter);
 
-  const preferred = candidates.find((candidate) => {
-    if (candidate.diameter < requiredDiameter) return false;
-    const velocity = computeVelocity(flow, candidate.diameter);
-    return velocity >= velocityMin && velocity <= velocityMax;
-  });
+  return candidates.find((candidate) => candidate.diameter >= requiredDiameter) ?? candidates[candidates.length - 1] ?? null;
+}
 
-  return preferred ?? candidates.find((candidate) => candidate.diameter >= requiredDiameter) ?? candidates[candidates.length - 1] ?? null;
+/** What to do about a design-flow velocity outside the wanted window, or undefined inside it. */
+function velocityWarning(velocity: number, min: number, max: number, drawingUnits: string): string | undefined {
+  const units = drawingUnits === "feet" ? "ft/s" : "m/s";
+  const flows = `The design flow runs at ${velocity.toFixed(2)} ${units}`;
+  if (velocity > max) {
+    return `${flows}, faster than ${max.toFixed(2)}. A bigger pipe on the same slope doesn't slow it: flatten the slope, add a drop, or use a pipe that stands the velocity.`;
+  }
+  if (velocity < min) {
+    return `${flows}, slower than ${min.toFixed(2)}, so it may not clean itself. A bigger pipe doesn't help: steepen the slope.`;
+  }
+  return undefined;
 }
 
 /**
  * size_network's decision for one pipe, without touching the drawing: the recommendation it reports and, when
  * `applyChanges` and the pipe's part isn't the chosen one already, the part to swap to (the part sets the size; no
  * separate diameter is sent). Flow is in cubic feet per second in a drawing in feet, cubic meters per second in one
- * in meters; velocities in feet or meters per second. A drawing in other units, or a pipe with no design flow, is
- * only reported.
+ * in meters; velocities in feet or meters per second. The size carries the flow, full or no deeper than
+ * `maxDepthRatio`; a velocity outside the window is a warning only. A drawing in other units, or a pipe with no design
+ * flow, is only reported.
  */
 export function sizePipe(
   pipe: PipeNetworkDetail["pipes"][number],
   partNames: string[],
   designFlow: number | undefined,
-  options: { manningsN: number; velocityMin: number; velocityMax: number; applyChanges: boolean; drawingUnits: string },
+  options: { manningsN: number; velocityMin: number; velocityMax: number; maxDepthRatio?: number; applyChanges: boolean; drawingUnits: string },
 ): { recommendation: Record<string, unknown>; swapTo: string | null } {
   const base = { pipeName: pipe.name, currentPart: pipe.partSizeName ?? null, currentDiameter: pipe.diameter };
   if (!designFlow) {
@@ -526,8 +622,11 @@ export function sizePipe(
   }
   // slope is a ratio (both from older and newer plugins); sizing works on its size only, so its sign doesn't matter.
   const slopePct = pipe.slopePercent ?? (pipe.slope ?? 0) * 100;
-  const requiredDiameter = solveRequiredDiameter(designFlow, slopePct, options.manningsN, options.drawingUnits);
-  const selected = chooseBestPart(partNames, requiredDiameter, designFlow, options.velocityMin, options.velocityMax, options.drawingUnits);
+  // A pipe held to a depth carries this fraction of its full flow, so it is sized for that much more.
+  const depthLimit = options.maxDepthRatio ?? 1;
+  const usable = depthLimit >= DEPTH_OF_MOST_FLOW ? 1 : Math.min(1, partFullRatios(depthLimit).flow);
+  const requiredDiameter = solveRequiredDiameter(designFlow / usable, slopePct, options.manningsN, options.drawingUnits);
+  const selected = chooseBestPart(partNames, requiredDiameter, options.drawingUnits);
   if (!selected) {
     return { recommendation: { ...base, status: "skipped", reason: "No catalog part name has a size that could be read." }, swapTo: null };
   }
@@ -538,6 +637,10 @@ export function sizePipe(
     ? pipe.partSizeName.trim().toLowerCase() === selected.name.trim().toLowerCase()
     : Math.abs(selected.diameter - pipe.diameter) < 1e-3;
   const swapTo = options.applyChanges && !alreadyThere && !undersized ? selected.name : null;
+  const capacity = fullFlowCapacity(selected.diameter, slopePct, options.manningsN, options.drawingUnits);
+  const running = partFullFlow(designFlow, capacity, selected.diameter);
+  // Over capacity the pipe itself is too small, and a bigger one does slow the flow: `reason` says that.
+  const warning = designFlow > capacity ? undefined : velocityWarning(running.velocity, options.velocityMin, options.velocityMax, options.drawingUnits);
   return {
     recommendation: {
       ...base,
@@ -546,12 +649,15 @@ export function sizePipe(
       requiredDiameter: Number(requiredDiameter.toFixed(4)),
       selectedPart: selected.name,
       selectedDiameter: Number(selected.diameter.toFixed(4)),
-      selectedVelocity: Number(computeVelocity(designFlow, selected.diameter).toFixed(3)),
+      selectedVelocity: Number(running.velocity.toFixed(3)),
+      depthRatio: Number(running.depthRatio.toFixed(3)),
+      percentOfCapacity: Number((designFlow / capacity * 100).toFixed(1)),
+      ...(warning ? { velocityWarning: warning } : {}),
       units: options.drawingUnits,
       changeNeeded: !alreadyThere,
       applied: swapTo != null,
       status: undersized ? "undersized" : "ok",
-      ...(undersized ? { reason: "No pipe in the parts list is big enough for this flow (selectedPart is the largest), so the pipe was left as it is." } : {}),
+      ...(undersized ? { reason: `No pipe in the parts list is big enough for this flow${options.maxDepthRatio != null ? " at this depth" : ""} (selectedPart is the largest), so the pipe was left as it is.` } : {}),
     },
     swapTo,
   };
@@ -777,6 +883,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
             manningsN: Number(args.manningsN ?? DEFAULT_MANNINGS_N),
             velocityMin: Number(args.targetVelocityMin ?? velocityWindow.min),
             velocityMax: Number(args.targetVelocityMax ?? velocityWindow.max),
+            maxDepthRatio: args.maxDepthRatio == null ? undefined : Number(args.maxDepthRatio),
             applyChanges: Boolean(args.applyChanges),
             drawingUnits,
           });
@@ -791,8 +898,9 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       }),
     },
     // Uses the network's reference alignment and surface unless given. Creates the existing-ground profile (default
-    // name EG_<alignment>) only when it is missing and createSurfaceProfileIfMissing is set, then a profile view: two
-    // plugin writes, so two undo steps (the plugin has no single-transaction method for both).
+    // name EG_<alignment>) only when it is missing and createSurfaceProfileIfMissing is set, then a profile view, then
+    // draws the parts asked for in it (none unless asked): up to three plugin writes, so up to three undo steps (the
+    // plugin has no single-transaction method for them).
     automate_profile_view: {
       action: "automate_profile_view",
       inputSchema: PipeAutomateProfileViewArgsSchema,
@@ -800,18 +908,20 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       capabilities: ["create", "manage", "generate"],
       requiresActiveDrawing: true,
       safeForRetry: false,
-      pluginMethods: ["getPipeNetwork", "listProfiles", "createProfileFromSurface", "profileViewCreate"],
+      pluginMethods: ["getPipeNetwork", "listProfiles", "createProfileFromSurface", "profileViewCreate", "profileViewAddPipeParts"],
       execute: async (args) => await withApplicationConnection(async (appClient) => {
+        const drawParts = drawsParts(args);
         const network = await appClient.sendCommand("getPipeNetwork", { name: args.networkName }) as PipeNetworkDetail;
+        if (drawParts) requireParts(args, network);
         const alignmentName = args.alignmentName ?? network.referenceAlignment;
         if (!alignmentName) throw invalidInput("The pipe network does not expose a reference alignment. Provide 'alignmentName' explicitly.");
 
         const surfaceName = args.surfaceName ?? network.referenceSurface;
         const profileName = String(args.existingProfileName ?? args.surfaceProfileName ?? `EG_${alignmentName}`);
-        const profileList = await appClient.sendCommand("listProfiles", { alignmentName }) as { profiles?: Array<{ name: string }> };
-        const existingNames = new Set((profileList.profiles ?? []).map((profile) => profile.name.toLowerCase()));
+        const profileList = await appClient.sendCommand("listProfiles", { alignmentName }) as { profiles?: Array<{ name: string; type?: string }> };
+        const existing = (profileList.profiles ?? []).find((profile) => profile.name.toLowerCase() === profileName.toLowerCase());
 
-        if (!existingNames.has(profileName.toLowerCase())) {
+        if (!existing) {
           if (!args.createSurfaceProfileIfMissing) throw invalidInput(`Profile '${profileName}' does not exist and automatic creation is disabled.`);
           if (!surfaceName) throw invalidInput("No surface was supplied or found on the pipe network, so the EG profile cannot be created.");
           await appClient.sendCommand("createProfileFromSurface", { alignmentName, profileName, surfaceName });
@@ -824,10 +934,35 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
           insertY: args.insertY,
           style: args.style,
           bandSet: args.bandSet,
+          // The bands' ground is this profile, unless the caller named a profile that isn't a ground one.
+          bandGroundProfile: !existing || existing.type === "surface" ? profileName : undefined,
+          bandDesignProfile: args.designProfileName,
         });
+        const partsDrawn = drawParts
+          ? await appClient.sendCommand("profileViewAddPipeParts", { networkName: args.networkName, profileViewName: args.profileViewName, ...partsToDraw(args) })
+          : null;
 
-        return { networkName: args.networkName, alignmentName, surfaceName: surfaceName ?? null, profileName, profileView };
+        return { networkName: args.networkName, alignmentName, surfaceName: surfaceName ?? null, profileName, profileView, partsDrawn };
       }),
+    },
+    // Draws chosen parts of a gravity network in an existing profile view, with labels (ProfileViewPartCommands.cs):
+    // one undo step.
+    add_to_profile_view: {
+      action: "add_to_profile_view",
+      inputSchema: PipeAddToProfileViewArgsSchema,
+      responseSchema: GenericPipeResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["profileViewAddPipeParts"],
+      execute: async (args) => {
+        if (!drawsParts(args)) throw invalidInput("Say which parts to draw: startStructure and endStructure (the run between them), partNames, or allParts=true for the whole network.");
+        return await withApplicationConnection(async (appClient) => await appClient.sendCommand("profileViewAddPipeParts", {
+          networkName: args.networkName,
+          profileViewName: args.profileViewName,
+          ...partsToDraw(args),
+        }));
+      },
     },
     // Pressure networks (PressureNetworkCommands.cs): one plugin call per action. Reads: list_pressure_networks,
     // get_pressure_network, export_pressure_network (approval by its name), get_pressure_pipe_properties,
@@ -1060,11 +1195,11 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile and the profile view as two undo steps. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface).",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
-        "catalog_list", "calculate_hgl", "hydraulic_analysis", "get_structure_properties", "size_network", "automate_profile_view",
+        "catalog_list", "calculate_hgl", "hydraulic_analysis", "get_structure_properties", "size_network", "automate_profile_view", "add_to_profile_view",
         "list_pressure_networks", "get_pressure_network", "create_pressure_network", "build_pressure_network", "delete_pressure_network",
         "assign_pressure_parts_list", "set_pressure_cover", "validate_pressure_network", "export_pressure_network",
         "connect_pressure_networks", "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
@@ -1158,18 +1293,18 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe_network_size",
       displayName: "Civil 3D Pipe Network Size",
-      description: "Sizes gravity-network pipes from Manning full-flow capacity, chooses matching catalog parts, and optionally applies the selected sizes back to the drawing (applyChanges; each resized pipe is its own undo step).",
-      inputShape: { networkName: z.string(), partsList: z.string().optional(), defaultDesignFlow: z.number().positive().optional(), perPipeDesignFlows: z.array(PipeFlowSchema).optional(), manningsN: z.number().positive().optional().default(0.013), targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_MIN_NOTE), targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_MAX_NOTE), applyChanges: z.boolean().optional().default(false) },
+      description: "Sizes gravity-network pipes with Manning's equation: the smallest catalog part that carries the design flow, full or no deeper than maxDepthRatio, with the depth and velocity it runs at. Optionally applies the selected sizes back to the drawing (applyChanges; each resized pipe is its own undo step).",
+      inputShape: { networkName: z.string(), partsList: z.string().optional(), defaultDesignFlow: z.number().positive().optional(), perPipeDesignFlows: z.array(PipeFlowSchema).optional(), manningsN: z.number().positive().optional().default(0.013), targetVelocityMin: z.number().positive().optional().describe(TARGET_VELOCITY_MIN_NOTE), targetVelocityMax: z.number().positive().optional().describe(TARGET_VELOCITY_MAX_NOTE), maxDepthRatio: z.number().min(0.1).max(1).optional().describe(MAX_DEPTH_RATIO_NOTE), applyChanges: z.boolean().optional().default(false) },
       supportedActions: ["size_network"],
-      resolveAction: (rawArgs) => ({ action: "size_network", args: { action: "size_network", networkName: rawArgs.networkName, partsList: rawArgs.partsList, defaultDesignFlow: rawArgs.defaultDesignFlow, perPipeDesignFlows: rawArgs.perPipeDesignFlows, manningsN: rawArgs.manningsN, targetVelocityMin: rawArgs.targetVelocityMin, targetVelocityMax: rawArgs.targetVelocityMax, applyChanges: rawArgs.applyChanges } }),
+      resolveAction: (rawArgs) => ({ action: "size_network", args: { action: "size_network", networkName: rawArgs.networkName, partsList: rawArgs.partsList, defaultDesignFlow: rawArgs.defaultDesignFlow, perPipeDesignFlows: rawArgs.perPipeDesignFlows, manningsN: rawArgs.manningsN, targetVelocityMin: rawArgs.targetVelocityMin, targetVelocityMax: rawArgs.targetVelocityMax, maxDepthRatio: rawArgs.maxDepthRatio, applyChanges: rawArgs.applyChanges } }),
     },
     {
       toolName: "civil3d_pipe_profile_view_automation",
       displayName: "Civil 3D Pipe Profile View Automation",
-      description: "Automates a gravity-pipe profile-view setup by resolving the network alignment/surface, creating an EG profile if needed, and creating the profile view with optional style and band set. The profile and the view are separate undo steps.",
-      inputShape: { networkName: z.string(), profileViewName: z.string(), insertX: z.number(), insertY: z.number(), alignmentName: z.string().optional(), surfaceName: z.string().optional(), existingProfileName: z.string().optional(), surfaceProfileName: z.string().optional(), createSurfaceProfileIfMissing: z.boolean().optional().default(true), style: z.string().optional(), bandSet: z.string().optional() },
+      description: "Automates a gravity-pipe profile-view setup by resolving the network alignment/surface, creating an EG profile if needed, creating the profile view with optional style and band set, and drawing the pipe run in it when told which parts (startStructure + endStructure, partNames or allParts). Each of the three is its own undo step.",
+      inputShape: { networkName: z.string(), profileViewName: z.string(), insertX: z.number(), insertY: z.number(), alignmentName: z.string().optional(), surfaceName: z.string().optional(), existingProfileName: z.string().optional(), surfaceProfileName: z.string().optional(), createSurfaceProfileIfMissing: z.boolean().optional().default(true), style: z.string().optional(), bandSet: z.string().optional(), designProfileName: z.string().optional(), ...partsToDrawShape },
       supportedActions: ["automate_profile_view"],
-      resolveAction: (rawArgs) => ({ action: "automate_profile_view", args: { action: "automate_profile_view", networkName: rawArgs.networkName, profileViewName: rawArgs.profileViewName, insertX: rawArgs.insertX, insertY: rawArgs.insertY, alignmentName: rawArgs.alignmentName, surfaceName: rawArgs.surfaceName, existingProfileName: rawArgs.existingProfileName, surfaceProfileName: rawArgs.surfaceProfileName, createSurfaceProfileIfMissing: rawArgs.createSurfaceProfileIfMissing, style: rawArgs.style, bandSet: rawArgs.bandSet } }),
+      resolveAction: (rawArgs) => ({ action: "automate_profile_view", args: { action: "automate_profile_view", networkName: rawArgs.networkName, profileViewName: rawArgs.profileViewName, insertX: rawArgs.insertX, insertY: rawArgs.insertY, alignmentName: rawArgs.alignmentName, surfaceName: rawArgs.surfaceName, existingProfileName: rawArgs.existingProfileName, surfaceProfileName: rawArgs.surfaceProfileName, createSurfaceProfileIfMissing: rawArgs.createSurfaceProfileIfMissing, style: rawArgs.style, bandSet: rawArgs.bandSet, designProfileName: rawArgs.designProfileName, ...partsToDraw(rawArgs) } }),
     },
     {
       toolName: "civil3d_pressure_network_list",

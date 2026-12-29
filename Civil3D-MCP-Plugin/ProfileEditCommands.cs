@@ -535,9 +535,10 @@ public static class ProfileEditCommands
   /// profileViewCreate (changes the drawing, one undo step): a profile view <c>profileViewName</c> of
   /// <c>alignmentName</c> at <c>insertX</c>/<c>insertY</c> (all required), with optional <c>style</c>,
   /// <c>bandSet</c> and <c>layer</c> (defaults: the drawing's Civil 3D settings, as LookupUtils gives them; for the
-  /// band set its default, else the first). Returns profileViewName, handle, alignmentName and the insertion point.
-  /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, style, band set or layer, CIVIL3D.INVALID_INPUT when
-  /// no band set is named and the drawing has none.
+  /// band set its default, else the first). Its bands get their profiles and labels (<see cref="ProfileViewBands"/>;
+  /// <c>bandGroundProfile</c> / <c>bandDesignProfile</c> name them). Returns profileViewName, handle, alignmentName, the
+  /// insertion point and the bands. Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown alignment, style, band set, profile
+  /// or layer, CIVIL3D.INVALID_INPUT when no band set is named and the drawing has none.
   /// </summary>
   public static Task<object?> ProfileViewCreateAsync(JsonObject? parameters)
   {
@@ -573,6 +574,8 @@ public static class ProfileEditCommands
       var pvId = ProfileView.Create(alignment.ObjectId, insertionPoint, profileViewName, bandSetId, styleId);
       var profileView = CivilObjectUtils.GetRequiredObject<ProfileView>(transaction, pvId, OpenMode.ForWrite);
       profileView.LayerId = layerId;
+      var (bands, bandNote) = ProfileViewBands.Fill(transaction, profileView, bandSetId,
+        PluginRuntime.GetOptionalString(parameters, "bandGroundProfile"), PluginRuntime.GetOptionalString(parameters, "bandDesignProfile"));
 
       return new Dictionary<string, object?>
       {
@@ -581,6 +584,8 @@ public static class ProfileEditCommands
         ["alignmentName"] = alignment.Name,
         ["insertX"] = insertX,
         ["insertY"] = insertY,
+        ["bands"] = bands,
+        ["bandNote"] = bandNote,
         ["success"] = true,
       };
     });
@@ -589,8 +594,9 @@ public static class ProfileEditCommands
   // ─── profileViewBandSet ───────────────────────────────────────────────────
 
   /// <summary>profileViewBandSet (changes the drawing, one undo step): imports band set style <c>bandSetName</c> into
-  /// the model-space profile view <c>profileViewName</c> (both required). Throws CIVIL3D.OBJECT_NOT_FOUND for an
-  /// unknown view or band set.</summary>
+  /// the model-space profile view <c>profileViewName</c> (both required) and gives its bands their profiles and labels
+  /// (<see cref="ProfileViewBands"/>; <c>bandGroundProfile</c> / <c>bandDesignProfile</c> name them). Returns the bands.
+  /// Throws CIVIL3D.OBJECT_NOT_FOUND for an unknown view, band set or profile.</summary>
   public static Task<object?> ProfileViewBandSetAsync(JsonObject? parameters)
   {
     var profileViewName = PluginRuntime.GetRequiredString(parameters, "profileViewName");
@@ -605,11 +611,15 @@ public static class ProfileEditCommands
       var bandSetId = LookupUtils.GetProfileViewBandSetId(civilDoc, transaction, bandSetName);
 
       writeView.Bands.ImportBandSetStyle(bandSetId);
+      var (bands, bandNote) = ProfileViewBands.Fill(transaction, writeView, bandSetId,
+        PluginRuntime.GetOptionalString(parameters, "bandGroundProfile"), PluginRuntime.GetOptionalString(parameters, "bandDesignProfile"));
 
       return new Dictionary<string, object?>
       {
         ["profileViewName"] = profileView.Name,
         ["bandSetName"] = bandSetName,
+        ["bands"] = bands,
+        ["bandNote"] = bandNote,
         ["success"] = true,
       };
     });
@@ -619,7 +629,7 @@ public static class ProfileEditCommands
 
   /// <summary>The profile view named <paramref name="name"/> (ignoring case) in model space, open for read;
   /// CIVIL3D.OBJECT_NOT_FOUND otherwise.</summary>
-  private static ProfileView FindProfileViewByName(
+  internal static ProfileView FindProfileViewByName(
     Autodesk.Civil.ApplicationServices.CivilDocument civilDoc,
     Transaction transaction,
     string name)
@@ -644,9 +654,8 @@ public static class ProfileEditCommands
       }
     }
 
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.OBJECT_NOT_FOUND",
-      $"Profile view '{name}' was not found in model space.");
+    throw LookupUtils.NotFound("Profile view", name,
+      LookupUtils.NamesOf(transaction, modelSpace.Cast<ObjectId>().Where(id => id.ObjectClass.IsDerivedFrom(profileViewClass))), "in model space");
   }
 
   /// <summary>

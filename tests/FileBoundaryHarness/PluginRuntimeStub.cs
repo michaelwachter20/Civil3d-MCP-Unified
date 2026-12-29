@@ -19,6 +19,6 @@ public static class PluginRuntime
 
 internal static class LookupUtils
 {
-  internal static JsonRpcDispatchException NotFound(string what, string name, IReadOnlyCollection<string> available) =>
-    new("CIVIL3D.OBJECT_NOT_FOUND", $"{what} '{name}' was not found. Available: {string.Join(", ", available)}");
+  internal static JsonRpcDispatchException NotFound(string what, string name, IEnumerable<string> available, string where = "in this drawing") =>
+    new("CIVIL3D.OBJECT_NOT_FOUND", $"{what} '{name}' is not {where}. {NameHints.Describe(name, available)}");
 }

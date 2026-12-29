@@ -598,7 +598,7 @@ public static class PipeNetworkCommands
   }
 
   /// <summary>The gravity network named <paramref name="name"/> (case-insensitive), or CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  private static Network FindPipeNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
+  internal static Network FindPipeNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
     // 2026-12-03 review (here and in FindPipeByName / FindStructureByName): search with every object open for read
     // and upgrade only the match, instead of opening every network, pipe or structure for write.
@@ -611,7 +611,8 @@ public static class PipeNetworkCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe network '{name}' was not found.");
+    throw LookupUtils.NotFound("Pipe network", name,
+      EnumeratePipeNetworks(civilDoc, transaction, OpenMode.ForRead).Select(network => network.Name));
   }
 
   /// <summary>The pipe of this network named <paramref name="pipeName"/> (case-insensitive), or
@@ -628,12 +629,12 @@ public static class PipeNetworkCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Pipe '{pipeName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+    throw LookupUtils.NotFound("Pipe", pipeName, LookupUtils.NamesOf(transaction, network.GetPipeIds()), $"in network '{network.Name}'");
   }
 
   /// <summary>The structure of this network named <paramref name="structureName"/> (case-insensitive), or
   /// CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  private static Structure FindStructureByName(Network network, Transaction transaction, string structureName, OpenMode openMode)
+  internal static Structure FindStructureByName(Network network, Transaction transaction, string structureName, OpenMode openMode)
   {
     foreach (ObjectId objectId in network.GetStructureIds())
     {
@@ -645,7 +646,7 @@ public static class PipeNetworkCommands
       }
     }
 
-    throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Structure '{structureName}' was not found in network '{CivilObjectUtils.GetName(network)}'.");
+    throw LookupUtils.NotFound("Structure", structureName, LookupUtils.NamesOf(transaction, network.GetStructureIds()), $"in network '{network.Name}'");
   }
 
   /// <summary>The pipe networks that take this surface as their reference.</summary>

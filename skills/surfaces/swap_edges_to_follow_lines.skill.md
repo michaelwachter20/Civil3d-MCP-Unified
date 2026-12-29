@@ -38,7 +38,10 @@ triangle steps top, slope, toe and nothing crosses the feature.
   shots that are there; don't bridge a stretch that has no shots on that side.
 - If the surface's point group must change (points excluded or moved to another surface), change it first,
   then swap. Swaps made first can refer to triangles whose points are later removed; undo them and redo.
-- One change per run, so `UNDO 1` reverts it, and end with the view on the area (`FocusOn`).
+- One change per run, and end with the view on the area (`FocusOn`). Don't count on undo to take swaps back: undoing
+  a change to a surface that was already there closed Civil 3D 2025, or left the swaps in. Note `surf.Operations.Count`
+  before the run; to take the swaps back, remove the operations after that number (last one first, only the
+  swap-edge ones) and rebuild.
 
 ## Finding the lines
 
@@ -79,7 +82,9 @@ bool Same(Point3d p, Point2d q) => Math.Abs(p.X - q.X) < 0.001 && Math.Abs(p.Y -
 Dictionary<((long, long), (long, long)), (Point2d a, Point2d b, List<Point2d> opp)> Edges()
 {
   var edges = new Dictionary<((long, long), (long, long)), (Point2d a, Point2d b, List<Point2d> opp)>();
-  foreach (var t in surf.GetTriangles(false))
+  var triangles = surf.GetTriangles(false);
+  if (triangles.Count == 0) throw new InvalidOperationException($"Surface '{surfName}' shows no triangles (empty, or all hidden)."); // walking none closes Civil 3D
+  foreach (var t in triangles)
   {
     var v = new[] { t.Vertex1.Location, t.Vertex2.Location, t.Vertex3.Location }.Select(p => new Point2d(p.X, p.Y)).ToArray();
     for (int i = 0; i < 3; i++)
