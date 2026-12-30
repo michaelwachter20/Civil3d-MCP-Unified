@@ -194,6 +194,12 @@ public static class DataShortcutCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{folder}' isn't a project folder inside a working folder; give the project's own folder.");
       }
 
+      // Civil 3D makes the project's folder but not the one it is in, and only says "The specified path does not exists".
+      if (!Directory.Exists(parent))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"The working folder '{parent}' doesn't exist: make it first, or give a project in a folder that does.");
+      }
+
       Shortcuts.SetWorkingFolder(parent);
       name = Path.GetFileName(folder);
     }

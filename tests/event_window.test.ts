@@ -12,7 +12,7 @@ const plugin = (file: string) => readFileSync(new URL(`../Civil3D-MCP-Plugin/${f
 describe("Civil 3D's event window during an AI change", () => {
   it("is watched from before every AI run until after it, when Civil 3D has added its rows", () => {
     const execution = plugin("CivilExecution.cs");
-    expect(execution).toContain("if (PluginRuntime.InAiRequest && _mainThreadContext != null) events = EventWindow.Start();");
+    expect(execution).toContain("if (PluginRuntime.InAiRequest && _mainThreadContext != null) events = EventWindow.Start(document);");
     expect(execution).toMatch(/return await completion\.Task;\s*\}\s*finally\s*\{\s*if \(events != null\) await FinishEventsAsync\(events, drawing\);/);
     expect(execution).toMatch(/while \(await OnMainThreadAsync\(events\.RowsStillComing, patience\)\)[\s\S]*events\.End\(/);
   });
@@ -42,6 +42,12 @@ describe("Civil 3D's event window during an AI change", () => {
     for (const file of ["JobCommands.cs", "CorridorCommands.cs"]) {
       expect(plugin(file)).toContain("JobRegistry.Complete(job.JobId, PluginRuntime.WithCivilWarnings(result)");
     }
+  });
+
+  it("says so when another drawing came in front, and doesn't close that one's window", () => {
+    const end = plugin("EventWindow.cs").split("public List<CivilEvent> End(")[1].split("public void Dispose()")[0];
+    expect(end).toMatch(/if \(!read\)\s*\{\s*if \(_openedByRun\.Contains\(window\)\)\s*events\.Add\([^;]*;\s*return events;\s*\}/);
+    expect(end.indexOf("return events;")).toBeLessThan(end.indexOf("CloseMessage"));
   });
 
   it("leaves the drawing's own Show Event Viewer setting alone", () => {

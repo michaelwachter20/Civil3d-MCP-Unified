@@ -113,7 +113,7 @@ public static class JobCommands
       }
     });
 
-    return Task.FromResult<object?>(ToResponse(job));
+    return ToResponse(job);
   }
 
   /// <summary>The job <c>jobId</c> as it stands now (see <see cref="ToResponse"/>); CIVIL3D.OBJECT_NOT_FOUND for an unknown or expired id. Doesn't use the host queue.</summary>

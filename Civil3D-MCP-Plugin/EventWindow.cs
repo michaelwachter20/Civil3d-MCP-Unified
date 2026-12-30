@@ -9,6 +9,7 @@
 // changing it changes the drawing, and a save in between would keep it. Never touches the drawing; main thread only.
 using System.Runtime.InteropServices;
 using System.Text;
+using Autodesk.AutoCAD.ApplicationServices;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
@@ -126,6 +127,8 @@ internal sealed class EventWindow : IDisposable
   private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
   private readonly HashSet<IntPtr> _cloaked = new();
+  private readonly HashSet<IntPtr> _openedByRun = new(); // of those, the ones shown while the run's drawing was in front
+  private readonly Document? _drawing;
   private readonly HookCallback _callback; // kept here: Windows holds only a pointer to it
   private readonly bool _wasOpen;
   private readonly int _count;
@@ -135,8 +138,9 @@ internal sealed class EventWindow : IDisposable
   private int _looks;
   private int _lastCount = -1;
 
-  private EventWindow()
+  private EventWindow(Document? drawing)
   {
+    _drawing = drawing;
     _callback = OnMessage;
     var window = Find();
     _wasOpen = window != IntPtr.Zero && IsWindowVisible(window);
@@ -147,11 +151,11 @@ internal sealed class EventWindow : IDisposable
   }
 
   /// <summary>Starts keeping the event window closed; null when that fails (the window then shows as it always did).</summary>
-  public static EventWindow? Start()
+  public static EventWindow? Start(Document? drawing)
   {
     try
     {
-      return new EventWindow();
+      return new EventWindow(drawing);
     }
     catch (Exception exception)
     {
@@ -184,7 +188,8 @@ internal sealed class EventWindow : IDisposable
   /// <summary>
   /// Closes the event window if the run opened it, and gives the events logged since <see cref="Start"/> (at most
   /// <see cref="MostEvents"/>; <paramref name="more"/> says how many were left out). With <paramref name="read"/> false
-  /// nothing is read: another drawing is in front, and its events are another list. A window closed then is said instead.
+  /// nothing is read or closed: another drawing is in front, with its own events, and Civil 3D has put this one's window
+  /// away until its drawing is back (seen live 2026-12-30). That is said instead, so the warnings aren't lost.
   /// </summary>
   public List<CivilEvent> End(bool read, out int more)
   {
@@ -193,10 +198,17 @@ internal sealed class EventWindow : IDisposable
     try
     {
       var window = Find();
+      if (!read)
+      {
+        if (_openedByRun.Contains(window))
+          events.Add(new CivilEvent("Note", $"Civil 3D logged something in {Path.GetFileName(_drawing?.Name)}, but another drawing came to the front before it could be read. Its event window opens when the user goes back to that drawing."));
+        return events;
+      }
+
       var list = ListIn(window);
       var count = CountOf(list);
-      var logged = !read;
-      if (read && count > _count)
+      var logged = false;
+      if (count > _count)
       {
         // New rows are at the end, or at the start when the user lists the newest first.
         var added = count - _count;
@@ -220,7 +232,6 @@ internal sealed class EventWindow : IDisposable
       if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window) && !IsDocked(window))
       {
         SendMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
-        if (!read) events.Add(new CivilEvent("Note", "Civil 3D opened its event window while the drawing in front changed; what it logged wasn't read. The user can look at it there."));
       }
     }
     catch (Exception exception)
@@ -256,6 +267,7 @@ internal sealed class EventWindow : IDisposable
           && TextOf(sent.Window, GetClassName).StartsWith(PaletteClass, StringComparison.Ordinal) && SetCloak(sent.Window, true))
         {
           _cloaked.Add(sent.Window);
+          if (App.DocumentManager.MdiActiveDocument == _drawing) _openedByRun.Add(sent.Window);
         }
       }
     }

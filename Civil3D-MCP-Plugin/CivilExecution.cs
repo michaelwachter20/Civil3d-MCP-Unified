@@ -408,7 +408,7 @@ public static class CivilExecution
       var succeeded = false;
       // A warning Civil 3D logs during an AI change goes into the answer, not into a window over the user's work.
       drawing = document;
-      if (PluginRuntime.InAiRequest && _mainThreadContext != null) events = EventWindow.Start();
+      if (PluginRuntime.InAiRequest && _mainThreadContext != null) events = EventWindow.Start(document);
       T result = default!;
       Exception? failure = null;
       try
