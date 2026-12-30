@@ -401,8 +401,9 @@ Status: Complete in automated tests. Not live-tested in Civil 3D.
 In order. Reviewed 2026-11-01, after the first live day. Details and every test are in
 [docs/LIVE-TEST-PLAN.md](docs/LIVE-TEST-PLAN.md); part 5 has the results.
 
-1. **No way in, so not offered:** grading groups, the superelevation wizard, a sheet's title block, a view frame's
-   alignment, a pressure network's cover setting, merging pressure networks. Look again with each new Civil 3D.
+1. **No way in, so not offered:** grading groups, a sheet's title block, a view frame's alignment, a pressure network's
+   cover setting. Look again with each new Civil 3D. (Superelevation is calculated without the wizard since 3.5.0, for
+   undivided crowned roads; merging pressure networks and promoting references run Civil 3D's own commands.)
 2. **Phase C:** the Docker path (never run: it needs a PC with Docker and Civil 3D), and the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved
    file's old id stay with the old id; OneDrive placeholders may be refused by `FileBoundary` (suspected).
