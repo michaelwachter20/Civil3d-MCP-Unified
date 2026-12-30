@@ -784,6 +784,10 @@ results back as JSON.
 | `SectionSources(groupId)` / `SetSectionSources(groupId, names, styleId)` | Reads and sets a sample line group's sources without the call that crashes Civil 3D |
 | `SwitchTab(name)` | Switches to a sheet or `"Model"` from paper space; switching from inside a sheet viewport can freeze Civil 3D, so the direct ways are refused |
 
+Scripts can't delete sheets (`LayoutManager.DeleteLayout`): a preview or a failed run can't take that back whole, and the
+sheets return when the drawing is reopened. The AI uses AutoCAD's own command instead:
+`acad_command ["_.-LAYOUT","_Delete","<sheet name>"]`.
+
 ```csharp
 // civil3d_query with args: { "layer": "C-TOPO*" }
 var filter = new SelectionFilter(new[] { new TypedValue((int)DxfCode.LayerName, Args.GetString("layer")) });

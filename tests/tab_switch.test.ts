@@ -26,6 +26,15 @@ describe("switching tabs", () => {
     expect(plugin("ScriptSandbox.cs")).toContain("(CTAB|TILEMODE)");
   });
 
+  it("scripts can't delete a layout, and nothing in the plugin does it that way", () => {
+    // A rolled-back DeleteLayout leaves the tab without its sheet, and the sheet returns on reopening (2026-12-30).
+    expect(plugin("ScriptSymbolCheck.cs")).toContain("RefuseLayoutDelete(typeName, member, name, model);");
+    const callers = readdirSync(folder, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".cs") && !/^(bin|obj)[\\/]/.test(file))
+      .filter((file) => /\.DeleteLayout\s*\(/.test(plugin(file)));
+    expect(callers).toEqual([]);
+  });
+
   it("acad_command leaves the viewport before it runs the command", () => {
     const code = plugin("ScriptCommands.cs");
     const step = code.indexOf("if (AcadCommandGuard.SwitchesTab(tokens)) LayoutTabs.LeaveViewport(document);");

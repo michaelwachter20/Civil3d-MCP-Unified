@@ -31,6 +31,10 @@ too, so install both parts.
   `IsHidden` of a subassembly's points opened for read, `QTOUtility.GenerateXMLReport`, `GetAllObjects`, and a loop over a
   TIN surface's triangles that doesn't check `Triangles.Count` first. **A saved script with such a loop needs that check
   added**; the three built-in skills that had one are fixed.
+- **Deleted sheets no longer come back.** When the AI tried a sheet delete as a preview first, taking it back left each
+  tab without its sheet; the real delete then removed only the tabs, and the drawing reopened with the old sheets as
+  Layout1, Layout2 and so on. Scripts can't delete layouts any more; the AI uses AutoCAD's own layout command, which
+  removes both. **A saved script that calls `DeleteLayout` needs changing.**
 - **A change on a sheet counts as unsaved.** `requireSaved` and the backup took a drawing for saved when only a sheet's
   viewport had changed.
 - **Corridor quantities at a region boundary** use each region's own section, and `section_at` says when a station is

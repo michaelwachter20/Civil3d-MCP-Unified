@@ -209,6 +209,7 @@ internal static class ScriptSymbolCheck
         Refuse(OpensWindow, typeName, member, name, "is blocked because it opens the Duplicate Point Number window when a number is already in use");
         RefuseHostCrash(typeName, member, name, model, mode);
         RefuseRawTabSwitch(typeName, member, name);
+        RefuseLayoutDelete(typeName, member, name, model);
         // x.GetType().Name only reads a type's name, but the compiler resolves Name to reflection's MemberInfo, so the
         // reflection rule refused it, in four of the shipped skills too (seen live 2026-12-22). Nothing else there is let by.
         var readsTypeName = typeName == "System." + "Reflection.MemberInfo" && member == "Name";
@@ -482,6 +483,24 @@ internal static class ScriptSymbolCheck
     var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
     throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
       $"Script line {line}: '{name.Identifier.Text}' switches tabs directly, which can freeze Civil 3D when a sheet viewport is active. Use SwitchTab(\"name\") in civil3d_execute (\"Model\" or a sheet): it steps out to paper space first.");
+  }
+
+  /// <summary>
+  /// Refuses deleting a layout from a script, in every mode. LayoutManager.DeleteLayout isn't taken back whole: after a
+  /// preview or a failed run the tab is there again but no longer points at its sheet (Layout.BlockTableRecordId is null),
+  /// and the next delete then removes the tab and leaves the sheet in the file, so the drawing reopens with it as
+  /// "Layout1" and so on (live 2026-12-30: two previews, then the real run; 14 deleted sheets came back). Erasing the
+  /// Layout object goes past the manager altogether. AutoCAD's own command, outside a script, removes both.
+  /// </summary>
+  private static void RefuseLayoutDelete(string typeName, string member, SimpleNameSyntax name, SemanticModel model)
+  {
+    var deletes = typeName == "Autodesk.AutoCAD.DatabaseServices.LayoutManager" && member == "DeleteLayout"
+      || typeName == "Autodesk.AutoCAD.DatabaseServices.DBObject" && member == "Erase"
+        && ReceiverType(name, model) is { } receiver && IsOrDerives(receiver, "Autodesk.AutoCAD.DatabaseServices.Layout");
+    if (!deletes) return;
+    var line = name.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+    throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+      $"Script line {line}: '{name.Identifier.Text}' is blocked for layouts: a preview or a failed script can't take it back whole, and the deleted sheets then return as Layout1, Layout2, ... when the drawing is reopened. Use acad_command [\"_.-LAYOUT\",\"_Delete\",\"<sheet name>\"] (repeat the three for more sheets in one call), then check with civil3d_query that the layout and its *Paper_Space block are both gone.");
   }
 
   /// <summary>Refuses any plugin type a script isn't meant to see (see <see cref="ScriptFacingPluginTypes"/>).</summary>

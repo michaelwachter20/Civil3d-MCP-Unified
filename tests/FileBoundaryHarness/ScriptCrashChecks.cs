@@ -20,8 +20,10 @@ internal static class ScriptCrashChecks
     namespace Autodesk.AutoCAD.DatabaseServices
     {
       public enum OpenMode { ForRead, ForWrite }
-      public class DBObject { public void UpgradeOpen() { } }
+      public class DBObject { public void UpgradeOpen() { } public void Erase() { } }
       public class Entity : DBObject { }
+      public class Layout : DBObject { public string LayoutName { get; set; } }
+      public class LayoutManager { public static LayoutManager Current => null; public void DeleteLayout(string name) { } public void RenameLayout(string from, string to) { } }
       public class Transaction { public DBObject GetObject(int id, OpenMode mode) => null; public object[] GetAllObjects() => null; }
     }
     namespace Autodesk.Civil.DatabaseServices
@@ -105,6 +107,17 @@ internal static class ScriptCrashChecks
     Refused(locked, ScriptMode.Preview, "LockToStation");
     Allowed(locked, ScriptMode.Write);
     Allowed("var s = (SampleLine)t.GetObject(1, OpenMode.ForWrite); s.Description = \"x\";", ScriptMode.Preview);
+
+    // Deleting a layout: a rollback leaves the tab without its sheet, so it is refused everywhere, however it is reached.
+    foreach (var mode in new[] { ScriptMode.Write, ScriptMode.Preview, ScriptMode.Read })
+    {
+      Refused("LayoutManager.Current.DeleteLayout(\"C-101\");", mode, "_.-LAYOUT");
+      Refused("System.Action<string> d = LayoutManager.Current.DeleteLayout; d(\"C-101\");", mode, "_.-LAYOUT");
+      Refused("((Layout)t.GetObject(1, OpenMode.ForWrite)).Erase();", mode, "_.-LAYOUT");
+    }
+
+    Allowed("LayoutManager.Current.RenameLayout(\"C-101\", \"C-102\");", ScriptMode.Preview);
+    Allowed("var e = (Entity)t.GetObject(1, OpenMode.ForWrite); e.Erase();", ScriptMode.Preview);
 
     // DBMOD: a zoom on the model tab is nothing; on a sheet a changed window is unsaved, a changed view only before a write.
     Assert(UnsavedContent.Reported(8 | 16, onModelTab: true) == 0 && UnsavedContent.BeforeWrite(8 | 16, onModelTab: true) == 0, "A zoom on the model tab counts as unsaved.");
