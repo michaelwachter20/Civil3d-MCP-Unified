@@ -1,62 +1,13 @@
 # Changelog
 
-## Unreleased
+## v3.5.0 — 2026-12-30
 
-**New**
-
-- **Swap surface edges by pointing at them.** `civil3d_surface` `swap_edges` takes a spot on each edge. Every swap is planned
-  first; when one can't be done (the surface's border, two triangles that bend inward, a breakline) nothing changes and the
-  answer says which and why.
-- **Change a surface boundary in place** (Civil 3D Extras, Surfaces panel: **Change Boundary**; `edit_boundary`): its type,
-  its place in the surface's definition, its name or its shape. Civil 3D lets nothing but the name be changed, so it is
-  added again and put back where it was.
-- **Boundaries linked to their outline** (**Link Boundary** and **Update Boundaries**; `add_boundary_from_object` with
-  `link`, `update_boundaries`). After you edit the polylines, one click updates the boundaries and rebuilds those
-  surfaces: Civil 3D neither rebuilds the surface by itself nor marks it out of date.
-- **Swing a lot line to an area.** `civil3d_parcel` `lot_line_adjust` with `pivot` turns the shared line around one end.
-- **Surfaces and pipe networks to LandXML**, without Civil 3D's window: `civil3d_alignment` `export_landxml` with
-  `surfaceNames` and `pipeNetworkNames`. The file is read back and compared with the drawing. LandXML's units now name
-  everything its rules ask for.
-- **Merge pressure networks.** `civil3d_pipe` `connect_pressure_networks` moves one network's parts into another in one undo
-  step. Civil 3D only does this through its own command, so the plugin runs that, answers its two windows without showing
-  them and checks every part afterwards.
-- **Promote a data reference.** `civil3d_project` `data_shortcut_promote` now makes a reference the drawing's own object
-  (before, it only said how to do it by hand). Corridors can't be promoted in Civil 3D.
-- **Storm Sewers export.** `civil3d_pipe` `export_storm_sewers` writes gravity networks to an .stm file at the path you name.
-- **Superelevation is calculated.** `civil3d_superelevation` `calculate` works out every curve of an undivided crowned road
-  from a Civil 3D design criteria file (the installed AASHTO ones or your own): full rate, transition lengths, critical
-  stations, lane and shoulder slopes. Overlapping transitions turn straight from one curve to the next; it says where, and
-  when that is faster than the tables allow. `dryRun` shows it all first; writing it is one undo step. Before, the user had to run
-  Civil 3D's wizard. The old `set`, which could only refuse, is gone.
-
-**Fixed**
-
-- **An AutoCAD command that doesn't exist is no longer a success.** `acad_command` now fails with "Unknown command", and says
-  when leftover answers were run as commands.
-- **Starting a background job answers with its job id again.** `civil3d_job` `start` (sheet PDFs, DEM import, QC report) started
-  the job but gave back an answer the AI couldn't use, since 3.4.4.
-- **New sample lines count only sections that show something.** `create_sample_lines` counted a section as having points
-  (`sectionsWithPoints`) even where its surface has no data.
-- **Superelevation `set_station` gives a station to its own curve.** One ahead of a second curve went to the curve before it,
-  so `design_check` couldn't match them. `design_check` no longer fails lengths taken from AASHTO's own tables, which are
-  rounded to the whole foot or metre.
-
-**Changed**
-
-- **Civil 3D's event window (Panorama) no longer pops up during an AI change.** The warnings Civil 3D logs come back to the AI
-  as `civil3dWarnings`, for it to tell you, and stay in the Event Viewer; when the change fails, they are in the error
-  message. A window you have open or docked stays as it is, and its new warnings reach the AI too.
-  When another drawing comes to the front first, the AI is told so, and the window opens once you go back.
-- **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
-  when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
-  **Search Autodesk's online help** is off.
-
-## v3.5.0 — 2026-12-29
-
-Fixes and additions from a second look at ten other Civil 3D servers. New actions: `civil3d_pipe`
-`add_to_profile_view`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`; working for the first time:
-`civil3d_parcel` `lot_line_adjust`, `civil3d_pipe` `validate_pressure_network`. The plugin changed too, so install
-both parts.
+Fixes and additions from a second look at ten other Civil 3D servers, and things Civil 3D itself can't do or only does by
+hand. New actions: `civil3d_pipe` `add_to_profile_view` and `export_storm_sewers`, `civil3d_profile` `edit_pvis`,
+`civil3d_corridor` `region_edit`, `civil3d_surface` `swap_edges`, `edit_boundary` and `update_boundaries`,
+`civil3d_superelevation` `calculate`; working for the first time: `civil3d_parcel` `lot_line_adjust`, `civil3d_pipe`
+`validate_pressure_network` and `connect_pressure_networks`, `civil3d_project` `data_shortcut_promote`. The plugin changed
+too, so install both parts.
 
 **Fixed**
 
@@ -140,9 +91,9 @@ both parts.
 - **The pressure network check works.** `validate_pressure_network` always refused. It lists pipe ends joined to nothing,
   ends that meet but aren't joined and, with `minCoverDepth` or `maxCoverDepth`, pipes outside those limits. It says what
   it didn't check, and never that a network is "valid".
-- **Tools that could only refuse are no longer listed:** superelevation `set`, `set_pressure_cover`,
-  `connect_pressure_networks`, `sheet_set_title_block` and `plan_profile_sheet_update_alignment`. Civil 3D has no way to do
-  them from outside; the tool descriptions say what to use instead.
+- **Tools that could only refuse are no longer listed:** superelevation `set` (`calculate` does it now),
+  `set_pressure_cover`, `sheet_set_title_block` and `plan_profile_sheet_update_alignment`. Civil 3D has no way to do the
+  last three from outside; the tool descriptions say what to use instead.
 - **"Create a corridor" creates one.** `civil3d_orchestrate` answered with advice on what a corridor needs. It now asks for
   what is missing and creates it; "what do I need for a corridor" still gives the advice.
 - **Newer packages**, one of them with a security fix (a build tool; it was never part of the release).
@@ -150,6 +101,25 @@ both parts.
   `rereadTargets` for a 3D polyline target that was moved; the superelevation check refuses an alignment whose
   superelevation was never designed, and `get` no longer says a road without curves has some; a script that sets a sample line's `LockToStation` is refused in a preview, where it
   couldn't be taken back.
+- **An AutoCAD command that doesn't exist is no longer a success.** `acad_command` now fails with "Unknown command", and says
+  when leftover answers were run as commands.
+- **Starting a background job answers with its job id again.** `civil3d_job` `start` (sheet PDFs, DEM import, QC report) started
+  the job but gave back an answer the AI couldn't use, since 3.4.4.
+- **New sample lines count only sections that show something.** `create_sample_lines` counted a section as having points
+  (`sectionsWithPoints`) even where its surface has no data.
+- **Superelevation `set_station` gives a station to its own curve.** One ahead of a second curve went to the curve before it,
+  so `design_check` couldn't match them. `design_check` no longer fails lengths taken from AASHTO's own tables, which are
+  rounded to the whole foot or metre.
+
+**Changed**
+
+- **Civil 3D's event window (Panorama) no longer pops up during an AI change.** The warnings Civil 3D logs come back to the AI
+  as `civil3dWarnings`, for it to tell you, and stay in the Event Viewer; when the change fails, they are in the error
+  message. A window you have open or docked stays as it is, and its new warnings reach the AI too.
+  When another drawing comes to the front first, the AI is told so, and the window opens once you go back.
+- **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
+  when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
+  **Search Autodesk's online help** is off.
 
 **New**
 
@@ -184,6 +154,30 @@ both parts.
   feature lines and more. A feature line without a name can be given by its handle.
 - **Points:** `list_groups` shows each group's full rules and whether it is out of date; `list` can be narrowed by raw
   description, elevation and area. Both only read.
+- **Swap surface edges by pointing at them.** `civil3d_surface` `swap_edges` takes a spot on each edge. Every swap is planned
+  first; when one can't be done (the surface's border, two triangles that bend inward, a breakline) nothing changes and the
+  answer says which and why.
+- **Change a surface boundary in place** (Civil 3D Extras, Surfaces panel: **Change Boundary**; `edit_boundary`): its type,
+  its place in the surface's definition, its name or its shape. Civil 3D lets nothing but the name be changed, so it is
+  added again and put back where it was.
+- **Boundaries linked to their outline** (**Link Boundary** and **Update Boundaries**; `add_boundary_from_object` with
+  `link`, `update_boundaries`). After you edit the polylines, one click updates the boundaries and rebuilds those
+  surfaces: Civil 3D neither rebuilds the surface by itself nor marks it out of date.
+- **Swing a lot line to an area.** `civil3d_parcel` `lot_line_adjust` with `pivot` turns the shared line around one end.
+- **Surfaces and pipe networks to LandXML**, without Civil 3D's window: `civil3d_alignment` `export_landxml` with
+  `surfaceNames` and `pipeNetworkNames`. The file is read back and compared with the drawing. LandXML's units now name
+  everything its rules ask for.
+- **Merge pressure networks.** `civil3d_pipe` `connect_pressure_networks` moves one network's parts into another in one undo
+  step. Civil 3D only does this through its own command, so the plugin runs that, answers its two windows without showing
+  them and checks every part afterwards.
+- **Promote a data reference.** `civil3d_project` `data_shortcut_promote` now makes a reference the drawing's own object
+  (before, it only said how to do it by hand). Corridors can't be promoted in Civil 3D.
+- **Storm Sewers export.** `civil3d_pipe` `export_storm_sewers` writes gravity networks to an .stm file at the path you name.
+- **Superelevation is calculated.** `civil3d_superelevation` `calculate` works out every curve of an undivided crowned road
+  from a Civil 3D design criteria file (the installed AASHTO ones or your own): full rate, transition lengths, critical
+  stations, lane and shoulder slopes. Overlapping transitions turn straight from one curve to the next; it says where, and
+  when that is faster than the tables allow. `dryRun` shows it all first; writing it is one undo step. Before, the user had to run
+  Civil 3D's wizard.
 
 Ideas from nezolder/civil3d-mcp-roslyn, arihov/civil3d-mcp-bridge, Jjo37/new-acad and
 thanhvannguyendiy-tech/civil3d-mcp-server (all MIT) and medmonie's server (ideas only); written fresh for this project.
@@ -339,7 +333,6 @@ and the layer check with referenced drawings were checked offline only.
 ## v3.4.0 — 2026-12-14
 
 Note: the fix below did not stop the crashes; see v3.4.1.
-
 
 - **PDF publishing no longer crashes Civil 3D when a sheet's viewport is active:** `civil3d_plan_production
   action=sheet_publish_pdf` switches layouts to plot them, and switching while a layout viewport was active (model space
