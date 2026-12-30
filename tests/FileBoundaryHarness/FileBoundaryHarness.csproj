@@ -42,6 +42,7 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\NameHints.cs" Link="NameHints.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\LotLineMath.cs" Link="LotLineMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\EdgeSwapMath.cs" Link="EdgeSwapMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\SuperelevationMath.cs" Link="SuperelevationMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\Extras\LabelMath.cs" Link="LabelMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\Extras\SectionMath.cs" Link="SectionMath.cs" />
   </ItemGroup>

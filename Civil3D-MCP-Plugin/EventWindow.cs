@@ -184,7 +184,7 @@ internal sealed class EventWindow : IDisposable
   /// <summary>
   /// Closes the event window if the run opened it, and gives the events logged since <see cref="Start"/> (at most
   /// <see cref="MostEvents"/>; <paramref name="more"/> says how many were left out). With <paramref name="read"/> false
-  /// nothing is read: another drawing is in front, and its events are another list.
+  /// nothing is read: another drawing is in front, and its events are another list. A window closed then is said instead.
   /// </summary>
   public List<CivilEvent> End(bool read, out int more)
   {
@@ -217,7 +217,11 @@ internal sealed class EventWindow : IDisposable
         }
       }
 
-      if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window) && !IsDocked(window)) SendMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
+      if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window) && !IsDocked(window))
+      {
+        SendMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
+        if (!read) events.Add(new CivilEvent("Note", "Civil 3D opened its event window while the drawing in front changed; what it logged wasn't read. The user can look at it there."));
+      }
     }
     catch (Exception exception)
     {

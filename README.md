@@ -305,7 +305,9 @@ action of any tool, the listed ones included, with the usual approval). Every to
 used; your project's own criteria govern. `civil3d_qc action=check_alignment` checks curve radii against the minimum
 from the side-friction table for the design speed and `maxSuperelevation`, broken-back curves and short reverse
 tangents. `check_profile` checks grades (in percent) against maximum and minimum, K-values, the minimum vertical curve
-length (0.6V m / 3V ft) and grade breaks without a curve. `civil3d_superelevation action=design_check` checks runoff
+length (0.6V m / 3V ft) and grade breaks without a curve. `civil3d_superelevation action=calculate` works out the
+superelevation of an undivided crowned road from the Civil 3D design criteria file, rate table and design speed you name
+(`dryRun` shows the table first), and `design_check` checks runoff
 and tangent runout lengths (with `laneWidth`). `civil3d_quantity_takeoff action=earthwork_by_sections` computes
 average-end-area earthwork between two surfaces along an alignment, with mass ordinates and no sample lines needed.
 
@@ -453,7 +455,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_superelevation` | Reads and reports superelevation; sets values station by station; AASHTO 2018 design check |
+| `civil3d_superelevation` | Calculates superelevation from a design criteria file (undivided crowned roads); reads and reports it; sets values station by station; AASHTO 2018 design check |
 | `civil3d_superelevation_get` | Superelevation data for an alignment |
 | `civil3d_superelevation_design_check` | Checks lane slopes against a maximum, and runoff and tangent runout lengths against AASHTO 2018 (with `laneWidth`) |
 | `civil3d_superelevation_report` | Formatted superelevation report |

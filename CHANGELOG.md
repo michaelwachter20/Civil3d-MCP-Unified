@@ -23,6 +23,11 @@
 - **Promote a data reference.** `civil3d_project` `data_shortcut_promote` now makes a reference the drawing's own object
   (before, it only said how to do it by hand). Corridors can't be promoted in Civil 3D.
 - **Storm Sewers export.** `civil3d_pipe` `export_storm_sewers` writes gravity networks to an .stm file at the path you name.
+- **Superelevation is calculated.** `civil3d_superelevation` `calculate` works out every curve of an undivided crowned road
+  from a Civil 3D design criteria file (the installed AASHTO ones or your own): full rate, transition lengths, critical
+  stations, lane and shoulder slopes. Overlapping transitions turn straight from one curve to the next; it says where, and
+  when that is faster than the tables allow. `dryRun` shows it all first; writing it is one undo step. Before, the user had to run
+  Civil 3D's wizard. The old `set`, which could only refuse, is gone.
 
 **Fixed**
 
@@ -30,6 +35,9 @@
   when leftover answers were run as commands.
 - **New sample lines count only sections that show something.** `create_sample_lines` counted a section as having points
   (`sectionsWithPoints`) even where its surface has no data.
+- **Superelevation `set_station` gives a station to its own curve.** One ahead of a second curve went to the curve before it,
+  so `design_check` couldn't match them. `design_check` no longer fails lengths taken from AASHTO's own tables, which are
+  rounded to the whole foot or metre.
 
 **Changed**
 

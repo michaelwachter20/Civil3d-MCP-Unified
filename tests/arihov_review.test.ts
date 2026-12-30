@@ -89,7 +89,7 @@ describe("bugs the arihov review showed, fixed", () => {
     const action = SUPERELEVATION_DOMAIN_DEFINITION.actions.set_station;
     await action.execute(action.inputSchema.parse({ action: "set_station", alignmentName: "CL", station: 140, stationType: "LevelCrown", region: "entry", rightLaneSlope: 0 }) as never);
     expect(lastCall()).toEqual(["setSuperelevationStation", expect.objectContaining({ stationType: "LevelCrown", region: "entry" })]);
-    expect(plugin("SuperelevationCommands.cs")).toContain("stations.Add(station, stationType, attainment)");
+    expect(plugin("SuperelevationCommands.cs")).toMatch(/AddStation\(stations, station, stationType, attainment, own\?\.StartStation/);
   });
 
   it("tells the AI that COGO directions are azimuths and which way an offset goes", () => {

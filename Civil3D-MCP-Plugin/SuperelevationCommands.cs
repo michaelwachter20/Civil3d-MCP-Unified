@@ -1,9 +1,9 @@
 // SuperelevationCommands.cs - alignment superelevation. Methods (CommandDispatcher.cs): getSuperelevation,
-// setSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport. Caller:
+// calculateSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport. Caller:
 // src/tools/domains/superelevationDomain.ts (civil3d_superelevation). Reads run in CivilExecution.ReadAsync (no undo
-// step); setSuperelevationStation is the only write, in CivilExecution.WriteAsync (one transaction, one undo step).
-// setSuperelevation always refuses (no API runs the wizard). Rule: no design standard is assumed; checks need the
-// engineer's limits, and nothing claims a violation without them. The report file goes through FileBoundary.
+// step); calculateSuperelevation and setSuperelevationStation write, in CivilExecution.WriteAsync (one undo step). No API
+// runs Civil 3D's superelevation wizard, so the calculation is our own (SuperelevationMath.cs). Rule: no design standard
+// is assumed; the criteria file, its table and the limits of a check are the engineer's. Files go through FileBoundary.
 using System.Text;
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -18,8 +18,8 @@ namespace Civil3DMcpPlugin;
 /// Civil 3D API notes:
 ///   Alignment.SuperelevationCurves exposes calculated curve groups and their
 ///   typed critical stations. Wizard calculation settings are not exposed by
-///   the managed API and therefore are never inferred, but a reviewed table can be
-///   entered one critical station at a time.
+///   the managed API and therefore are never inferred; critical stations and their
+///   slopes can be added, which is how a calculated or a reviewed table is written.
 /// </summary>
 public static class SuperelevationCommands
 {
@@ -86,25 +86,353 @@ public static class SuperelevationCommands
         Math.Abs(row["leftSlope"] as double? ?? 0) > 1e-9 || Math.Abs(row["rightSlope"] as double? ?? 0) > 1e-9);
 
   // -------------------------------------------------------------------------
-  // setSuperelevation
+  // calculateSuperelevation
   // -------------------------------------------------------------------------
 
-  /// <summary><c>setSuperelevation</c>: checks <c>alignmentName</c>, <c>designSpeed</c>, <c>normalCrownSlope</c> are
-  /// given, then always throws CIVIL3D.API_ERROR: the wizard can't be run through the API. Changes nothing; use
-  /// setSuperelevationStation for a reviewed table.</summary>
-  public static Task<object?> SetSuperelevationAsync(JsonObject? parameters)
+  /// <summary>
+  /// <c>calculateSuperelevation</c>: works out and writes the superelevation of an alignment's curves as Civil 3D's wizard
+  /// does for an undivided crowned road turning about its centerline (SuperelevationMath). Rates, transition lengths and
+  /// formulas are read from a Civil 3D design criteria file. Reads <c>alignmentName</c> and <c>rateTable</c> (required),
+  /// <c>criteriaFile</c> (path, or the name of an installed file; default the alignment's own), <c>transitionTable</c> and
+  /// <c>attainmentMethod</c> (needed when the file has several), <c>designSpeed</c> (default the alignment's own),
+  /// <c>normalCrownSlope</c> and <c>shoulderSlope</c> (percent down from the crown, default the drawing's alignment
+  /// settings), <c>percentOnTangent</c> (default 66.67) and <c>percentOnSpiral</c> (default 100), <c>highShoulder</c> (match
+  /// or keep) and <c>lowShoulder</c> (follow or keep), <c>curves</c> (numbers, default all), <c>replaceExisting</c>, <c>dryRun</c>.
+  /// Returns every curve with its rate and table row, the station table, <c>problems</c> and <c>warnings</c>. A dry run
+  /// changes nothing; a write is one undo step, read back before it is kept, and is refused with nothing changed when there
+  /// are problems or, without <c>replaceExisting</c>, superelevation already there. A file, table or speed that isn't
+  /// given is asked for, never assumed. CIVIL3D.INVALID_INPUT, CIVIL3D.CONFLICT, CIVIL3D.OBJECT_NOT_FOUND.
+  /// </summary>
+  public static Task<object?> CalculateSuperelevationAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
-    var designSpeed = PluginRuntime.GetRequiredDouble(parameters, "designSpeed");
-    var normalCrownSlope = PluginRuntime.GetRequiredDouble(parameters, "normalCrownSlope");
-    var attainmentMethod = PluginRuntime.GetOptionalString(parameters, "attainmentMethod") ?? "AASHTO_2011";
-    var pivotPoint = PluginRuntime.GetOptionalString(parameters, "pivotPoint") ?? "centerline";
+    var dryRun = PluginRuntime.GetOptionalBool(parameters, "dryRun") ?? false;
+    var replace = PluginRuntime.GetOptionalBool(parameters, "replaceExisting") ?? false;
+    var wanted = PluginRuntime.GetParameter(parameters, "curves") is JsonArray numbers ? JsonRpcProtocol.PositiveIntegers(numbers, "curves").Select(number => (int)number).ToHashSet() : null;
 
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Civil 3D has no call that runs the superelevation wizard. Use the wizard, or enter a reviewed table with set_station; no alignment data was modified.");
+    object? Calculate(Database database, Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction)
+    {
+      var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
+      var units = CivilObjectUtils.LinearUnits(database);
+      var (file, criteria) = ReadCriteria(alignment, PluginRuntime.GetOptionalString(parameters, "criteriaFile"), units);
+      var rateTable = Choose(parameters, "rateTable", criteria.RateTables, file, always: true);
+      var transitionTable = Choose(parameters, "transitionTable", criteria.TransitionTables(rateTable), file);
+      var method = Choose(parameters, "attainmentMethod", criteria.CrownedMethods, file);
+
+      var settings = civilDoc.Settings.GetSettings<Autodesk.Civil.Settings.SettingsAlignment>().SuperelevationOptions;
+      var crown = Percent(parameters, "normalCrownSlope", Math.Abs(settings.NormalLaneSlope.Value), 0.1, 10);
+      var shoulder = Percent(parameters, "shoulderSlope", Math.Abs(settings.NormalShoulderSlope.Value), 0.1, 20);
+      if (shoulder < crown)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"The shoulder slope ({shoulder} %) is flatter than the normal crown ({crown} %): give both as percents down from the crown, the shoulder at least as steep.");
+      }
+
+      var onTangent = Percent(parameters, "percentOnTangent", 200.0 / 3, 0, 100);
+      var onSpiral = Percent(parameters, "percentOnSpiral", 100, 0, 100);
+      var highMatches = Either(parameters, "highShoulder", "match", "keep");
+      var lowFollows = Either(parameters, "lowShoulder", "follow", "keep");
+      var givenSpeed = PluginRuntime.GetOptionalDouble(parameters, "designSpeed");
+
+      var problems = new List<string>();
+      var curveRows = new List<Dictionary<string, object?>>();
+      var curves = new List<SuperelevationMath.Curve>();
+      var arcs = ReadArcs(alignment);
+      if (arcs.Count == 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Alignment '{alignmentName}' has no curves, so there is nothing to superelevate.");
+      if (wanted?.FirstOrDefault(number => number > arcs.Count) is > 0 and var missing)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Alignment '{alignmentName}' has {arcs.Count} curve(s), so there is no curve {missing}.");
+      }
+
+      foreach (var (number, arc, spiralIn, spiralOut) in arcs)
+      {
+        var row = new Dictionary<string, object?>
+        {
+          ["curve"] = number, ["startStation"] = Math.Round(arc.StartStation, 4), ["endStation"] = Math.Round(arc.EndStation, 4), ["radius"] = Math.Round(arc.Radius, 4),
+          ["turns"] = arc.Clockwise ? "right" : "left", ["spiralIn"] = spiralIn > 0 ? Math.Round(spiralIn, 4) : null, ["spiralOut"] = spiralOut > 0 ? Math.Round(spiralOut, 4) : null,
+        };
+        curveRows.Add(row);
+        if (wanted?.Contains(number) == false)
+        {
+          row["result"] = "not asked for";
+          continue;
+        }
+
+        SuperelevationRate rate;
+        try
+        {
+          var speed = givenSpeed ?? SpeedFor(alignment, arc.StartStation, arc.EndStation);
+          row["designSpeed"] = speed;
+          rate = criteria.Rate(rateTable, transitionTable, speed, arc.Radius, crown);
+        }
+        catch (JsonRpcDispatchException exception)
+        {
+          row["result"] = "problem";
+          problems.Add($"Curve {number}: {exception.Message}");
+          continue;
+        }
+
+        row["result"] = rate.NormalCrown ? "normal crown, no superelevation needed" : "superelevated";
+        row["tableRadius"] = rate.TableRadius;
+        if (rate.NormalCrown) continue;
+        row["fullSuperPercent"] = rate.Percent;
+        row["transitionLength"] = rate.TransitionLength;
+        curves.Add(new SuperelevationMath.Curve(number, arc.StartStation, arc.EndStation, arc.Clockwise, rate.Percent, rate.TransitionLength,
+          (spiralIn > 0 ? onSpiral : onTangent) / 100, (spiralOut > 0 ? onSpiral : onTangent) / 100));
+      }
+
+      var road = new SuperelevationMath.Road(alignment.StartingStation, alignment.EndingStation, crown, shoulder, highMatches, lowFollows);
+      var table = SuperelevationMath.Stations(road, curves, (curve, share) => criteria.Lengths(method, new Dictionary<char, double>
+      {
+        ['e'] = curve.Rate, ['c'] = crown, ['s'] = shoulder, ['t'] = curve.TransitionLength, ['p'] = share,
+      }));
+      problems.AddRange(table.Problems);
+      var warnings = table.Warnings.ToList();
+      foreach (var (number, _, spiralIn, spiralOut) in arcs)
+      {
+        if (curves.Find(curve => curve.Number == number) is not { } curve) continue;
+        foreach (var (end, spiral, share) in new[] { ("into", spiralIn, curve.EntryShare), ("out of", spiralOut, curve.ExitShare) })
+        {
+          if (spiral > 0 && spiral < curve.TransitionLength * share - SuperelevationMath.Tolerance)
+          {
+            warnings.Add($"The spiral {end} curve {number} is {spiral:0.##} long, shorter than the {curve.TransitionLength * share:0.##} of runoff there, so the runoff reaches onto the tangent.");
+          }
+        }
+      }
+
+      var stations = alignment.SuperelevationCriticalStations;
+      var present = stations.Cast<SuperelevationCriticalStation>().Count(station => !IsAlignmentEnd(station.StationType));
+      var result = new Dictionary<string, object?>
+      {
+        ["alignmentName"] = alignmentName,
+        ["dryRun"] = dryRun,
+        ["written"] = false,
+        ["criteriaFile"] = file,
+        ["rateTable"] = rateTable,
+        ["transitionTable"] = transitionTable,
+        ["attainmentMethod"] = method,
+        ["speedUnit"] = DesignMath.SpeedUnit(units),
+        ["road"] = "undivided, crowned, turning about the centerline",
+        ["normalCrownSlope"] = crown,
+        ["shoulderSlope"] = shoulder,
+        ["percentOnTangent"] = Math.Round(onTangent, 2),
+        ["percentOnSpiral"] = Math.Round(onSpiral, 2),
+        ["highShoulder"] = highMatches ? "match" : "keep",
+        ["lowShoulder"] = lowFollows ? "follow" : "keep",
+        ["curves"] = curveRows,
+        ["problems"] = problems,
+        ["warnings"] = warnings,
+        ["existingStations"] = present,
+        ["stations"] = curves.Count == 0 ? new List<Dictionary<string, object?>>() : table.Rows.Select(row => new Dictionary<string, object?>
+        {
+          ["station"] = Math.Round(row.Station, 4), ["type"] = row.Type, ["curve"] = row.Curve, ["region"] = row.Entry switch { true => "entry", false => "exit", _ => null },
+          ["leftLane"] = Math.Round(row.LeftLane, 4), ["rightLane"] = Math.Round(row.RightLane, 4), ["leftShoulder"] = Math.Round(row.LeftShoulder, 4), ["rightShoulder"] = Math.Round(row.RightShoulder, 4),
+        }).ToList(),
+        ["basis"] = "Rates, transition lengths and formulas are the criteria file's. A radius between two table rows takes the steeper row. Stations are raw (no station equations); slopes are percent, negative down from the crown. An engineer reviews the result.",
+      };
+      if (dryRun) return result;
+
+      if (problems.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Nothing was changed. {string.Join(" ", problems)} Give curves to calculate only some of them, or other values.");
+      }
+
+      if (curves.Count == 0)
+      {
+        result["note"] = "No curve needs superelevation, so nothing was written.";
+        return result;
+      }
+
+      if (present > 0 && !replace)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Alignment '{alignmentName}' already has superelevation ({present} critical stations). Nothing was changed. Ask the user, then give replaceExisting=true: it removes all of it, on every curve, before writing the new stations.");
+      }
+
+      CivilObjectUtils.RequireOwnGeometry(alignment);
+      alignment.UpgradeOpen();
+      for (var index = stations.Count - 1; index >= 0; index--)
+      {
+        if (!IsAlignmentEnd(stations[index].StationType)) stations.RemoveAt(index);
+      }
+
+      // All stations first: Civil 3D finds the alignment's own two ends only once there is another one (seen live 2026-12-30).
+      var arcOf = curves.ToDictionary(curve => curve.Number);
+      foreach (var row in table.Rows)
+      {
+        if (row is not { Entry: { } entry, Curve: { } number }) continue;
+        try
+        {
+          AddStation(stations, row.Station, Enum.Parse<SuperelevationCriticalStationType>(row.Type),
+            entry ? SuperelevationAttainmentRegionType.BeginingAttainmentRegion : SuperelevationAttainmentRegionType.EndingAttainmentRegion,
+            arcOf[number].Start, arcOf[number].End);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D refused the {row.Type} station at {row.Station:0.###}: {exception.Message} Nothing was changed.");
+        }
+      }
+
+      foreach (var row in table.Rows)
+      {
+        try
+        {
+          var critical = stations.GetCriticalStationAt(row.Station, StationTolerance)
+            ?? throw new InvalidOperationException("it isn't there after it was added.");
+          foreach (var (segment, percent) in Slopes(row)) critical.SetSlope(segment, percent / 100.0);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D refused the {row.Type} station at {row.Station:0.###}: {exception.Message} Nothing was changed.");
+        }
+      }
+
+      // Read back what the corridor will use, at every station, before the write is kept.
+      foreach (var row in table.Rows)
+      {
+        foreach (var (segment, percent) in Slopes(row))
+        {
+          var there = alignment.GetCrossSlopeAtStation(row.Station, segment, false) * 100;
+          if (Math.Abs(there - percent) > 0.01)
+          {
+            throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D gives {there:0.###} % for {segment} at station {row.Station:0.###} where {percent:0.###} % was written. Nothing was changed.");
+          }
+        }
+      }
+
+      result["written"] = true;
+      result["replacedStations"] = present;
+      result["note"] = "Rebuild the corridors on this alignment to see it in their sections.";
+      return result;
+    }
+
+    return dryRun
+      ? CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) => Calculate(database, civilDoc, transaction))
+      : CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) => Calculate(database, civilDoc, transaction));
   }
 
+  private const double StationTolerance = 0.001;
+
+  /// <summary>AASHTO's tables give transition lengths to the whole foot or metre, so half of one short is as the table has it.</summary>
+  private const double LengthRounding = 0.5;
+
+  /// <summary>
+  /// Adds a critical station to the curve from <paramref name="start"/> to <paramref name="end"/>. Civil 3D gives a new
+  /// station to the last curve that starts before it, so one ahead of its own curve went to the curve before; it stays
+  /// with its curve when it is added inside it and then moved out (both seen live 2026-12-30).
+  /// </summary>
+  private static void AddStation(SuperelevationCriticalStationCollection stations, double station, SuperelevationCriticalStationType type,
+    SuperelevationAttainmentRegionType region, double start, double end)
+  {
+    if (end - start < SuperelevationMath.Tolerance || (station > start + SuperelevationMath.Tolerance && station < end - SuperelevationMath.Tolerance))
+    {
+      stations.Add(station, type, region);
+      return;
+    }
+
+    var spot = (start + end) / 2;
+    for (var tries = 0; tries < 400 && stations.IsCriticalStation(spot, StationTolerance * 2); tries++) spot += (end - start) / 1000;
+    stations.Add(spot, type, region);
+    stations.GetCriticalStationAt(spot, StationTolerance).Station = station;
+  }
+
+  private static bool IsAlignmentEnd(SuperelevationCriticalStationType type) =>
+    type is SuperelevationCriticalStationType.BeginAlignment or SuperelevationCriticalStationType.EndAlignment;
+
+  /// <summary>An undivided road's four parts are Civil 3D's outside lanes and shoulders.</summary>
+  private static (SuperelevationCrossSegmentType Segment, double Percent)[] Slopes(SuperelevationMath.Row row) =>
+  [
+    (SuperelevationCrossSegmentType.LeftOutLaneCrossSlope, row.LeftLane), (SuperelevationCrossSegmentType.RightOutLaneCrossSlope, row.RightLane),
+    (SuperelevationCrossSegmentType.LeftOutShoulderCrossSlope, row.LeftShoulder), (SuperelevationCrossSegmentType.RightOutShoulderCrossSlope, row.RightShoulder),
+  ];
+
+  /// <summary>The alignment's arcs in station order, each with the length of the spiral touching it at either end (0: none).</summary>
+  private static List<(int Number, AlignmentSubEntityArc Arc, double SpiralIn, double SpiralOut)> ReadArcs(Alignment alignment)
+  {
+    var pieces = new List<AlignmentSubEntity>();
+    for (var index = 0; index < alignment.Entities.Count; index++)
+    {
+      var entity = alignment.Entities.GetEntityByOrder(index);
+      for (var part = 0; part < entity.SubEntityCount; part++) pieces.Add(entity[part]);
+    }
+
+    double Spiral(int index) => index >= 0 && index < pieces.Count && pieces[index] is AlignmentSubEntitySpiral spiral ? spiral.Length : 0;
+    return pieces.Select((piece, index) => (piece, index)).Where(item => item.piece is AlignmentSubEntityArc)
+      .Select((item, order) => (order + 1, (AlignmentSubEntityArc)item.piece, Spiral(item.index - 1), Spiral(item.index + 1))).ToList();
+  }
+
+  /// <summary>The highest design speed the alignment has along a curve. CIVIL3D.INVALID_INPUT when it has none there.</summary>
+  private static double SpeedFor(Alignment alignment, double start, double end)
+  {
+    var speeds = alignment.DesignSpeeds.Select(speed => (speed.Station, speed.Value)).OrderBy(speed => speed.Station).ToList();
+    var along = speeds.Where(speed => speed.Station > start && speed.Station < end).Concat(speeds.Where(speed => speed.Station <= start).TakeLast(1)).ToList();
+    return along.Count > 0 ? along.Max(speed => speed.Value)
+      : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "The alignment has no design speed there: ask the user for it and give designSpeed (mph in a feet drawing, km/h in a metres one).");
+  }
+
+  /// <summary>
+  /// The design criteria file: the one named (a path, or just the name of an installed one), else the alignment's own. One
+  /// in the other units is refused, as is a drawing in neither feet nor metres. CIVIL3D.INVALID_INPUT lists what is
+  /// installed when none is named or found.
+  /// </summary>
+  private static (string File, SuperelevationCriteria Criteria) ReadCriteria(Alignment alignment, string? given, string units)
+  {
+    if (units is not ("feet" or "meters"))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Superelevation is worked out in feet or metres; this drawing's units are neither.");
+    }
+
+    var folder = units == "feet" ? "Imperial" : "Metric";
+    var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Autodesk", "C3D 2027");
+    var every = !Directory.Exists(data) ? [] : Directory.GetDirectories(data)
+      .SelectMany(language => new[] { folder, folder == "Imperial" ? "Metric" : "Imperial" }, (language, kind) => Path.Combine(language, "Data", "Corridor Design Standards", kind)).Where(Directory.Exists)
+      .SelectMany(place => Directory.GetFiles(place, "*Roadway*.xml")).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).ToList();
+    var installed = every.Where(file => Path.GetFileName(Path.GetDirectoryName(file)) == folder).ToList();
+    var name = string.IsNullOrWhiteSpace(given) ? alignment.CriteriaFileName : given;
+    string Installed() => $"Installed: {(installed.Count == 0 ? "none found" : string.Join("; ", installed.Select(Path.GetFileName)))}.";
+    if (string.IsNullOrWhiteSpace(name))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"The alignment names no design criteria file: ask the user which one the project uses and give criteriaFile. {Installed()}");
+    }
+
+    // An installed one, by name or full path; any other file only from where the plugin may read.
+    var path = every.FirstOrDefault(file => file.Equals(name, StringComparison.OrdinalIgnoreCase) || Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase))
+      ?? (Path.GetFileName(name) != name ? FileBoundary.ResolveReferencePath(name, ".xml")
+        : throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"No installed {folder.ToLowerInvariant()} design criteria file is called '{name}'; give its full path. {Installed()}"));
+    using var reader = File.OpenText(path);
+    var criteria = SuperelevationCriteria.Parse(reader);
+    if (criteria.Imperial != (units == "feet"))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{Path.GetFileName(path)}' is in {(criteria.Imperial ? "feet and mph" : "metres and km/h")}, but the drawing is in {units}. {Installed()}");
+    }
+
+    return (path, criteria);
+  }
+
+  /// <summary>A name the file offers: the one given, or the only one there is (never with <paramref name="always"/>, for a choice
+  /// that is the engineer's). CIVIL3D.INVALID_INPUT lists them otherwise.</summary>
+  private static string Choose(JsonObject? parameters, string name, IReadOnlyList<string> offered, string file, bool always = false)
+  {
+    var given = PluginRuntime.GetOptionalString(parameters, name)?.Trim();
+    var found = string.IsNullOrEmpty(given) ? (offered.Count == 1 && !always ? offered[0] : null) : offered.FirstOrDefault(item => item.Equals(given, StringComparison.OrdinalIgnoreCase));
+    return found ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+      $"{(string.IsNullOrEmpty(given) ? $"Ask the user which {name} the project uses and give it" : $"There is no {name} '{given}'")}. {Path.GetFileName(file)} has: {(offered.Count == 0 ? "none that fits a crowned road" : string.Join("; ", offered))}.");
+  }
+
+  private static double Percent(JsonObject? parameters, string name, double otherwise, double least, double most)
+  {
+    var value = PluginRuntime.GetOptionalDouble(parameters, name) is { } given ? (least > 0 ? Math.Abs(given) : given) : otherwise;
+    return value >= least && value <= most ? value
+      : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{name} {value} is out of range: give it in percent, {least} to {most}.");
+  }
+
+  private static bool Either(JsonObject? parameters, string name, string yes, string no) =>
+    PluginRuntime.GetOptionalString(parameters, name)?.Trim().ToLowerInvariant() switch
+    {
+      null or "" => true,
+      var given when given == yes => true,
+      var given when given == no => false,
+      var given => throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{name} '{given}' must be {yes} or {no}."),
+    };
   // -------------------------------------------------------------------------
   // setSuperelevationStation
   // -------------------------------------------------------------------------
@@ -172,8 +500,17 @@ public static class SuperelevationCommands
       {
         try
         {
-          if (region is { } attainment) stations.Add(station, stationType, attainment);
-          else stations.Add(station, stationType);
+          if (region is not { } attainment)
+          {
+            stations.Add(station, stationType);
+          }
+          else
+          {
+            var entering = attainment == SuperelevationAttainmentRegionType.BeginingAttainmentRegion;
+            var curves = alignment.SuperelevationCurves.Cast<SuperelevationCurve>().OrderBy(curve => curve.StartStation).ToList();
+            var own = entering ? curves.FirstOrDefault(curve => curve.EndStation > station) : curves.LastOrDefault(curve => curve.StartStation < station);
+            AddStation(stations, station, stationType, attainment, own?.StartStation ?? station, own?.EndStation ?? station);
+          }
         }
         catch (ArgumentException exception)
         {
@@ -242,11 +579,10 @@ public static class SuperelevationCommands
   /// - with <c>checkAttainmentLength</c>: each transition's tangent runout (normal crown to level crown) against
   ///   L_t = (e_NC / e_d) L_r.
   /// The length checks need <c>laneWidth</c> (drawing units) and take <c>lanesRotated</c> (default 1). A transition
-  /// without the stations a check needs is listed in <c>notChecked</c>, never passed. The length checks used to be
-  /// An alignment whose superelevation was never calculated lists every curve with 0 slopes, which passed the maximum
-  /// check as a design (2026-12-29): refused as not calculated. The length checks used to be
-  /// refused (and their switches defaulted to on, so leaving them out threw); the formula needs only the table Civil 3D
-  /// already calculated (idea from the review of arihov/civil3d-mcp-bridge, MIT). CIVIL3D.INVALID_INPUT (nothing to
+  /// without the stations a check needs is listed in <c>notChecked</c>, never passed. An alignment whose superelevation
+  /// was never calculated lists every curve with 0 slopes, which passed the maximum check as a design (2026-12-29):
+  /// refused as not calculated. The length checks need only the table already there (idea from the review of
+  /// arihov/civil3d-mcp-bridge, MIT). CIVIL3D.INVALID_INPUT (nothing to
   /// check, no laneWidth for a length check, a speed outside AASHTO's table), CIVIL3D.API_ERROR (no calculated stations,
   /// a station with no lane slope), CIVIL3D.OBJECT_NOT_FOUND.
   /// </summary>
@@ -284,7 +620,7 @@ public static class SuperelevationCommands
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.API_ERROR",
-          $"Alignment '{alignmentName}' has no calculated superelevation to check: nothing was checked, which is not a pass. Calculate it in Civil 3D first (Superelevation, Calculate/Edit Superelevation).");
+          $"Alignment '{alignmentName}' has no calculated superelevation to check: nothing was checked, which is not a pass. Calculate it first (civil3d_superelevation action=calculate, or Calculate/Edit Superelevation in Civil 3D).");
       }
 
       if (maxSuperelevation is { } maximum)
@@ -362,7 +698,7 @@ public static class SuperelevationCommands
               ["requiredRunoffLength"] = Math.Round(required, 3),
             };
 
-            if (checkRunoffLength && runoff < required - 0.005)
+            if (checkRunoffLength && runoff < required - LengthRounding)
             {
               violations.Add(new Dictionary<string, object?>
               {
@@ -389,7 +725,7 @@ public static class SuperelevationCommands
                 transition["normalCrownStation"] = normal.Station;
                 transition["tangentRunoutLength"] = Math.Round(runout, 3);
                 transition["requiredTangentRunout"] = Math.Round(requiredRunout, 3);
-                if (runout < requiredRunout - 0.005)
+                if (runout < requiredRunout - LengthRounding)
                 {
                   violations.Add(new Dictionary<string, object?>
                   {
@@ -418,7 +754,7 @@ public static class SuperelevationCommands
         ["laneWidth"] = laneWidth,
         ["lanesRotated"] = checkRunoffLength || checkAttainmentLength ? lanesRotated : null,
         ["maxRelativeGradientPercent"] = checkRunoffLength || checkAttainmentLength ? DesignMath.MaxRelativeGradientPercent(designSpeed, mph) : null,
-        ["basis"] = checkRunoffLength || checkAttainmentLength ? DesignMath.AashtoBasis + " Runoff L_r = w n1 e_d b_w / Δ (Eq. 3-23), tangent runout L_t = (e_NC / e_d) L_r (Eq. 3-24)." : null,
+        ["basis"] = checkRunoffLength || checkAttainmentLength ? DesignMath.AashtoBasis + " Runoff L_r = w n1 e_d b_w / Δ (Eq. 3-23), tangent runout L_t = (e_NC / e_d) L_r (Eq. 3-24), to the nearest whole foot or metre as in its tables." : null,
         ["passed"] = violations.Count == 0 && notChecked.Count == 0,
         ["violationCount"] = violations.Count,
         ["violations"] = violations,

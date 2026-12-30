@@ -328,7 +328,7 @@ public static class CommandDispatcher
       // Superelevation tools
     "getSuperelevation" => SuperelevationCommands.GetSuperelevationAsync(parameters),
     "setSuperelevationStation" => SuperelevationCommands.SetSuperelevationStationAsync(parameters),
-      "setSuperelevation" => SuperelevationCommands.SetSuperelevationAsync(parameters),
+    "calculateSuperelevation" => SuperelevationCommands.CalculateSuperelevationAsync(parameters),
     "checkSuperelevationDesign" => SuperelevationCommands.CheckSuperelevationDesignAsync(parameters),
     "generateSuperelevationReport" => SuperelevationCommands.GenerateSuperelevationReportAsync(parameters),
       // Assembly creation

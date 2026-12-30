@@ -19,7 +19,7 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_intersection` | alignment | list, get | listIntersections, getIntersection | yes |
 | `civil3d_intersection_get` | alignment | — | getIntersection | yes |
 | `civil3d_intersection_list` | alignment | — | listIntersections | yes |
-| `civil3d_superelevation` | alignment | get, set_station, design_check, report | getSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport | no |
+| `civil3d_superelevation` | alignment | get, calculate, set_station, design_check, report | getSuperelevation, calculateSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport | no |
 | `civil3d_superelevation_design_check` | alignment | — | checkSuperelevationDesign | yes |
 | `civil3d_superelevation_get` | alignment | — | getSuperelevation | yes |
 | `civil3d_superelevation_report` | alignment | — | generateSuperelevationReport | no |

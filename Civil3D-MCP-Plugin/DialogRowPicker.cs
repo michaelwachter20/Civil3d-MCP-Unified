@@ -119,6 +119,12 @@ internal sealed class DialogRowPicker : IDisposable
   {
     _wanted = new Queue<string>(rows);
     _callback = OnMessage;
+    // A dialog the user already had open isn't the command's.
+    EnumThreadWindows(CivilExecution.MainWindowsThreadId, (window, _) =>
+    {
+      if (IsWindowVisible(window) && ClassOf(window) == "#32770") _answered.Add(window);
+      return true;
+    }, IntPtr.Zero);
     _hook = SetWindowsHookEx(CallWindowProcedure, _callback, IntPtr.Zero, CivilExecution.MainWindowsThreadId);
     // A window's own message loop runs this timer too, so a list that fills after the window opens is still answered, and
     // everything stays on the main thread.

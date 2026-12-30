@@ -79,7 +79,7 @@ public static class JobCommands
             {
               warnings.Add("Cancellation was requested after non-interruptible Civil 3D host work began; the committed result is reported as completed.");
             }
-            JobRegistry.Complete(job.JobId, result, warnings);
+            JobRegistry.Complete(job.JobId, PluginRuntime.WithCivilWarnings(result), warnings);
             PluginLog.Info("Job", $"Completed {operation} (job {job.JobId}).");
             return result;
           });

@@ -34,6 +34,16 @@ describe("Civil 3D's event window during an AI change", () => {
     }
   });
 
+  it("reports what a background job logged on the job, whose request has answered long before", () => {
+    const runtime = plugin("PluginRuntime.cs");
+    const job = runtime.slice(runtime.indexOf("Task<T> RunWithRequestContextAsync<T>("));
+    expect(job.indexOf("CurrentCivilWarnings.Value = new CivilWarnings();")).toBeLessThan(job.indexOf("return await action();"));
+    expect(job).toContain("WithCivilWarnings(exception.Message)");
+    for (const file of ["JobCommands.cs", "CorridorCommands.cs"]) {
+      expect(plugin(file)).toContain("JobRegistry.Complete(job.JobId, PluginRuntime.WithCivilWarnings(result)");
+    }
+  });
+
   it("leaves the drawing's own Show Event Viewer setting alone", () => {
     expect(plugin("EventWindow.cs")).not.toContain("ShowEventViewer");
   });

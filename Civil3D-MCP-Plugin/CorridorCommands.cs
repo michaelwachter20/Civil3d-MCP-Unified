@@ -193,7 +193,7 @@ public static class CorridorCommands
               };
             });
 
-            JobRegistry.Complete(job.JobId, result);
+            JobRegistry.Complete(job.JobId, PluginRuntime.WithCivilWarnings(result));
             PluginLog.Info("Corridor", $"Rebuild completed for corridor '{name}' (job {job.JobId}).");
             return result;
           });

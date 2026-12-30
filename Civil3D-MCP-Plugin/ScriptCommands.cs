@@ -251,7 +251,10 @@ public static class ScriptCommands
 
       if (unknown.Any(name => string.Equals(name.TrimStart('_', '.', '-', '+'), normalized, StringComparison.OrdinalIgnoreCase)))
       {
-        throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D has no command '{commandName}' (Unknown command), so nothing ran. Look up its name with civil3d_help action=search.");
+        watch.RestoreDialogSwitches();
+        throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D has no command '{commandName}' (Unknown command). " +
+          (tokens.Length == 1 ? "Nothing ran." : "AutoCAD may have run the answers after it as commands of their own: check the drawing before going on.") +
+          " Look up the command's name with civil3d_help action=search.");
       }
 
       // CommandAsync returns once it has used up the answers, even when the command is still waiting at a prompt

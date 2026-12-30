@@ -776,7 +776,7 @@ public static class DataShortcutCommands
       };
     }
 
-    var reference = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
+    var (reference, ownAlready) = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
     {
       var found = ShortcutObjects(civilDoc, transaction, shortcutType).ToList();
       var named = found.Where(one => string.Equals(one.Name, shortcutName, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -784,9 +784,11 @@ public static class DataShortcutCommands
       var references = named.Where(one => one.IsReferenceObject).ToList();
       if (references.Count == 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{shortcutName}' isn't a data reference: it is this drawing's own {shortcutType} already.");
       if (references.Count > 1) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{references.Count} references are named '{shortcutName}': promote the right one in Toolspace.");
-      if (newName is not null && found.Any(one => one.ObjectId != references[0].ObjectId && string.Equals(one.Name, newName, StringComparison.OrdinalIgnoreCase)))
+      // A profile's name is its alignment's own; another alignment can have a profile of the same name.
+      var alignmentId = (references[0] as Profile)?.AlignmentId;
+      if (newName is not null && found.Any(one => one.ObjectId != references[0].ObjectId && (one as Profile)?.AlignmentId == alignmentId && string.Equals(one.Name, newName, StringComparison.OrdinalIgnoreCase)))
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Another {shortcutType} is already named '{newName}'. Nothing was promoted.");
-      return references[0].ObjectId;
+      return (references[0].ObjectId, named.Where(one => !one.IsReferenceObject).Select(one => one.ObjectId).ToHashSet());
     });
 
     AiPermissions.RequireDrawingWrite();
@@ -799,10 +801,12 @@ public static class DataShortcutCommands
       return null;
     });
 
-    // The command says nothing when it does nothing, so the object itself says whether it is the drawing's own now.
+    // The command says nothing when it does nothing, so the object itself says whether it is the drawing's own now. By name
+    // only when it was made anew, and never one that was the drawing's own before (a profile of another alignment).
     var handle = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) =>
-      ShortcutObjects(civilDoc, transaction, shortcutType).FirstOrDefault(one => !one.IsReferenceObject
-        && (one.ObjectId == reference || string.Equals(one.Name, shortcutName, StringComparison.OrdinalIgnoreCase)))?.Handle.ToString())
+      ShortcutObjects(civilDoc, transaction, shortcutType).Where(one => !one.IsReferenceObject && (one.ObjectId == reference
+        || (string.Equals(one.Name, shortcutName, StringComparison.OrdinalIgnoreCase) && !ownAlready.Contains(one.ObjectId))))
+        .OrderByDescending(one => one.ObjectId == reference).FirstOrDefault()?.Handle.ToString())
       ?? throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D left '{shortcutName}' a reference. Nothing was changed: promote it in Toolspace (right-click, Promote).");
     if (newName is not null)
     {

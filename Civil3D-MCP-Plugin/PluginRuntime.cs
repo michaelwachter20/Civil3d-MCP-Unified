@@ -115,7 +115,7 @@ public static class PluginRuntime
   }
 
   /// <summary>An object answer with <c>civil3dWarnings</c> when Civil 3D logged any; every other answer as it is.</summary>
-  private static object? WithCivilWarnings(object? result)
+  internal static object? WithCivilWarnings(object? result)
   {
     if (CurrentCivilWarnings.Value is not { Events.Count: > 0 } warnings
       || JsonRpcProtocol.ToNode(result) is not System.Text.Json.Nodes.JsonObject answer) return result;
@@ -502,7 +502,9 @@ public static class PluginRuntime
   /// <summary>
   /// Runs work under a given request context, for background work that outlives its request (jobs, corridor
   /// rebuilds): the operation name and id for health, its own cancellation token, and the drawing it was started for,
-  /// which GetVerifiedActiveDocuments then insists on.
+  /// which GetVerifiedActiveDocuments then insists on. What Civil 3D logs meanwhile is its own too: the starting request
+  /// has answered by then, so <paramref name="action"/> puts it on the job's result (<see cref="WithCivilWarnings(object?)"/>)
+  /// and a failure carries it in its message.
   /// </summary>
   internal static async Task<T> RunWithRequestContextAsync<T>(
     string operation,
@@ -519,12 +521,20 @@ public static class PluginRuntime
     CurrentRequestId.Value = requestId;
     CurrentRequestCancellation.Value = cancellationToken;
     CurrentExpectedDrawingIdentity.Value = expectedDrawingIdentity;
+    var previousWarnings = CurrentCivilWarnings.Value;
+    CurrentCivilWarnings.Value = new CivilWarnings();
     try
     {
       return await action();
     }
+    catch (Exception exception) when (exception is not OperationCanceledException && CurrentCivilWarnings.Value is { Events.Count: > 0 })
+    {
+      PluginLog.Error("Dispatch", $"{operation} [{requestId}] failed in the background", exception);
+      throw new JsonRpcDispatchException((exception as JsonRpcDispatchException)?.Code ?? "CIVIL3D.API_ERROR", WithCivilWarnings(exception.Message));
+    }
     finally
     {
+      CurrentCivilWarnings.Value = previousWarnings;
       CurrentRequestOperation.Value = previousOperation;
       CurrentRequestId.Value = previousRequestId;
       CurrentRequestCancellation.Value = previousCancellation;

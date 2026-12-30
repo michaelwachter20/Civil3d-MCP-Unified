@@ -136,7 +136,7 @@ public static class SurfaceEditCommands
           : $"{(found.Count == 0 ? $"No boundary '{which}'" : "Say which boundary")} by name or number: {string.Join("; ", all.Select(one => one.Text))}.");
       }
 
-      var before = found[0].Text;
+      var (before, oldType) = (found[0].Text, found[0].Operation.BoundaryType);
       var outline = string.IsNullOrEmpty(handle) ? ObjectId.Null : IdOf(database, handle);
       var guid = Guid.Empty;
       Refusals(() => guid = SurfaceBoundaries.Change(surface, transaction, found[0], type, place, newName, outline).Guid);
@@ -153,7 +153,7 @@ public static class SurfaceEditCommands
         ["after"] = changed.Text,
         ["boundaries"] = now.Select(one => one.Text).ToList(),
         ["linkedTo"] = changed.LinkedTo.IsNull ? null : changed.LinkedTo.Handle.ToString(),
-        ["note"] = changed.LinkedTo.IsNull && type != null
+        ["note"] = changed.LinkedTo.IsNull && type is { } given && given != oldType
           ? "No outline with this boundary's corners was found, so it is a fixed shape now. Give handle to tie it to an outline." : null,
       };
     });

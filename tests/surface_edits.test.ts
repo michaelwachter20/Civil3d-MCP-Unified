@@ -85,13 +85,17 @@ describe("work Civil 3D only does through its own commands", () => {
     expect(merge).toContain("if (moved != parts.Count || networks.Contains(source))");
     expect(merge.indexOf("if (!picker.Watching) return")).toBeLessThan(merge.indexOf('CommandAsync("_AeccMergePressureNetworks")'));
     const promote = plugin("DataShortcutCommands.cs");
-    expect(promote).toMatch(/CommandAsync\("_AeccPromoteReference", reference, ""\)[\s\S]*FirstOrDefault\(one => !one\.IsReferenceObject/);
+    expect(promote).toMatch(/CommandAsync\("_AeccPromoteReference", reference, ""\)[\s\S]*Where\(one => !one\.IsReferenceObject && \(one\.ObjectId == reference/);
+    // Another alignment's own profile of the same name is never taken for the promoted one, nor renamed.
+    expect(promote).toContain("!ownAlready.Contains(one.ObjectId)");
   });
 
   it("never leaves a hidden window waiting: one without the wanted row is cancelled", () => {
     const picker = plugin("DialogRowPicker.cs");
     expect(picker).toMatch(/_wanted\.Count == 0 \|\| DateTime\.UtcNow - since > FillsWithin\)[\s\S]*PostMessage\(window, CloseMessage/);
     expect(picker).toContain("SetCloak(window, false)");
+    // One the user had open before the command is left alone.
+    expect(picker).toMatch(/if \(IsWindowVisible\(window\) && ClassOf\(window\) == "#32770"\) _answered\.Add\(window\);[\s\S]*SetWindowsHookEx\(CallWindowProcedure/);
   });
 
   it("says an unknown AutoCAD command is unknown", () => {

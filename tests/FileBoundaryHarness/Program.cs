@@ -337,6 +337,7 @@ try
   PaperMathChecks.Run();
   // Swapping a surface's triangle edges (EdgeSwapMathChecks.cs).
   EdgeSwapMathChecks.Run();
+  SuperelevationMathChecks.Run();
   // Sliding or swinging a lot line to an area (LotLineMathChecks.cs).
   LotLineMathChecks.Run();
 // The PI table of an alignment (AlignmentPiChecks.cs).

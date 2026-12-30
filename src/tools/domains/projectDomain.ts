@@ -17,8 +17,8 @@ import type { DomainToolDefinition } from "../domainRuntime.js";
  * DataShortcutManager, with no window: `projectFolder` is a project in the working folder, or a full path, and create
  * makes it if it's new. Create_reference references an object straight from a saved drawing, with no project. Sync
  * runs SynchronizeReferences inside the request, reads the references again and answers status "synchronized", or
- * "not_confirmed" with stillOutOfDate. Promote has no call in Civil 3D, so it answers
- * "manual_step_required" with the Toolspace steps; the AI must pass that on rather than report it as done.
+ * "not_confirmed" with stillOutOfDate. Promote runs Civil 3D's own command and answers "promoted" once the object reads
+ * back as the drawing's own; a corridor answers "unsupported", since Civil 3D can't promote one.
  */
 
 /** Object types Civil 3D can share as data shortcuts. */
