@@ -1,4 +1,4 @@
-// Live smoke test as a real MCP client: starts build/index.js over stdio (its HTTP bridge on a free port), checks that
+// Live smoke test as a real MCP client: starts build/index.js over stdio (its HTTP bridge off), checks that
 // civil3d_health carries an output schema and readOnlyHint, that civil3d_docs sends progress notifications and a
 // readable report resource link, then calls civil3d_health and civil3d_drawing action=info against Civil 3D.
 //
@@ -19,7 +19,7 @@ const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["./build/index.js"],
   cwd: process.cwd(),
-  env: { ...process.env, MCP_HTTP_ENABLED: "true", MCP_HTTP_HOST: "127.0.0.1", MCP_HTTP_PORT: "0" },
+  env: { ...process.env, MCP_HTTP_ENABLED: "false" },
   stderr: "pipe",
 });
 const client = new Client({ name: "civil3d-live-smoke", version: "1.0.0" });
