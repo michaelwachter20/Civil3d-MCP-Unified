@@ -18,7 +18,20 @@ describe("Civil 3D's event window during an AI change", () => {
   });
 
   it("closes only a window the run opened for a new event", () => {
-    expect(plugin("EventWindow.cs")).toContain("if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window))");
+    expect(plugin("EventWindow.cs")).toContain("if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window) && !IsDocked(window))");
+  });
+
+  it("reads the event page's own list, also when the user has the window docked", () => {
+    const window = plugin("EventWindow.cs");
+    expect(window).toContain("ChildOf(App.MainWindow.Handle, DockedClass, Title)");
+    expect(window).toContain("ChildOf(ChildOf(window, DialogClass, EventsPage), ListClass, null)");
+  });
+
+  it("names what was logged in the message of a call that failed", () => {
+    const runtime = plugin("PluginRuntime.cs");
+    for (const message of ["WithCivilWarnings(ex.Message)", "WithCivilWarnings($\"Civil 3D refused this", "WithCivilWarnings($\"The Civil 3D plugin encountered"]) {
+      expect(runtime).toContain(message);
+    }
   });
 
   it("leaves the drawing's own Show Event Viewer setting alone", () => {

@@ -28,11 +28,14 @@
 
 - **An AutoCAD command that doesn't exist is no longer a success.** `acad_command` now fails with "Unknown command", and says
   when leftover answers were run as commands.
+- **New sample lines count only sections that show something.** `create_sample_lines` counted a section as having points
+  (`sectionsWithPoints`) even where its surface has no data.
 
 **Changed**
 
 - **Civil 3D's event window (Panorama) no longer pops up during an AI change.** The warnings Civil 3D logs come back to the AI
-  as `civil3dWarnings`, for it to tell you, and stay in the Event Viewer. A window you have open or docked stays as it is.
+  as `civil3dWarnings`, for it to tell you, and stay in the Event Viewer; when the change fails, they are in the error
+  message. A window you have open or docked stays as it is, and its new warnings reach the AI too.
 - **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
   when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
   **Search Autodesk's online help** is off.

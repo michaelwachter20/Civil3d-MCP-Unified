@@ -4,11 +4,12 @@
 // Civil 3D opens the window during the change itself (seen live 2026-12-29), so a hook on the main thread hides it (DWM
 // cloak) as it is about to be shown; when the run ends its new rows are read from its list and it is closed the way its X
 // does. Opened without a new event (the AI ran a command for another of its tabs, such as the volumes dashboard), it is
-// shown again. The events stay in Civil 3D's list: View tab, Event Viewer. A window that was open before the run stays open, and one the
-// user has docked isn't a window of its own and is left alone. The drawing's own Show Event Viewer setting would do too, but
+// shown again. The events stay in Civil 3D's list: View tab, Event Viewer. A window that was open before the run stays open. One the
+// user has docked is a part of the main window: its rows are read too, but it is never hidden or closed. The drawing's own Show Event Viewer setting would do too, but
 // changing it changes the drawing, and a save in between would keep it. Never touches the drawing; main thread only.
 using System.Runtime.InteropServices;
 using System.Text;
+using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
 
@@ -19,7 +20,11 @@ internal sealed record CivilEvent(string Type, string Text);
 internal sealed class EventWindow : IDisposable
 {
   private const string Title = "Panorama";       // Civil 3D 2027 English, the release the plugin is tested on
+  private const string EventsPage = "Events";    // its page with the event list
+  private const string DockedClass = "AfxWnd";   // what holds the palette's pages when it is docked
   private const string PaletteClass = "Afx:";    // a floating palette's class starts so; dialogs (#32770) aren't touched
+  private const string DialogClass = "#32770";
+  private const string ListClass = "SysListView32";
   private const uint CloseMessage = 0x0010;      // WM_CLOSE: what a palette's X sends
   private const uint ShowWindowMessage = 0x0018; // WM_SHOWWINDOW: sent just before a window is shown
   private const uint MovingMessage = 0x0046;     // WM_WINDOWPOSCHANGING: also shows a window, with the flag below
@@ -164,7 +169,7 @@ internal sealed class EventWindow : IDisposable
     try
     {
       var window = Find();
-      if (!_wasOpen && !_cloaked.Contains(window)) return false;
+      if (!_wasOpen && !IsWindowVisible(window)) return false;
       var count = CountOf(ListIn(window));
       if (count > _count && count == _lastCount) return false;
       _lastCount = count;
@@ -212,7 +217,7 @@ internal sealed class EventWindow : IDisposable
         }
       }
 
-      if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window)) SendMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
+      if (logged && !_wasOpen && window != IntPtr.Zero && IsWindowVisible(window) && !IsDocked(window)) SendMessage(window, CloseMessage, IntPtr.Zero, IntPtr.Zero);
     }
     catch (Exception exception)
     {
@@ -258,7 +263,9 @@ internal sealed class EventWindow : IDisposable
     return CallNextHookEx(_hook, code, wParam, lParam);
   }
 
-  /// <summary>The event window, shown or not; zero until Civil 3D has made it, and while the user has it docked.</summary>
+  private static bool IsDocked(IntPtr window) => GetAncestor(window, RootWindow) != window;
+
+  /// <summary>The event window, shown or not, floating or docked; zero until Civil 3D has made it.</summary>
   private static IntPtr Find()
   {
     var found = IntPtr.Zero;
@@ -268,16 +275,22 @@ internal sealed class EventWindow : IDisposable
       found = window;
       return false;
     }, IntPtr.Zero);
-    return found;
+    // Docked. Not by the bar around it: that can keep the title after the window has been undocked (seen live 2026-12-30).
+    return found != IntPtr.Zero ? found : ChildOf(App.MainWindow.Handle, DockedClass, Title);
   }
 
-  private static IntPtr ListIn(IntPtr window)
+  /// <summary>The list on the event page: Panorama's other pages (volumes, alignment entities) have lists of their own.</summary>
+  private static IntPtr ListIn(IntPtr window) => ChildOf(ChildOf(window, DialogClass, EventsPage), ListClass, null);
+
+  /// <summary>The first window inside <paramref name="parent"/>, however deep, whose class starts so and, when given, has that title.</summary>
+  private static IntPtr ChildOf(IntPtr parent, string className, string? title)
   {
     var found = IntPtr.Zero;
-    if (window == IntPtr.Zero) return found;
-    EnumChildWindows(window, (child, _) =>
+    if (parent == IntPtr.Zero) return found;
+    EnumChildWindows(parent, (child, _) =>
     {
-      if (TextOf(child, GetClassName) != "SysListView32") return true;
+      if (!TextOf(child, GetClassName).StartsWith(className, StringComparison.Ordinal)) return true;
+      if (title != null && TextOf(child, GetWindowText) != title) return true;
       found = child;
       return false;
     }, IntPtr.Zero);

@@ -208,7 +208,8 @@ the plugin can run in a second Civil 3D next to your working one.
   reverts exactly that change. Reads leave no undo steps. `civil3d_drawing action=undo` takes back only the AI's own
   changes, and refuses when you worked in the drawing after them unless you agree (`force=true`). One exception: undoing a
   change to a surface that was already there closed Civil 3D 2025 or left the change in place (Ctrl+Z does the same), so
-  the AI asks first (`undoSurfaceEdits=true`). Save before letting it edit a surface.
+  the AI asks first (`undoSurfaceEdits=true`). In Civil 3D 2027 it worked each time we tried it, but save before letting
+  the AI edit a surface.
 - **The view follows the work.** After a write the model-space view pans to what changed, zooming out only if it
   doesn't fit. `C3DMCPFOLLOW` or `CIVIL3D_FOLLOW_VIEW=false` turns that off.
 - **It can see what you see.** `civil3d_drawing action=command_line` returns the command line and recent commands;

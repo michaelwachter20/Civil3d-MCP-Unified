@@ -223,7 +223,8 @@ public static class SectionCommands
           try
           {
             var section = CivilObjectUtils.GetRequiredObject<Autodesk.Civil.DatabaseServices.Section>(transaction, sectionId, OpenMode.ForWrite);
-            if (section.SectionPoints.Count > 0) sectionsWithPoints++;
+            // Reading them computes the section; only drawn ones count (one past the surface's end has points that aren't).
+          if (section.SectionPoints.Count > 0 && DrawnSectionPoints(section).Count > 0) sectionsWithPoints++;
           }
           catch (Exception exception)
           {

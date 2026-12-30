@@ -10,7 +10,9 @@
 // kept for getUndoCheck (idea from meococ/765T-Forge, MIT, written fresh, 2026-12-10). Objects it only changed are
 // counted, not checked: the answer says so instead of "ok". A step that changed a surface that was already there is
 // undone only when the caller says so (undoSurfaceEdits): Civil 3D's own undo of one ended Civil 3D 2025 or left the
-// change in place (nezolder/civil3d-mcp-roslyn, MIT, live 2025.2.6; written fresh, 2026-12-29; not yet tried on 2027).
+// change in place (nezolder/civil3d-mcp-roslyn, MIT, live 2025.2.6; written fresh, 2026-12-29). In
+// 2027 it worked each time it was tried (2026-12-30: points, a boundary, a raise, three at once on 20,000 points), so the
+// question stays for the kinds of edit that weren't.
 // The approach follows ctrlxbruce/Autocad-Civil3D-MCP (MIT, Util/UndoTracker.cs); written for this plugin's host gate.
 // Main thread only (document and database events, and the calls from CivilExecution).
 using Autodesk.AutoCAD.ApplicationServices;
@@ -453,7 +455,7 @@ internal static class UndoGuard
     {
       throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
         $"Not undone yet: this would undo a change to a surface that was already there ({string.Join(", ", surfaces)}). Civil 3D's own undo of such a change " +
-        "closed Civil 3D 2025, or left the change in place (Ctrl+Z does the same). Better: put the surface back by hand (remove the operation or edit it added). " +
+        "closed Civil 3D 2025, or left the change in place (Ctrl+Z does the same); in 2027 it has worked each time it was tried. Safest: put the surface back by hand (remove the operation or edit it added). " +
         "To undo anyway, tell the user, let them save first if they want to, and call again with undoSurfaceEdits=true.");
     }
 

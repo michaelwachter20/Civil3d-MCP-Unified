@@ -105,6 +105,15 @@ public static class PluginRuntime
     warnings.More += more;
   }
 
+  /// <summary>An error's message with what Civil 3D logged before the call failed: often the reason for it.</summary>
+  private static string WithCivilWarnings(string message)
+  {
+    if (CurrentCivilWarnings.Value is not { Events.Count: > 0 } warnings) return message;
+    var more = warnings.Events.Count - 3 + warnings.More;
+    return $"{message} Civil 3D logged before this failed (its event window was kept closed, so tell the user): " +
+      string.Join(" | ", warnings.Events.Take(3).Select(one => $"{one.Type}: {one.Text}")) + (more > 0 ? $" (and {more} more)" : string.Empty);
+  }
+
   /// <summary>An object answer with <c>civil3dWarnings</c> when Civil 3D logged any; every other answer as it is.</summary>
   private static object? WithCivilWarnings(object? result)
   {
@@ -317,7 +326,7 @@ public static class PluginRuntime
       // show up in diagnostics without looking like runtime faults.
       (ended, endCode) = ("error", ex.Code);
       PluginLog.Info("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] dispatch error {ex.Code} durationMs={timer.ElapsedMilliseconds}: {ex.Message}");
-      return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(ex.Code), ex.Code, ex.Message);
+      return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(ex.Code), ex.Code, WithCivilWarnings(ex.Message));
     }
     catch (OperationCanceledException)
     {
@@ -333,7 +342,7 @@ public static class PluginRuntime
       // name"). That is no fault of the plugin's, and asking differently can work.
       if (ThrownByCivil3D(ex))
       {
-        return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode("CIVIL3D.API_ERROR"), "CIVIL3D.API_ERROR", $"Civil 3D refused this: {ex.Message}");
+        return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode("CIVIL3D.API_ERROR"), "CIVIL3D.API_ERROR", WithCivilWarnings($"Civil 3D refused this: {ex.Message}"));
       }
 
       // Loopback-only server: return the cause so callers can act on it; the stack trace is in the log.
@@ -341,7 +350,7 @@ public static class PluginRuntime
         id,
         JsonRpcProtocol.NumericErrorCode("CIVIL3D.INTERNAL_ERROR"),
         "CIVIL3D.INTERNAL_ERROR",
-        $"The Civil 3D plugin encountered an unexpected error ({ex.GetType().Name}: {ex.Message}). Stack trace: {PluginLog.LogFilePath}");
+        WithCivilWarnings($"The Civil 3D plugin encountered an unexpected error ({ex.GetType().Name}: {ex.Message}). Stack trace: {PluginLog.LogFilePath}"));
     }
     finally
     {
