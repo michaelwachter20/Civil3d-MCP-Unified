@@ -575,7 +575,8 @@ public static class DataShortcutCommands
 
         var handles = new List<string>();
         var made = new List<string?>();
-        foreach (ObjectId id in manager.CreateReference(found, database))
+        var ids = manager.CreateReference(found, database).Cast<ObjectId>().ToList();
+        foreach (var id in ids)
         {
           var created = transaction.GetObject(id, OpenMode.ForWrite);
           handles.Add(CivilObjectUtils.GetHandle(created));
@@ -594,7 +595,7 @@ public static class DataShortcutCommands
           ["layer"] = layer,
           ["handles"] = handles,
           ["created"] = made,
-          ["warning"] = OtherName(shortcutName, made),
+          ["warning"] = OtherName(shortcutName, made) ?? SameName(database, transaction, ids),
           ["status"] = "referenced",
         };
       }
@@ -746,8 +747,8 @@ public static class DataShortcutCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No {objectType} '{objectName}' is published to project '{Projects().Current}': publish it from its drawing with data_shortcut_create first.");
       }
 
-      var made = Shortcuts.CreateReference(database, sourceFilePath, objectName, types[0]).Cast<ObjectId>()
-        .Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead))).ToList();
+      var ids = Shortcuts.CreateReference(database, sourceFilePath, objectName, types[0]).Cast<ObjectId>().ToList();
+      var made = ids.Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead))).ToList();
       return new Dictionary<string, object?>
       {
         ["status"] = "referenced",
@@ -755,7 +756,7 @@ public static class DataShortcutCommands
         ["objectName"] = objectName,
         ["objectType"] = objectType,
         ["created"] = made,
-        ["warning"] = OtherName(objectName, made),
+        ["warning"] = OtherName(objectName, made) ?? SameName(database, transaction, ids),
       };
     });
   }
@@ -766,6 +767,31 @@ public static class DataShortcutCommands
     made.Count == 0 || made.Any(name => string.Equals(name?.Trim(), asked.Trim(), StringComparison.OrdinalIgnoreCase))
       ? null
       : $"The reference is named '{string.Join("', '", made)}' here, not '{asked}': the drawing already has something by that name. Use the new name from now on.";
+
+  /// <summary>A warning when a new reference has the very name of an object already in the drawing. Civil 3D numbers a
+  /// second alignment but not a second surface (seen live 2026-12-31), and the tools then find the first one of the two.</summary>
+  private static string? SameName(Database database, Transaction transaction, IReadOnlyCollection<ObjectId> made)
+  {
+    static bool IsSurface(ObjectId id) => id.ObjectClass.Name.StartsWith("AeccDbSurface", StringComparison.Ordinal);
+    var space = (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead);
+    foreach (var id in made)
+    {
+      var created = transaction.GetObject(id, OpenMode.ForRead);
+      var name = CivilObjectUtils.GetName(created);
+      if (string.IsNullOrWhiteSpace(name)) continue;
+      foreach (ObjectId other in space)
+      {
+        // By class first: a drawing can hold a great many points, which needn't be opened.
+        if (made.Contains(other) || !(other.ObjectClass == id.ObjectClass || (IsSurface(other) && IsSurface(id)))) continue;
+        var there = transaction.GetObject(other, OpenMode.ForRead);
+        if (!string.Equals(CivilObjectUtils.GetName(there), name, StringComparison.OrdinalIgnoreCase)) continue;
+        return $"The drawing now has two objects named '{name}': the one that was there (handle {CivilObjectUtils.GetHandle(there)}) and the new reference " +
+          $"(handle {CivilObjectUtils.GetHandle(created)}). A tool given this name uses the first it finds, which may be the wrong one: ask the user to rename the one that was there, or undo this, before using the name.";
+      }
+    }
+
+    return null;
+  }
 
   /// <summary>
   /// Makes a data reference in this drawing its own object, no longer updated from its source. promoteDataShortcut reads

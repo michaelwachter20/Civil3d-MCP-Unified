@@ -138,7 +138,8 @@ too, so install both parts.
 - **`command_line` says a command is active while it waits at a prompt.** It said no.
 - **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
   tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave
-  nothing behind; data references and scripts warn.
+  nothing behind; data references and scripts warn. A data reference also warns when the drawing then has two
+  surfaces of one name, which Civil 3D allows.
 - **Errors from Civil 3D name the call that was refused.**
 - **Requests that end up changing nothing no longer leave a step that undo has to go through** (superelevation without
   curves, an unchanged corridor region, a standards check without a change).
