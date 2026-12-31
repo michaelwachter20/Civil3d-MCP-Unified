@@ -204,6 +204,7 @@ internal static class GradingCreator
     {
       if (inGroup is not { } document || !await ScriptEngine.TryRunUndoAsync(document, "_END")) return;
       inGroup = null;
+      if (wrongSurface == null && notReplaced == null) UndoGuard.MadeOneStep(document);
       if (wrongSurface != null || notReplaced != null) putBack = await ScriptEngine.TryRunUndoAsync(document, "1");
     });
 
@@ -253,21 +254,13 @@ internal static class GradingCreator
   }
 
   /// <summary>How many gradings the drawing has. Civil 3D also keeps a grading object for the plain area inside every closed
-  /// feature line of a site, which has one face outline; a grading along a line has more (seen live 2026-12-31: the count
-  /// said 11 with 5 gradings).</summary>
+  /// feature line of a site, which has no style; a grading made by a person or a command has one (seen live 2026-12-31).</summary>
   internal static int Count(Database database, Transaction transaction)
   {
     return GradingObjects(database, transaction).Count(id => transaction.GetObject(id, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.Grading grading && IsAlongALine(grading));
   }
 
-  private static bool IsAlongALine(Autodesk.Civil.DatabaseServices.Grading grading)
-  {
-    using var parts = new DBObjectCollection();
-    try { grading.Explode(parts); }
-    catch (Autodesk.AutoCAD.Runtime.Exception) { return true; } // can't be looked into: counted, as before
-    foreach (DBObject part in parts) part.Dispose();
-    return parts.Count > 1;
-  }
+  private static bool IsAlongALine(Autodesk.Civil.DatabaseServices.Grading grading) => !grading.StyleId.IsNull;
 
   /// <summary>
   /// listGradings (read only): every grading along a feature line in model space, with its handle, layer and extents

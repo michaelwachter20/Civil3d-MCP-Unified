@@ -107,13 +107,15 @@ public static class CorridorOverrideCommands
       }
 
       var done = new List<Dictionary<string, object?>>();
+      var values = changes.Select(change => Plain(Find(transaction, baseline, change).Parameter.ValueAsObject)).ToList();
+      StartAgain(transaction, baseline, changes);
       foreach (var change in changes)
       {
         var (parameter, regionIndex) = Find(transaction, baseline, change);
         touched.Add(regionIndex);
-        var before = Plain(parameter.ValueAsObject);
-        if (change.Clear) parameter.ClearOverride();
-        else SetValue(parameter, change);
+        var before = values[done.Count];
+        if (!change.Clear) SetValue(parameter, change);
+        else if (parameter.IsOverriden) parameter.ClearOverride();
         if (change.Comment != null && !change.Clear) parameter.Comment = change.Comment;
         done.Add(new Dictionary<string, object?>
         {
@@ -282,6 +284,43 @@ public static class CorridorOverrideCommands
 
     if (added.Count > 0) corridor.Rebuild();
     return added;
+  }
+
+  /// <summary>
+  /// Takes the overrides off every station that is about to change and already has some, and puts the ones that stay back.
+  /// Civil 3D's undo of a changed override (its Ctrl+Z too) leaves the same value on another subassembly of the section, not
+  /// yet drawn, and the next rebuild draws it: the other lane got the width (seen live 2026-12-31). Taken off and made again,
+  /// the undo is right. A station whose shape was moved by hand is left as it is, because that can't be put back from here.
+  /// </summary>
+  private static void StartAgain(Transaction transaction, Baseline baseline, List<Change> changes)
+  {
+    var regions = baseline.BaselineRegions.Cast<BaselineRegion>().ToList();
+    foreach (var (station, index) in changes.Select(change => (change.Station, Find(transaction, baseline, change).Region)).Distinct().ToList())
+    {
+      var has = regions[index].GetOverriddenStations().Where(item => Same(item.Station, station)).ToList();
+      if (has.Count == 0 || has.Any(item => item.IsGeometryOverridden)) continue;
+      List<AppliedSubassembly> Parts() => SectionsAt(baseline, station).Where(found => found.Region == index)
+        .SelectMany(found => found.Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>()).ToList();
+      var stay = Parts().SelectMany((part, place) => part.Parameters.Where(parameter => parameter.IsOverriden)
+        .Select(parameter => (Place: place, parameter.KeyName, Value: parameter.ValueAsObject, parameter.Comment, Name: NameOf(transaction, part), Label: parameter.DisplayName)))
+        .Where(kept => !changes.Any(change => Same(change.Station, station) && string.Equals(change.Subassembly, kept.Name, StringComparison.OrdinalIgnoreCase)
+          && (string.Equals(change.Parameter, kept.KeyName, StringComparison.OrdinalIgnoreCase) || string.Equals(change.Parameter, kept.Label, StringComparison.OrdinalIgnoreCase)))).ToList();
+      foreach (var item in has) regions[index].RemoveOverriddenStation(item.Station);
+      foreach (var kept in stay)
+      {
+        var parameter = Parts()[kept.Place].Parameters.First(item => item.KeyName == kept.KeyName);
+        switch (parameter)
+        {
+          case AppliedSubassemblyParam<double> number: number.Value = (double)kept.Value; break;
+          case AppliedSubassemblyParam<int> whole: whole.Value = (int)kept.Value; break;
+          case AppliedSubassemblyParam<bool> yesNo: yesNo.Value = (bool)kept.Value; break;
+          case AppliedSubassemblyParam<string> text: text.Value = (string)kept.Value; break;
+          default: throw Bad($"Station {station:0.###} also has an override of {kept.KeyName} on '{kept.Name}', of a kind that can't be kept from here. Change this station in the Corridor Section Editor. Nothing was changed.");
+        }
+
+        if (!string.IsNullOrEmpty(kept.Comment)) parameter.Comment = kept.Comment;
+      }
+    }
   }
 
   /// <summary>Whether two regions of the baseline both have a section at a station.</summary>

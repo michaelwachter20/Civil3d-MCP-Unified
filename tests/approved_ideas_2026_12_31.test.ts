@@ -203,10 +203,29 @@ describe("what the first live runs found", () => {
   });
 });
 
+describe("what the first live runs of the ways around limits found", () => {
+  it("lists a grading on a straight line: only the plain area inside a closed line has no style", () => {
+    expect(plugin("GradingCreator.cs")).toContain("=> !grading.StyleId.IsNull;");
+  });
+
+  it("takes a station's overrides off and makes them again, so an undo doesn't move one to the other lane", () => {
+    const source = plugin("CorridorOverrideCommands.cs");
+    expect(source.indexOf("StartAgain(transaction, baseline, changes);")).toBeLessThan(source.indexOf("if (!change.Clear) SetValue(parameter, change);"));
+    expect(source).toMatch(/Any\(item => item\.IsGeometryOverridden\)\) continue;/);
+  });
+
+  it("never casts a DBDictionary's entries: they come out as another type", () => {
+    for (const name of readdirSync(new URL("../Civil3D-MCP-Plugin/", import.meta.url)).filter((file) => file.endsWith(".cs"))) {
+      expect(plugin(name), name).not.toMatch(/Cast<DBDictionaryEntry>/);
+    }
+  });
+});
+
 describe("Civil 3D's own wizards, driven out of sight", () => {
   it("makes an intersection or view frames as one undo step, taken back when it goes wrong", () => {
     const driver = plugin("WizardDriver.cs");
-    expect(driver).toContain('if (failed != null && changed) takenBack = await ScriptEngine.TryRunUndoAsync(document, "1");');
+    expect(driver).toContain('else if (changed) takenBack = await ScriptEngine.TryRunUndoAsync(document, "1");');
+    expect(driver).toMatch(/StillRunningCommands\(\)\.Count > 0\) document\.SendStringToExecute[^;]*;\s*else await CloseGroupAsync\(\);/);
     expect(driver.indexOf("RequireDrawingWriteAsync")).toBeLessThan(driver.indexOf('"_BEGIN"'));
     for (const file of ["IntersectionCreator.cs", "ViewFrameCreator.cs"]) expect(plugin(file)).toContain("WizardCommand.RunAsync(");
   });

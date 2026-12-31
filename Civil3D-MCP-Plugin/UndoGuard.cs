@@ -382,6 +382,25 @@ internal static class UndoGuard
     }
   }
 
+  /// <summary>
+  /// The AI's newest change ran its commands inside an undo group that is closed now, so undoing it takes back exactly that
+  /// change, as for any other. Call it once the group's UNDO End worked and nothing was taken back: in the run itself, or in
+  /// the step after it (GradingCreator). Checked live 2026-12-31: one UNDO took back a grading, the next its empty last step.
+  /// </summary>
+  public static void MadeOneStep(Document document)
+  {
+    try
+    {
+      var state = For(document);
+      if (state.Running is { RanCommands: true } running) running.RanCommands = false;
+      else if (state.Steps.Count > 0 && state.Steps[^1].Method == state.Running?.Method) state.Steps[^1].RanCommands = false;
+    }
+    catch (Exception)
+    {
+      // The guard must never stop a write.
+    }
+  }
+
   /// <summary>The AI run ended: one undo step in Civil 3D whatever happened. <paramref name="succeeded"/> says whether it
   /// ran to the end, <paramref name="keptNothing"/> whether it was a measurement that is never committed; either way
   /// short of a kept change leaves an empty step. 2026-12-04: measurements used to be listed as "failed".</summary>
@@ -423,8 +442,8 @@ internal static class UndoGuard
 
     if (edits == 0)
     {
-      var reason = state.Steps.Count > 0 && state.Steps[^1].RanCommands
-        ? $"the AI's last change ({state.Steps[^1].Method}) ran AutoCAD commands, whose undo effect isn't known"
+      var reason = state.Steps.LastOrDefault(step => step.RanCommands) is { } blocking
+        ? $"the AI's last change ({blocking.Method}) ran AutoCAD commands, whose undo effect isn't known"
         : state.EndedBy != null
           ? $"after the AI's last change came {state.EndedBy}, and undoing past it would undo that too"
           : "there is no change of the AI's in this drawing since Civil 3D started";

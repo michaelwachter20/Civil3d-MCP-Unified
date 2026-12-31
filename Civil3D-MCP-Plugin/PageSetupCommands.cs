@@ -91,8 +91,13 @@ internal static class PageSetupCommands
     var validator = PlotSettingsValidator.Current;
     if (asked.PageSetup is { } wanted)
     {
-      var setups = ((DBDictionary)transaction.GetObject(database.PlotSettingsDictionaryId, OpenMode.ForRead)).Cast<DBDictionaryEntry>()
-        .Select(entry => (PlotSettings)transaction.GetObject(entry.Value, OpenMode.ForRead)).Where(setup => !setup.ModelType).ToList();
+      // A foreach, not Cast: a DBDictionary's entries come out of its plain enumerator as another type (seen live 2026-12-31).
+      var setups = new List<PlotSettings>();
+      foreach (DBDictionaryEntry entry in (DBDictionary)transaction.GetObject(database.PlotSettingsDictionaryId, OpenMode.ForRead))
+      {
+        if (transaction.GetObject(entry.Value, OpenMode.ForRead) is PlotSettings { ModelType: false } setup) setups.Add(setup);
+      }
+
       layout.CopyFrom(setups.FirstOrDefault(setup => string.Equals(setup.PlotSettingsName, wanted, StringComparison.OrdinalIgnoreCase))
         ?? throw LookupUtils.NotFound("Page Setup", wanted, setups.Select(setup => setup.PlotSettingsName)));
     }

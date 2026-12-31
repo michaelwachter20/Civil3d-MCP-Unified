@@ -78,6 +78,7 @@ describe("forum list actions, 2026-12-31", () => {
 
   it("says a command that stopped may have left something, not that it was rolled back", () => {
     expect(outcomeAdvice("failed", "CIVIL3D.COMMAND_FAILED")).toMatch(/stays in the drawing/);
+    expect(outcomeAdvice("failed", "CIVIL3D.COMMAND_FAILED", "It closed its window. Everything it had made was taken back.")).toBeUndefined();
     expect(outcomeAdvice("failed", "CIVIL3D.CONFLICT")).toMatch(/rolled back/);
   });
 

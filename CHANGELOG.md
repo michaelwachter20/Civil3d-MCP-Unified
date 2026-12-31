@@ -196,6 +196,7 @@ too, so install both parts.
   list you click through, zooming to each place.
 - `civil3d_plan_production` `layout_create` and `page_setup_edit` set up layouts by paper name ("ARCH D", "24x36", "A1");
   `section_sheets_create` puts the section views of a sample line group on sheets made from a template's layout.
+- `page_setup_edit` with a named page setup failed every time; it works now.
 - Publishing warns when a layout's plot style file isn't on this PC, and answers which one each page used.
 - Every picture says which window of the drawing it shows. Style lists can say whether a style is used.
 - Volumes for a station range: `civil3d_quantity_takeoff` `surface_volume` and `civil3d_corridor` `compute_volumes` take

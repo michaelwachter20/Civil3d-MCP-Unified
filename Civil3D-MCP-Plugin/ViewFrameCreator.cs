@@ -142,7 +142,6 @@ internal static class ViewFrameCreator
     file.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, null);
     file.CloseInput(true);
     using var reading = file.TransactionManager.StartOpenCloseTransaction();
-    var names = CivilObjectUtils.GetRequiredObject<DBDictionary>(reading, file.LayoutDictionaryId, OpenMode.ForRead).Cast<DBDictionaryEntry>().Select(entry => entry.Key).Where(name => name != "Model").ToList();
-    return names.Find(name => string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase)) ?? throw LookupUtils.NotFound("Layout", wanted, names, $"in {Path.GetFileName(path)}");
+    return PlanSheetCommands.ChooseLayout(file, reading, wanted).LayoutName;
   }
 }

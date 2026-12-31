@@ -337,7 +337,7 @@ internal static class WizardCommand
   /// <summary>
   /// Runs <paramref name="work"/> in command context with the document locked, inside an UNDO group. When it throws and
   /// something was made or erased (<paramref name="work"/> gets the callback that says so), the group is undone, so a
-  /// failure leaves nothing behind. The group is closed in a command context of its own: see GradingCreator.
+  /// failure leaves nothing behind.
   /// </summary>
   public static async Task<Dictionary<string, object?>> RunAsync(Func<Document, CivilDocument, Action, Task<Dictionary<string, object?>>> work)
   {
@@ -346,6 +346,17 @@ internal static class WizardCommand
     JsonRpcDispatchException? failed = null;
     var changed = false;
     var takenBack = false;
+    // In the run itself when the command has ended: a step queued right after it never started, and the group stayed open
+    // for 30 s (seen live 2026-12-31). While a command is still at its prompt, UNDO End would be an answer to it: Esc then,
+    // and the closing in a step of its own.
+    async Task CloseGroupAsync()
+    {
+      if (inGroup is not { } document || !await ScriptEngine.TryRunUndoAsync(document, "_END")) return;
+      inGroup = null;
+      if (failed == null) UndoGuard.MadeOneStep(document);
+      else if (changed) takenBack = await ScriptEngine.TryRunUndoAsync(document, "1");
+    }
+
     var answer = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
@@ -355,26 +366,23 @@ internal static class WizardCommand
         throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", "Undo is turned off in this drawing, so a failure couldn't be taken back. Nothing was changed.");
       inGroup = document;
       var firstNew = document.Database.Handseed.Value;
+      Dictionary<string, object?> made;
       try
       {
-        return await work(document, civilDoc, () => changed = true);
+        made = await work(document, civilDoc, () => changed = true);
       }
       catch (System.Exception exception)
       {
         failed = exception as JsonRpcDispatchException ?? new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", exception.Message);
         changed |= document.Database.Handseed.Value != firstNew;
-        return new Dictionary<string, object?>();
+        made = new Dictionary<string, object?>();
+        CivilExecution.MarkRunKeptNothing();
       }
-      finally
-      {
-        if (ScriptCommands.StillRunningCommands().Count > 0) document.SendStringToExecute("\x03\x03", true, false, false);
-      }
-    }, async () =>
-    {
-      if (inGroup is not { } document || !await ScriptEngine.TryRunUndoAsync(document, "_END")) return;
-      inGroup = null;
-      if (failed != null && changed) takenBack = await ScriptEngine.TryRunUndoAsync(document, "1");
-    });
+
+      if (ScriptCommands.StillRunningCommands().Count > 0) document.SendStringToExecute("\x03\x03", true, false, false);
+      else await CloseGroupAsync();
+      return made;
+    }, CloseGroupAsync, () => inGroup != null);
 
     if (failed != null)
     {

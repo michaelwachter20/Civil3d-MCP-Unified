@@ -179,7 +179,8 @@ public static class CivilExecution
   /// <param name="afterwards">Runs whether the work succeeded or not, in a command context of its own once Civil 3D is idle
   /// again and before any other request: for what can't be done while a command the work ran is still at its prompt
   /// (GradingCreator's UNDO End). A failure in it is logged, so it never hides the work's own result.</param>
-  public static async Task<T> ExecuteInCommandContextAsync<T>(Func<Task<T>> action, Func<Task>? afterwards)
+  /// <param name="needed">Asked when the work has ended: whether <paramref name="afterwards"/> has to run (default yes).</param>
+  public static async Task<T> ExecuteInCommandContextAsync<T>(Func<Task<T>> action, Func<Task>? afterwards, Func<bool>? needed = null)
   {
     return await ExecuteSerializedAsync(async () =>
     {
@@ -197,13 +198,16 @@ public static class CivilExecution
       {
         try
         {
-          await WaitForIdleAsync();
-          await RunInCommandContextAsync(async () =>
+          if (needed?.Invoke() ?? true)
           {
-            MarkRunKeptNothing();
-            await afterwards();
-            return true;
-          });
+            await WaitForIdleAsync();
+            await RunInCommandContextAsync(async () =>
+            {
+              MarkRunKeptNothing();
+              await afterwards();
+              return true;
+            });
+          }
         }
         catch (System.Exception exception)
         {
