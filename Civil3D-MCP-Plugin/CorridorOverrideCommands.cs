@@ -105,6 +105,7 @@ public static class CorridorOverrideCommands
       }
 
       var done = new List<Dictionary<string, object?>>();
+      var neighbours = changes.Select(change => ValuesByRegion(transaction, baseline, change)).ToList();
       foreach (var change in changes)
       {
         var (parameter, regionIndex) = Find(transaction, baseline, change);
@@ -144,6 +145,11 @@ public static class CorridorOverrideCommands
         done[index]["value"] = Plain(parameter.ValueAsObject);
         done[index]["overridden"] = parameter.IsOverriden;
         done[index]["shapeChanged"] = Shape(baseline, change.Station) != shapes[change.Station];
+        // Where two regions with the same assembly meet, Civil 3D keeps one override for both, whichever region's section
+        // it was set on (seen live 2026-12-31).
+        var also = ValuesByRegion(transaction, baseline, change)
+          .Where(now => now.Key != (int)done[index]["regionIndex"]! && neighbours[index].TryGetValue(now.Key, out var was) && !Equals(was, now.Value)).Select(now => now.Key).ToList();
+        if (also.Count > 0) done[index]["alsoChangedInRegions"] = also;
         if (parameter.IsOverriden == change.Clear || (!change.Clear && !Matches(parameter.ValueAsObject, change.Value!)))
         {
           throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
@@ -168,7 +174,8 @@ public static class CorridorOverrideCommands
         ["changed"] = done,
         ["clearedStations"] = cleared,
         ["regions"] = Overridden(baseline),
-        ["note"] = (done.Any(row => row["shapeChanged"] is false) ? "Where shapeChanged is false the section looks as it did before: the value may be the same, or not used there. " : "")
+        ["note"] = (done.Any(row => row.ContainsKey("alsoChangedInRegions")) ? "alsoChangedInRegions: the regions that meet at the station use the same assembly, and Civil 3D keeps one override for both, so both changed. " : "")
+          + (done.Any(row => row["shapeChanged"] is false) ? "Where shapeChanged is false the section looks as it did before: the value may be the same, or not used there. " : "")
           + "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
       };
     });
@@ -245,6 +252,21 @@ public static class CorridorOverrideCommands
       ?? known.FirstOrDefault(item => string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase))
       ?? throw LookupUtils.NotFound("Parameter", change.Parameter, known.Select(item => item.KeyName), $"on subassembly '{named[0].Name}'");
     return (parameter, named[0].Region);
+  }
+
+  /// <summary>What a change's parameter is in each region with a section at its station: value and whether overridden.</summary>
+  private static Dictionary<int, (object? Value, bool Overridden)> ValuesByRegion(Transaction transaction, Baseline baseline, Change change)
+  {
+    var values = new Dictionary<int, (object? Value, bool Overridden)>();
+    foreach (var (region, section) in SectionsAt(baseline, change.Station))
+    {
+      var parameter = section.GetAppliedSubassemblies().Cast<AppliedSubassembly>()
+        .FirstOrDefault(part => string.Equals(NameOf(transaction, part), change.Subassembly, StringComparison.OrdinalIgnoreCase))?.Parameters
+        .FirstOrDefault(item => string.Equals(item.KeyName, change.Parameter, StringComparison.OrdinalIgnoreCase) || string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase));
+      if (parameter != null) values[region] = (Plain(parameter.ValueAsObject), parameter.IsOverriden);
+    }
+
+    return values;
   }
 
   private static string NameOf(Transaction transaction, AppliedSubassembly part) =>

@@ -274,7 +274,10 @@ public static class ScriptCommands
         watch.RestoreDialogSwitches();
         throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"Civil 3D has no command '{commandName}' (Unknown command). " +
           (tokens.Length == 1 ? "Nothing ran." : "AutoCAD may have run the answers after it as commands of their own: check the drawing before going on.") +
-          " Look up the command's name with civil3d_help action=search.");
+          " Look up the command's name with civil3d_help action=search." +
+          // Project Explorer's commands only run under their full name here, not the one Autodesk's help gives (live 2026-12-31).
+          (normalized.StartsWith("AECC", StringComparison.Ordinal) ? string.Empty
+            : $" If the help gives this name, it may be the short one of an Autodesk add-in's command: try 'Aecc{commandName.TrimStart('_', '.', '-', '+')}'."));
       }
 
       // CommandAsync returns once it has used up the answers, even when the command is still waiting at a prompt
