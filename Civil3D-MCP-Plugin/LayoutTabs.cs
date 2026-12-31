@@ -34,6 +34,41 @@ internal static class LayoutTabs
 
     LeaveViewport(document);
     manager.CurrentLayout = layoutName;
+    ShowSheet(document, manager);
+  }
+
+  /// <summary>
+  /// Zooms to the sheet when the tab opened looking nowhere near it. A sheet opened for the first time from code keeps the
+  /// model's view (seen live 2026-12-31: a 12 x 9 sheet shown 126,392 wide, centred on the model's coordinates), so it
+  /// looks empty to the user. A view the user could have left themselves is not touched (<see cref="SheetView.IsLost"/>),
+  /// nor is a sheet that opens inside a viewport. Never throws: the tab has switched, and the view is only looks.
+  /// </summary>
+  private static void ShowSheet(Document document, LayoutManager manager)
+  {
+    try
+    {
+      if (Convert.ToInt32(App.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) != 0 || InViewport()) return;
+      SheetBox sheet, drawn;
+      using (var transaction = document.Database.TransactionManager.StartOpenCloseTransaction())
+      {
+        var layout = (Layout)transaction.GetObject(manager.GetLayoutId(manager.CurrentLayout), OpenMode.ForRead);
+        sheet = new SheetBox(layout.Limits.MinPoint.X, layout.Limits.MinPoint.Y, layout.Limits.MaxPoint.X, layout.Limits.MaxPoint.Y);
+        drawn = new SheetBox(layout.Extents.MinPoint.X, layout.Extents.MinPoint.Y, layout.Extents.MaxPoint.X, layout.Extents.MaxPoint.Y);
+        transaction.Commit();
+      }
+
+      using var view = document.Editor.GetCurrentView();
+      if (!SheetView.IsLost(view.CenterPoint.X, view.CenterPoint.Y, view.Width, view.Height, sheet, drawn)) return;
+      var (width, height) = SheetView.Fit(sheet, view.Width / view.Height);
+      view.CenterPoint = new Autodesk.AutoCAD.Geometry.Point2d((sheet.MinX + sheet.MaxX) / 2, (sheet.MinY + sheet.MaxY) / 2);
+      view.Width = width;
+      view.Height = height;
+      document.Editor.SetCurrentView(view);
+    }
+    catch (System.Exception exception)
+    {
+      PluginLog.Info("Layout", $"couldn't zoom to the sheet after switching to it: {exception.Message}");
+    }
   }
 
   /// <summary>

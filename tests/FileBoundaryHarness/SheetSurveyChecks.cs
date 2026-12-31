@@ -11,6 +11,7 @@ internal static class SheetSurveyChecks
   public static void Run()
   {
     Viewports();
+    SheetViews();
     CommandLines();
     Names();
     Adjustment();
@@ -28,6 +29,21 @@ internal static class SheetSurveyChecks
     var back = offset.ToWorld(paper.X, paper.Y);
     Is(Near(back.X, 1033) && Near(back.Y, 1980), "There and back is the same point.");
     Is(turned.Holds(8, 6) && !turned.Holds(8.1, 4), "The edge is inside, past it isn't.");
+  }
+
+  private static void SheetViews()
+  {
+    var sheet = new SheetBox(0, 0, 12, 9);
+    var empty = new SheetBox(1e20, 1e20, -1e20, -1e20);
+    Is(SheetView.IsLost(35362.84, 25000, 126392, 65000, sheet, empty), "The model's view left on a new sheet (seen live).");
+    Is(SheetView.IsLost(40000, 50000, 100, 50, sheet, empty), "A small view far off the sheet.");
+    Is(!SheetView.IsLost(6, 4.5, 13, 9.5, sheet, empty) && !SheetView.IsLost(3, 2, 2, 1, sheet, empty), "The whole sheet, and zoomed in on it.");
+    Is(!SheetView.IsLost(60, 4.5, 100, 50, sheet, empty), "Zoomed out a few times is the user's own view.");
+    Is(!SheetView.IsLost(45, 4, 5, 5, sheet, new SheetBox(0, 0, 50, 9)), "Looking at notes kept beside the sheet.");
+    Is(!SheetView.IsLost(40000, 50000, 100, 50, empty, empty), "No sheet size: left alone.");
+    var (width, height) = SheetView.Fit(sheet, 2);
+    Is(Near(height, 9.45) && Near(width, 18.9), "A wide view is as high as the sheet plus a margin.");
+    Is(Near(SheetView.Fit(sheet, 1).Width, 12.6), "A square one is as wide.");
   }
 
   private static void CommandLines()

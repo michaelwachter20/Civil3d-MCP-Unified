@@ -1,6 +1,7 @@
 // Guards the actions built from the forum idea list on 2026-12-31: undo history (named history: a name with undo always asks for approval) and selection (civil3d_drawing), editing
 // sheet viewports and layout tabs (civil3d_plan_production), the survey network check and LandXML points (civil3d_survey)
 // and the corridor section at an exact station. What reads must not ask for approval, what writes must. Pure unit test.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { hasApprovalRisk } from "../src/tools/approvalPolicy.js";
 import type { DomainToolDefinition } from "../src/tools/domainRuntime.js";
@@ -44,6 +45,14 @@ describe("forum list actions, 2026-12-31", () => {
     expect(takes(PLAN, "layout_edit", { layoutName: "C-101" })).toBe(false);
     expect(takes(PLAN, "layout_edit", { layoutName: "C-101", position: 1 })).toBe(true);
     expect(takes(PLAN, "sheet_points", { layoutName: "C-101", points: [] })).toBe(false);
+  });
+
+  it("presses Esc for a waiting command only when asked, and names points it skips", () => {
+    const plugin = (file: string) => readFileSync(new URL(`../Civil3D-MCP-Plugin/${file}`, import.meta.url), "utf8");
+    expect(plugin("ScriptCommands.cs")).toContain("if (cancelIfWaiting) document.SendStringToExecute(\"\\x03\\x03\", true, false, false);");
+    expect(plugin("SurveyCommands.cs")).toContain("named.Contains(point.Name.Trim())");
+    // The one place that switches tabs also puts a lost paper view back on the sheet.
+    expect(plugin("LayoutTabs.cs")).toMatch(/manager\.CurrentLayout = layoutName;\s+ShowSheet\(document, manager\);/);
   });
 
   it("keeps the real network adjustment out of reach and the corridor's exact station a read", () => {

@@ -201,11 +201,11 @@ public static class SurfaceEditCommands
         ["notChecked"] = unchecked_ > 0 ? unchecked_ : null,
         ["note"] = nothing.Count + other.Count + shows.Count == 0 && unchecked_ == 0
           ? "Every swap that is on still does what it was made for. Nothing was changed."
-          : "Nothing was changed. place is the number in the surface's list of operations. "
+          : ("Nothing was changed. place is the number in the surface's list of operations. "
             + (nothing.Count > 0 ? "noLongerApply change nothing any more: the points around them have changed, or another swap undoes them. " : string.Empty)
             + (other.Count > 0 ? "swapAnotherEdge flip an edge whose middle isn't where the swap was made: look at each. " : string.Empty)
             + (shows.Count > 0 ? "showInsideHideBoundary show triangles inside a hidden area: edit_boundary position=last puts the hide boundary after them. " : string.Empty)
-            + (unchecked_ > 0 ? "notChecked seem to do nothing, but checking each takes a rebuild and time ran out." : string.Empty),
+            + (unchecked_ > 0 ? "notChecked seem to do nothing, but checking each takes a rebuild and time ran out." : string.Empty)).TrimEnd(),
       };
     });
   }

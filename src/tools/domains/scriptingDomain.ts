@@ -129,7 +129,7 @@ const DialogAnswerSchema = z.object({
   press: z.string().trim().min(1).max(60),
   times: z.number().int().min(1).max(20).optional(),
 }).strict();
-const CommandArgs = z.object({ action: z.literal("command"), command: CommandSchema, dialog: DialogAnswerSchema.optional() });
+const CommandArgs = z.object({ action: z.literal("command"), command: CommandSchema, dialog: DialogAnswerSchema.optional(), cancelIfWaiting: z.boolean().optional() });
 const SkillsListArgs = z.object({ action: z.literal("skills_list"), category: z.string().optional() });
 const SkillsSearchArgs = z.object({ action: z.literal("skills_search"), query: z.string().min(1) });
 const SkillsReadArgs = z.object({ action: z.literal("skills_read"), skillName: z.string().min(1) });
@@ -340,7 +340,11 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
     command: {
       action: "command", inputSchema: CommandArgs, responseSchema: GenericResponseSchema,
       capabilities: ["edit"], requiresActiveDrawing: true, safeForRetry: false, pluginMethods: ["runAcadCommand"],
-      execute: async (args) => await sendCommand("runAcadCommand", { command: args.command, ...(args.dialog ? { dialog: args.dialog } : {}) }),
+      execute: async (args) => await sendCommand("runAcadCommand", {
+        command: args.command,
+        ...(args.dialog ? { dialog: args.dialog } : {}),
+        ...(args.cancelIfWaiting ? { cancelIfWaiting: true } : {}),
+      }),
     },
     skills_list: {
       action: "skills_list", inputSchema: SkillsListArgs, responseSchema: GenericResponseSchema,
@@ -671,11 +675,12 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "it printed; the newest line can be missing). File windows are kept shut, so a command that asks for a file asks on the " +
         "command line instead. Verify results with civil3d_query. When the command is still waiting for input after " +
         "the answers, the answer says completed:false with stillRunning and lastCommandLines: tell the user (they finish it or press " +
-        "Esc) instead of building on it. Prefer civil3d_execute for anything the API can do. " +
+        "Esc) instead of building on it; a command that keeps asking for the next one ends with cancelIfWaiting=true. Prefer civil3d_execute for anything the API can do. " +
         "Protected action (approval flow). Shell, NETLOAD, AutoLISP and similar commands are blocked.",
       inputShape: {
         command: CommandSchema.describe("Command name, or an array of command name followed by prompt responses (strings, numbers, booleans, {x,y,z} points, {handle} objects or {handles} selections)."),
         dialog: DialogAnswerSchema.optional().describe("A dialog the command opens and the button to press in it: {title (exact window title), press (button caption, e.g. OK), times? (1-20, default 1)}."),
+        cancelIfWaiting: z.boolean().optional().describe("Press Esc for the command when the answers run out and it is still asking, instead of leaving it for the user (default false). What it already made stays."),
       },
       supportedActions: ["command"],
       resolveAction: (rawArgs) => ({ action: "command", args: { ...rawArgs, action: "command" } }),

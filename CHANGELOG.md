@@ -22,10 +22,17 @@ install both parts.
 - **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
   lists and which steps are the AI's; `select` leaves objects selected for you.
 
+**Fixed**
+
+- **A sheet opened by the AI for the first time no longer looks empty.** AutoCAD kept the model's view for it, so the
+  sheet was a speck far off the screen. It is now zoomed to the sheet; a view you left yourself isn't touched.
+
 **Better**
 
 - **AutoCAD commands say how they went.** `acad_command` answers which commands ended, were cancelled or failed, and what
-  they printed. File windows stay shut while it runs.
+  they printed. File windows stay shut while it runs. With `cancelIfWaiting=true` a command that is still asking when the
+  answers run out gets an Esc, instead of holding up Civil 3D until you press it.
+- **`command_line` says a command is active while it waits at a prompt.** It said no.
 - **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
   tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave
   nothing behind; data references and scripts warn.

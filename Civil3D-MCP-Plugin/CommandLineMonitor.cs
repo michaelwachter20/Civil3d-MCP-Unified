@@ -160,11 +160,14 @@ internal static class CommandLineMonitor
       note = $"Civil 3D is waiting for someone to answer {dialog}.";
     }
 
+    // CMDACTIVE reads 0 here while a command waits at a prompt (live 2026-12-31: CIRCLE, AeccCreateGrading), so a command
+    // the events say is running counts too.
+    var activeCommands = string.IsNullOrWhiteSpace(cmdNames) ? ActiveCommandNames() : cmdNames;
     return new Dictionary<string, object?>
     {
       ["lines"] = lines,
-      ["commandActive"] = commandActive,
-      ["activeCommands"] = string.IsNullOrWhiteSpace(cmdNames) ? ActiveCommandNames() : cmdNames,
+      ["commandActive"] = commandActive == false && !string.IsNullOrWhiteSpace(activeCommands) ? true : commandActive,
+      ["activeCommands"] = activeCommands,
       ["recentCommands"] = RecentCommands(20).Select(e => new Dictionary<string, object?>
       {
         ["utc"] = e.Utc.ToString("HH:mm:ss"),

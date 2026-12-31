@@ -757,11 +757,16 @@ public static class SurveyCommands
     object? Work(dynamic project, dynamic network)
     {
       var taken = SurveyCom.Numbers((object?)project.GetPointNumbers()).ToHashSet();
-      var clash = points.Where(point => point.Number is { } number && taken.Contains(number)).ToList();
+      // A point whose name isn't a number gets a new number, so its name is what says it is already there: without this,
+      // a second import added it again (live 2026-12-31). Names are read only when the file has such points.
+      var named = points.Any(point => point.Number == null)
+        ? taken.Select(number => (string?)project.GetPointByNumber(number).Name).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        : new HashSet<string>();
+      var clash = points.Where(point => point.Number is { } number ? taken.Contains(number) : named.Contains(point.Name.Trim())).ToList();
       if (clash.Count > 0 && ifExists == "refuse")
       {
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-          $"{clash.Count} of the file's {points.Count} point numbers are already in '{databaseName}' ({string.Join(", ", clash.Take(10).Select(point => point.Number))}{(clash.Count > 10 ? ", ..." : string.Empty)}). Nothing was added. Give ifNumberExists=skip to add only the others.");
+          $"{clash.Count} of the file's {points.Count} points are already in '{databaseName}' ({string.Join(", ", clash.Take(10).Select(point => point.Name))}{(clash.Count > 10 ? ", ..." : string.Empty)}). Nothing was added. Give ifNumberExists=skip to add only the others.");
       }
 
       var units = (Units)Units.Of(project);
@@ -786,7 +791,7 @@ public static class SurveyCommands
         ["databaseName"] = databaseName,
         ["networkName"] = networkName,
         ["count"] = adding.Count,
-        ["skipped"] = clash.Count > 0 ? clash.Select(point => point.Number).ToList() : null,
+        ["skipped"] = clash.Count > 0 ? clash.Select(point => point.Name).ToList() : null,
         ["control"] = control,
         ["fileUnit"] = unit,
         ["databaseUnit"] = Named(DistanceUnits, (int)project.GetProjectSettings().DistanceUnit),

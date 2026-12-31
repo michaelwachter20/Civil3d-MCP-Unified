@@ -168,6 +168,8 @@ public static class ScriptCommands
   /// {handle} for an object prompt and {handles:[...]} for a "Select objects" prompt; see <see cref="ResolveObjectTokens"/>),
   /// and optionally <c>dialog</c> {title, press, times?}: a dialog the command opens and the button the plugin presses in
   /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
+  /// <c>cancelIfWaiting</c> (bool, default false) presses Esc for the command when the answers run out and it still waits
+  /// (see <see cref="CancelLeftWaitingAsync"/>).
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
   /// drawing. The answer has <c>completed</c>, <c>commands</c> (each command that ran, and whether it ended, was cancelled
   /// or failed) and <c>commandLines</c> (what was printed); when the command is still waiting for input after the answers,
@@ -183,6 +185,7 @@ public static class ScriptCommands
     AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
     var tokens = ParseCommandTokens(parameters);
     var dialog = ParseDialog(parameters?["dialog"]);
+    var cancelIfWaiting = PluginRuntime.GetOptionalBool(parameters, "cancelIfWaiting") ?? false;
     var commandName = tokens[0] as string ?? string.Empty;
     var normalized = commandName.TrimStart('_', '.', '-', '+').ToUpperInvariant();
 
@@ -211,7 +214,7 @@ public static class ScriptCommands
       await FileWriteGate.RequireAsync(fileCommand, tokens);
     }
 
-    return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
+    var result = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       // Again once it starts: the user may have lowered the level while it waited (for a window, or in the queue).
       AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
@@ -298,7 +301,10 @@ public static class ScriptCommands
           "command-line lines; they can lag one prompt behind (civil3d_drawing action=command_line shows the current one). " +
           "acad_command can't answer a command that is already running. Tell the user it is waiting: they finish it in Civil 3D " +
           "(for example a pick only they can make) or press Esc; then, if needed, run it again with every answer, ending with \"\" " +
-          "for Enter. Until it ends, other requests wait (CIVIL3D.HOST_BUSY) and C# runs would cancel it.";
+          "for Enter (cancelIfWaiting=true presses Esc for you when the answers run out). Until it ends, other requests wait " +
+          "(CIVIL3D.HOST_BUSY).";
+        // Queued here, on the main thread with the command's own drawing in front, so Esc can't reach another drawing.
+        if (cancelIfWaiting) document.SendStringToExecute("\x03\x03", true, false, false);
       }
       if (unknown.Count > 0) answer["unknownCommands"] = unknown.Distinct().ToList(); // answers left over and run as commands
       if (watch.Changed() is { } changedVariables) answer["systemVariablesChanged"] = changedVariables;
@@ -318,6 +324,42 @@ public static class ScriptCommands
 
       return answer;
     });
+
+    if (cancelIfWaiting && result.ContainsKey("stillRunning")) await CancelLeftWaitingAsync(result);
+    return result;
+  }
+
+  /// <summary>
+  /// After the Esc that <c>cancelIfWaiting</c> queued: waits up to 3 s for the command to end and says so in
+  /// <paramref name="answer"/> (<c>cancelledWhileWaiting</c>, and stillRunning goes), or leaves the answer as it was,
+  /// with a note, when it is still there. A command that repeats its first prompt (Create Grading asks "Select the
+  /// feature:" again) only ends this way, and one left at a prompt holds up every later request (live, 2026-12-31).
+  /// </summary>
+  private static async Task CancelLeftWaitingAsync(Dictionary<string, object?> answer)
+  {
+    var waiting = (List<string>)answer["stillRunning"]!;
+    for (var tries = 0; tries < 15; tries++)
+    {
+      await Task.Delay(200);
+      List<string> left;
+      try
+      {
+        left = await CivilExecution.OnMainThreadAsync(StillRunningCommands, TimeSpan.FromSeconds(3));
+      }
+      catch (TimeoutException)
+      {
+        break;
+      }
+
+      if (waiting.Any(left.Contains)) continue;
+      answer.Remove("stillRunning");
+      answer["cancelledWhileWaiting"] = waiting;
+      answer["note"] = $"The answers ran out while {string.Join(", ", waiting)} was still asking (lastCommandLines), so Esc was pressed for it, as " +
+        "cancelIfWaiting asks. What it had already made stays; what it was still asking about was not done. Verify with civil3d_query.";
+      return;
+    }
+
+    answer["note"] = $"Esc was pressed for {string.Join(", ", waiting)} (cancelIfWaiting), but it hasn't ended. Ask the user to press Esc in Civil 3D.";
   }
 
   /// <summary>How many of the newest command-line lines are compared before and after a command.</summary>
