@@ -171,7 +171,8 @@ if ($claudeSettings -and (Test-Path -LiteralPath $serverSource)) {
 }
 
 Write-Host ''
-Write-Host 'Start (or restart) Civil 3D 2027 and look for the Civil 3D MCP ribbon tab.'
-Write-Host 'The AI connection is OFF until you turn it on there (or with C3DMCPSTART).'
+Write-Host 'Start (or restart) Civil 3D 2027 and look for two ribbon tabs: Civil 3D MCP (the AI) and'
+Write-Host 'Civil 3D Extras (tools that need no AI). Both come with this one plugin.'
+Write-Host 'The AI connection is OFF until you click AI Connection on the Civil 3D MCP tab (or with C3DMCPSTART).'
 Write-Host 'If Civil 3D asks whether to load the plugin, choose Always Load.'
 Write-Host 'To remove it: Uninstall-Civil3DPlugin.cmd, or Windows Settings > Apps > Installed apps.'

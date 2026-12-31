@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Autodesk application bundle for Civil 3D 2027 (R26.0), installed to %APPDATA%\Autodesk\ApplicationPlugins.
-     The plugin loads at startup to add the "Civil 3D MCP" ribbon tab; the AI connection stays OFF until the
-     user turns it on there (or with C3DMCPSTART). {{VERSION}} is filled in by package:release. -->
+     The plugin loads at startup to add the "Civil 3D MCP" and "Civil 3D Extras" ribbon tabs; the AI connection stays OFF
+     until the user turns it on (or with C3DMCPSTART). {{VERSION}} is filled in by package:release. -->
 <ApplicationPackage
   SchemaVersion="1.0"
   AutodeskProduct="AutoCAD"

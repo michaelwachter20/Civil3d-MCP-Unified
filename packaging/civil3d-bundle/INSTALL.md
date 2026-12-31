@@ -21,8 +21,12 @@ Requires **Autodesk Civil 3D 2027** on Windows. Everything below runs locally on
 3. Double-click **`Install-Civil3DPlugin.cmd`**. It copies the plugin to
    `%APPDATA%\Autodesk\ApplicationPlugins\Civil3DMcpPlugin.bundle` and adds "Civil 3D MCP plugin" to
    **Windows Settings → Apps → Installed apps**. No admin rights are needed; it only affects your Windows user.
-4. Start Civil 3D 2027. A **Civil 3D MCP** tab appears on the ribbon; no `NETLOAD` needed. If Civil 3D asks
-   whether to load the plugin, choose **Always Load**.
+4. Start Civil 3D 2027. Two tabs appear on the ribbon, **Civil 3D MCP** and **Civil 3D Extras**; no
+   `NETLOAD` needed. If Civil 3D asks whether to load the plugin, choose **Always Load**.
+
+**Civil 3D Extras** comes in the same plugin, so there is nothing more to install. Its tools work without an AI app and with the
+AI connection off: overlapping labels, objects in section and profile views, surface boundaries and attached dimensions.
+**What's in Here** on that tab (`C3DEXTRAS`) lists them.
 
 ## Turning the AI connection on and off (per Civil 3D session)
 

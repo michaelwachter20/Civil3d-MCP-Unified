@@ -67,8 +67,9 @@ folder (for example `Documents\civil3d-mcp`). Its `INSTALL.md` has the same step
 
 1. **Install the Civil 3D plugin.** Close Civil 3D, then double-click `Install-Civil3DPlugin.cmd`. It installs the
    plugin as an Autodesk bundle in `%APPDATA%\Autodesk\ApplicationPlugins` (no admin rights, no `NETLOAD`) and adds
-   it to **Windows Settings → Apps**. Start Civil 3D: a **Civil 3D MCP** ribbon tab appears. If Civil 3D asks
-   whether to load it, choose **Always Load**.
+   it to **Windows Settings → Apps**. Start Civil 3D: two ribbon tabs appear, **Civil 3D MCP** and
+   [**Civil 3D Extras**](#the-civil-3d-extras-tab), both from this one plugin. If Civil 3D asks whether to load it, choose
+   **Always Load**.
 2. **Connect your AI app** (pick one):
    - **Claude Desktop:** the installer offers to add the tools for you (needs Node.js 22.15 or newer). Or, with no
      Node.js needed, install `civil3d-mcp-<version>.mcpb` from **Settings → Extensions → Advanced settings →
