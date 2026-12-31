@@ -45,9 +45,9 @@ internal static class LayoutTabs
   /// </summary>
   /// <param name="document">The drawing whose tab is open.</param>
   /// <param name="manager">Its layouts.</param>
-  /// <param name="always">Fit it whatever the view shows: for a sheet just made from a template, which keeps the zoom the
-  /// template was saved with.</param>
-  internal static void ShowSheet(Document document, LayoutManager manager, bool always = false)
+  /// <param name="fit">The sheet's size when the caller knows it: then it is fitted whatever the view shows. For a sheet
+  /// just made from a template, which keeps the zoom the template was saved with and says it is 12 x 9 (Layout.Limits).</param>
+  internal static void ShowSheet(Document document, LayoutManager manager, SheetBox? fit = null)
   {
     try
     {
@@ -61,9 +61,10 @@ internal static class LayoutTabs
         transaction.Commit();
       }
 
+      if (fit is { HasSize: true } known) sheet = known;
       if (!sheet.HasSize) return;
       using var view = document.Editor.GetCurrentView();
-      if (!always && !SheetView.IsLost(view.CenterPoint.X, view.CenterPoint.Y, view.Width, view.Height, sheet, drawn)) return;
+      if (fit == null && !SheetView.IsLost(view.CenterPoint.X, view.CenterPoint.Y, view.Width, view.Height, sheet, drawn)) return;
       var (width, height) = SheetView.Fit(sheet, view.Width / view.Height);
       view.CenterPoint = new Autodesk.AutoCAD.Geometry.Point2d((sheet.MinX + sheet.MaxX) / 2, (sheet.MinY + sheet.MaxY) / 2);
       view.Width = width;

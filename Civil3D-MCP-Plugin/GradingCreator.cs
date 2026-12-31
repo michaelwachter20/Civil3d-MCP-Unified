@@ -1,12 +1,13 @@
 // GradingCreator.cs - makes a grading along a feature line, for civil3d_grading action=create (JSON-RPC createGrading).
 // The API has no way to make one, so this runs Civil 3D's own Create Grading command with every answer given. Worked out
 // live on 2027 (2026-12-31):
-//   - the command only accepts a feature after the Grading Creation Tools toolbar has been opened in the session, and it
-//     grades with the criteria that were in the drawing's command settings when the toolbar opened. So the criteria is set,
-//     the toolbar opened out of sight and closed (WindowHider), and the setting put back;
+//   - the command only accepts a feature while the Grading Creation Tools toolbar is open (closed just before, the command
+//     ends at once), and it grades with the criteria that were in the drawing's command settings when the toolbar opened.
+//     So the criteria is set, the toolbar opened out of sight (WindowHider) and closed after the grading, and the setting
+//     put back;
 //   - the feature line can be handed over as the object, so nothing has to be on screen and nothing else can be picked;
 //   - after a grading it asks for the next feature until Esc, which CommandAsync reports as eUserBreak: that is the
-//     normal end here, and the grading stays;
+//     normal end here, and the grading stays. CMDNAMES still names the command until the next one (here UNDO _END);
 //   - a side that already has a grading asks for a start point instead, and nothing is made;
 //   - grading to a surface needs the toolbar's "Set the target surface" button, which only a person can press.
 // Runs in one command context inside an UNDO group, through CivilExecution's host gate. What was made is read back.
@@ -102,12 +103,9 @@ internal static class GradingCreator
       try
       {
         using var presser = DialogButtonPresser.Start(GroupWindow, "OK", 1);
-        using (var toolbar = new WindowHider(Toolbar))
-        {
-          Change(database, () => (settings.GradingCriteriaSet.Value, settings.Criteria.Value) = criteria);
-          await document.Editor.CommandAsync("AeccGradingTools");
-          toolbar.CloseOpened();
-        }
+        using var toolbar = new WindowHider(Toolbar);
+        Change(database, () => (settings.GradingCriteriaSet.Value, settings.Criteria.Value) = criteria);
+        await document.Editor.CommandAsync("AeccGradingTools");
 
         var toUcs = document.Editor.CurrentUserCoordinateSystem.Inverse();
         var answers = new List<object> { "AeccCreateGrading", lineId, sidePoint.TransformBy(toUcs), "_Yes" };
@@ -121,6 +119,10 @@ internal static class GradingCreator
         {
           // The Esc that ends the command arrives here too; what was made says whether it worked.
           if (exception.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak) stopped = exception.Message;
+        }
+        finally
+        {
+          toolbar.CloseOpened();
         }
 
         newGroups = presser.Pressed;

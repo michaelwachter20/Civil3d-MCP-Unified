@@ -33,6 +33,7 @@ install both parts.
 **Fixed**
 
 - **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
+- **Undoing an AI change that brought in blocks or a sheet** was reported as not taking everything back when it had.
 - **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
   drawing, and the answer now says so.
 - **A sheet opened by the AI for the first time no longer looks empty.** AutoCAD kept the model's view for it, so the

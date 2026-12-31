@@ -33,8 +33,9 @@ public static class PlanSheetCommands
   /// <summary>A viewport of the template's layout; sizes in sheet units.</summary>
   private sealed record Window(ObjectId Id, WindowKind Kind, int Place, double X, double Y, double Width, double Height, double Scale);
 
-  /// <summary>The chosen layout of the template: its viewports by kind, top first, and whether their kinds were guessed.</summary>
-  private sealed record SheetTemplate(ObjectId LayoutId, string Name, List<Window> Plans, List<Window> Profiles, bool Guessed, PlotPaperUnit Paper);
+  /// <summary>The chosen layout of the template: its viewports by kind, top first, whether their kinds were guessed, and
+  /// the sheet's size (Layout.Limits of the copy stays 12 x 9).</summary>
+  private sealed record SheetTemplate(ObjectId LayoutId, string Name, List<Window> Plans, List<Window> Profiles, bool Guessed, PlotPaperUnit Paper, SheetBox Size);
 
   /// <summary>
   /// createPlanProfileSheet (changes the drawing, one undo step; nothing with <c>dryRun</c>): sheets for
@@ -244,7 +245,7 @@ public static class PlanSheetCommands
         }
 
         if (planViews.Count > 0) TurnNorth(copies.Values, planViews);
-        LayoutTabs.ShowSheet(document, LayoutManager.Current, always: true);
+        LayoutTabs.ShowSheet(document, LayoutManager.Current, template.Size);
       });
 
       return new Dictionary<string, object?> { ["layoutName"] = names[index], ["windows"] = said };
@@ -419,7 +420,8 @@ public static class PlanSheetCommands
     var profiles = windows.Where(window => window.Kind == WindowKind.Profile).ToList();
     if (plans.Count > 0 && profiles.Count > 0 && plans.Count != profiles.Count)
       throw Invalid($"Layout '{chosen.LayoutName}' has {plans.Count} plan and {profiles.Count} profile windows; there must be as many of one as of the other, or only one kind.");
-    return new SheetTemplate(chosen.ObjectId, chosen.LayoutName, plans, profiles, guessed, chosen.PlotPaperUnits);
+    return new SheetTemplate(chosen.ObjectId, chosen.LayoutName, plans, profiles, guessed, chosen.PlotPaperUnits,
+      new SheetBox(chosen.Limits.MinPoint.X, chosen.Limits.MinPoint.Y, chosen.Limits.MaxPoint.X, chosen.Limits.MaxPoint.Y));
   }
 
   /// <summary>The road between two stations as a window sees it, from 61 points along it.</summary>

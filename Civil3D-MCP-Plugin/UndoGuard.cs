@@ -229,10 +229,14 @@ internal static class UndoGuard
       if (state.Running is not { } step || changed == null) return;
       var id = changed.ObjectId;
       if (id.IsNull) return;
+      // The parts of a block or an attribute list go with their owner and are never marked erased themselves, and the
+      // font list only grows: an undo that took everything back was said not to have (seen live 2026-12-31).
+      if (changed is BlockBegin or BlockEnd or SequenceEnd || id.ObjectClass.Name == "AcDbFontTableRecord") return;
       if (!erased) step.Created.Add(id);
       if (erased)
       {
-        if (step.Added.Remove(id)) return;
+        // Created too: Civil 3D can report one object erased twice.
+        if (step.Added.Remove(id) || step.Created.Contains(id)) return;
         if (step.Erased.Count < TrackedPerStep) step.Erased.Add(id);
       }
       else if (step.Added.Count < TrackedPerStep)

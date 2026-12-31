@@ -1,5 +1,5 @@
 // WindowHider.cs - keeps one modeless Civil 3D window out of sight while the plugin needs it open for a moment, then closes
-// it (GradingCreator: Create Grading only works after the Grading Creation Tools toolbar has been opened). It hides the
+// it (GradingCreator: Create Grading only works while the Grading Creation Tools toolbar is open). It hides the
 // window as it is about to be shown, the way DialogButtonPresser does (DWM cloak: it works as usual but isn't drawn), and
 // only touches windows of exactly that title that appear while it watches: one the user already has open is left alone
 // (see IsOpen). Main thread only; never touches the drawing.

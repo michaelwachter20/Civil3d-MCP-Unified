@@ -67,6 +67,12 @@ describe("forum list actions, 2026-12-31", () => {
     expect(plugin).not.toMatch(/SaveAs|QSAVE|File\.(Write|Copy|Create)/);
   });
 
+  it("keeps the grading toolbar open until the grading is made", () => {
+    // Closed just before, Create Grading ends at once and its answers run as commands (seen live 2026-12-31).
+    const plugin = readFileSync(new URL("../Civil3D-MCP-Plugin/GradingCreator.cs", import.meta.url), "utf8");
+    expect(plugin.indexOf("toolbar.CloseOpened()")).toBeGreaterThan(plugin.indexOf("CommandAsync(answers.ToArray())"));
+  });
+
   it("says a command that stopped may have left something, not that it was rolled back", () => {
     expect(outcomeAdvice("failed", "CIVIL3D.COMMAND_FAILED")).toMatch(/stays in the drawing/);
     expect(outcomeAdvice("failed", "CIVIL3D.CONFLICT")).toMatch(/rolled back/);
