@@ -1,65 +1,12 @@
 # Changelog
 
-## Unreleased
+## v3.5.0 — 2026-12-31
 
-Things Civil 3D gives no direct way to do, worked on from our own list of ideas for Autodesk. The plugin changed too, so
-install both parts.
-
-**Added**
-
-- **Which edge swaps no longer do anything.** `civil3d_surface` `check_edge_swaps` tries a surface with and without its
-  stored edge swaps (taken back afterwards) and lists the ones that changed nothing.
-- **A corridor section at any station.** `civil3d_corridor` `section_at` with `exactStation=true` works the section out at
-  that very station in a trial rebuild that is taken back, so the corridor doesn't gain a station.
-- **Sheet viewports and layout tabs can be changed.** `civil3d_plan_production` `sheet_view_edit` turns a viewport on or
-  off, aims it at a point, twists, scales, moves, resizes or locks it and freezes layers in it only; `layout_edit` renames
-  or moves a tab; `sheet_points` converts points between the drawing and the sheet.
-- **A survey network check.** `civil3d_survey` `network_check` works out a horizontal least-squares adjustment: how far
-  each point would move, how good it is, and which measurements miss most. It changes nothing and doesn't replace Civil
-  3D's own Network Adjustment, which only a person can run.
-- **Points from a LandXML file into a survey database.** `civil3d_survey` `landxml_points`, with a `dryRun`. Setups,
-  observations and figures still need Import Survey Data in the Survey tab.
-- **Sheets along a road.** `civil3d_plan_production` `plan_profile_sheet_create` copies a layout from your own template or
-  one of Civil 3D's for every stretch of an alignment, turns the plan level along the road and the north arrow with it,
-  adds a profile view of the same stations, and draws match lines that name the next sheet. Plan and profile, plan only,
-  profile only, or two on a sheet. `dryRun` lists the sheets first. It never saves and writes no file. The sheets are
-  ordinary layouts, not Civil 3D view frames, and the title blocks' fields are yours to fill in.
-- **Gradings along a feature line.** `civil3d_grading` `create` grades one side of a feature line to a distance, an
-  elevation, a height above or below it, or a surface, with Civil 3D's own Create Grading, and answers the elevations it
-  ends on. The line must be in a site. A grading that ends on another surface than the one asked for is taken back: with
-  several surfaces you may have to set the target surface once in the Grading Creation Tools.
-- **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
-  lists and which steps are the AI's; `select` leaves objects selected for you.
-
-**Fixed**
-
-- **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
-- **Undoing an AI change that brought in blocks or a sheet** was reported as not taking everything back when it had.
-- **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
-  drawing, and the answer now says so.
-- **A sheet opened by the AI for the first time no longer looks empty.** AutoCAD kept the model's view for it, so the
-  sheet was a speck far off the screen. It is now zoomed to the sheet; a view you left yourself isn't touched.
-
-**Better**
-
-- **AutoCAD commands say how they went.** `acad_command` answers which commands ended, were cancelled or failed, and what
-  they printed. File windows stay shut while it runs. With `cancelIfWaiting=true` a command that is still asking when the
-  answers run out gets an Esc, instead of holding up Civil 3D until you press it.
-- **`command_line` says a command is active while it waits at a prompt.** It said no.
-- **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
-  tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave
-  nothing behind; data references and scripts warn.
-- **Errors from Civil 3D name the call that was refused.**
-- **Requests that end up changing nothing no longer leave a step that undo has to go through** (superelevation without
-  curves, an unchanged corridor region, a standards check without a change).
-- **A corridor rebuild says how long the last one took**, since Civil 3D gives no progress.
-- **Survey answers say that the data is on disk**, where Undo doesn't reach, and that GPS vectors can't be read.
-
-## v3.5.0 — 2026-12-30
-
-Fixes and additions from a second look at ten other Civil 3D servers, and things Civil 3D itself can't do or only does by
-hand. New actions: `civil3d_pipe` `add_to_profile_view` and `export_storm_sewers`, `civil3d_profile` `edit_pvis`,
-`civil3d_corridor` `region_edit`, `civil3d_surface` `swap_edges`, `edit_boundary` and `update_boundaries`,
+Fixes and additions from a second look at ten other Civil 3D servers and from our own list of ideas for Autodesk: things
+Civil 3D itself can't do or only does by hand. New actions: `civil3d_plan_production` `plan_profile_sheet_create`,
+`sheet_view_edit`, `layout_edit` and `sheet_points`, `civil3d_grading` `create`, `civil3d_survey` `network_check` and
+`landxml_points`, `civil3d_drawing` `history` and `select`, `civil3d_pipe` `add_to_profile_view` and
+`export_storm_sewers`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`, `civil3d_surface` `swap_edges`, `check_edge_swaps`, `edit_boundary` and `update_boundaries`,
 `civil3d_superelevation` `calculate`; working for the first time: `civil3d_parcel` `lot_line_adjust`, `civil3d_pipe`
 `validate_pressure_network` and `connect_pressure_networks`, `civil3d_project` `data_shortcut_promote`. The plugin changed
 too, so install both parts.
@@ -169,6 +116,12 @@ too, so install both parts.
 - **Superelevation `set_station` gives a station to its own curve.** One ahead of a second curve went to the curve before it,
   so `design_check` couldn't match them. `design_check` no longer fails lengths taken from AASHTO's own tables, which are
   rounded to the whole foot or metre.
+- **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
+- **Undoing an AI change that brought in blocks or a sheet** was reported as not taking everything back when it had.
+- **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
+  drawing, and the answer now says so.
+- **A sheet opened by the AI for the first time no longer looks empty.** AutoCAD kept the model's view for it, so the
+  sheet was a speck far off the screen. It is now zoomed to the sheet; a view you left yourself isn't touched.
 
 **Changed**
 
@@ -179,6 +132,18 @@ too, so install both parts.
 - **Help searches ask Autodesk's online help first.** `civil3d_help` `search` uses the help installed on the computer only
   when the online help can't answer, and says why. `search_installed` stays on the computer; so does everything when
   **Search Autodesk's online help** is off.
+- **AutoCAD commands say how they went.** `acad_command` answers which commands ended, were cancelled or failed, and what
+  they printed. File windows stay shut while it runs. With `cancelIfWaiting=true` a command that is still asking when the
+  answers run out gets an Esc, instead of holding up Civil 3D until you press it.
+- **`command_line` says a command is active while it waits at a prompt.** It said no.
+- **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
+  tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave
+  nothing behind; data references and scripts warn.
+- **Errors from Civil 3D name the call that was refused.**
+- **Requests that end up changing nothing no longer leave a step that undo has to go through** (superelevation without
+  curves, an unchanged corridor region, a standards check without a change).
+- **A corridor rebuild says how long the last one took**, since Civil 3D gives no progress.
+- **Survey answers say that the data is on disk**, where Undo doesn't reach, and that GPS vectors can't be read.
 
 **New**
 
@@ -237,6 +202,29 @@ too, so install both parts.
   stations, lane and shoulder slopes. Overlapping transitions turn straight from one curve to the next; it says where, and
   when that is faster than the tables allow. `dryRun` shows it all first; writing it is one undo step. Before, the user had to run
   Civil 3D's wizard.
+- **Which edge swaps no longer do anything.** `civil3d_surface` `check_edge_swaps` tries a surface with and without its
+  stored edge swaps (taken back afterwards) and lists the ones that changed nothing.
+- **A corridor section at any station.** `civil3d_corridor` `section_at` with `exactStation=true` works the section out at
+  that very station in a trial rebuild that is taken back, so the corridor doesn't gain a station.
+- **Sheet viewports and layout tabs can be changed.** `civil3d_plan_production` `sheet_view_edit` turns a viewport on or
+  off, aims it at a point, twists, scales, moves, resizes or locks it and freezes layers in it only; `layout_edit` renames
+  or moves a tab; `sheet_points` converts points between the drawing and the sheet.
+- **A survey network check.** `civil3d_survey` `network_check` works out a horizontal least-squares adjustment: how far
+  each point would move, how good it is, and which measurements miss most. It changes nothing and doesn't replace Civil
+  3D's own Network Adjustment, which only a person can run.
+- **Points from a LandXML file into a survey database.** `civil3d_survey` `landxml_points`, with a `dryRun`. Setups,
+  observations and figures still need Import Survey Data in the Survey tab.
+- **Sheets along a road.** `civil3d_plan_production` `plan_profile_sheet_create` copies a layout from your own template or
+  one of Civil 3D's for every stretch of an alignment, turns the plan level along the road and the north arrow with it,
+  adds a profile view of the same stations, and draws match lines that name the next sheet. Plan and profile, plan only,
+  profile only, or two on a sheet. `dryRun` lists the sheets first. It never saves and writes no file. The sheets are
+  ordinary layouts, not Civil 3D view frames, and the title blocks' fields are yours to fill in.
+- **Gradings along a feature line.** `civil3d_grading` `create` grades one side of a feature line to a distance, an
+  elevation, a height above or below it, or a surface, with Civil 3D's own Create Grading, and answers the elevations it
+  ends on. The line must be in a site. A grading that ends on another surface than the one asked for is taken back: with
+  several surfaces you may have to set the target surface once in the Grading Creation Tools.
+- **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
+  lists and which steps are the AI's; `select` leaves objects selected for you.
 
 Ideas from nezolder/civil3d-mcp-roslyn, arihov/civil3d-mcp-bridge, Jjo37/new-acad and
 thanhvannguyendiy-tech/civil3d-mcp-server (all MIT) and medmonie's server (ideas only); written fresh for this project.
