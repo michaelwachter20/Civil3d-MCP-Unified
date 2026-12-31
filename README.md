@@ -898,8 +898,9 @@ Other actions: `get_topic` (one topic by id, `includeImages`), `search_videos` (
 
 - Civil 3D 2027 only, tested on the English build named above. Not plain AutoCAD.
 - Civil 3D's API doesn't reach grading groups, or gradings already made. The AI can make a grading along a feature line
-  and count gradings; you change or delete them, and make a surface from their group, in Civil 3D. Grading to a surface
-  needs you to choose the target surface once in the Grading Creation Tools.
+  and count gradings; you change or delete them, and make a surface from their group, in Civil 3D. In a drawing
+  with several surfaces you may have to choose the target surface once in the Grading Creation Tools; a grading that
+  ends on another surface is taken back.
 - The AI's sheets along a road are ordinary layouts, not Civil 3D view frames: if the road moves, they are made again.
 - Some actions open Civil 3D dialogs (STM, Storm and Sanitary Analysis, data shortcut sync) and wait until you close
   them (`CIVIL3D_DIALOG_TIMEOUT`, 30 minutes).

@@ -10,7 +10,9 @@
 //     normal end here, and the grading stays. The command is then still at its prompt, though, and really ends with the
 //     Esc queued after it;
 //   - a side that already has a grading asks for a start point instead, and nothing is made;
-//   - grading to a surface needs the toolbar's "Set the target surface" button, which only a person can press.
+//   - grading to a surface uses the toolbar's own target surface, without asking: with one surface that one, with several
+//     the one it had before. Only a person can change it ("Set the target surface"). So the slope's end line is checked
+//     against the surface asked for (it lies on it exactly), and a grading to another one is taken back.
 // Runs in one command context inside an UNDO group, which a second one closes, through CivilExecution's host gate. What was
 // made is read back.
 using System.Globalization;
@@ -55,7 +57,7 @@ internal static class GradingCreator
   /// or outside a closed one) of feature line <c>featureLineName</c> (name or handle; it must be in a site) to
   /// <c>target</c>: distance, elevation or relative_elevation with its <c>value</c>, or surface. <c>slope</c> is the run
   /// to one of rise (2 = 2:1); for a distance a minus sign grades down. <c>cutSlope</c> and <c>fillSlope</c> replace it
-  /// for an elevation or a surface. <c>criteriaName</c> picks one of several criteria for that target. Returns the
+  /// for an elevation or a surface. <c>surfaceName</c> is the surface to grade to. <c>criteriaName</c> picks one of several criteria for that target. Returns the
   /// grading's handle and extents and its outer line with elevations. CIVIL3D.INVALID_INPUT for what can't work,
   /// CIVIL3D.CONFLICT when the user's Grading Creation Tools toolbar is open, CIVIL3D.COMMAND_FAILED when Civil 3D made
   /// nothing.
@@ -68,9 +70,14 @@ internal static class GradingCreator
     var request = Read(
       PluginRuntime.GetRequiredString(parameters, "target"), PluginRuntime.GetOptionalDouble(parameters, "value"),
       PluginRuntime.GetOptionalDouble(parameters, "slope"), PluginRuntime.GetOptionalDouble(parameters, "cutSlope"), PluginRuntime.GetOptionalDouble(parameters, "fillSlope"));
+    var surfaceName = PluginRuntime.GetOptionalString(parameters, "surfaceName");
+    if (request.Target == GradingTargetType.Surface == string.IsNullOrWhiteSpace(surfaceName))
+      throw Invalid("Give surfaceName, the surface to grade to, with target=surface and only then.");
 
     AiPermissions.RequireDrawingWrite();
     Document? inGroup = null; // the drawing whose undo group is open
+    string? wrongSurface = null; // why the grading is taken back
+    var gradingId = ObjectId.Null;
     var answer = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       // Again once it starts: the user may have lowered the level while it waited.
@@ -93,6 +100,7 @@ internal static class GradingCreator
           throw Invalid($"Feature line '{lineName}' is in no site, and Civil 3D grades only from one in a site. Make it with feature_line_create and a site, or ask the user to move it (Move to Site). Nothing was changed.");
         lineId = line.ObjectId;
         sidePoint = SidePoint(line, lineName, side);
+        if (surfaceName != null) CivilObjectUtils.FindSurfaceByName(civilDoc, reading, surfaceName, OpenMode.ForRead); // throws when there is none
         criteria = FindCriteria(civilDoc, reading, request.Target, criteriaName);
         before = GradingObjects(database, reading);
       }
@@ -147,12 +155,15 @@ internal static class GradingCreator
 
       // The line the slope ends on is the longest of the new ones; an open line's grading also has one at each end.
       var outer = made.OfType<FeatureLine>().OrderByDescending(line => line.Length2D).FirstOrDefault();
+      gradingId = grading.ObjectId;
+      if (surfaceName != null) wrongSurface = WrongSurface(civilDoc, transaction, outer, surfaceName);
       return new Dictionary<string, object?>
       {
         ["created"] = true,
         ["featureLine"] = lineName,
         ["side"] = side,
         ["criteria"] = criteria.Name,
+        ["surface"] = surfaceName,
         ["handle"] = CivilObjectUtils.GetHandle(grading),
         ["layer"] = grading.Layer,
         ["extents"] = grading.Bounds is { } box ? new Dictionary<string, object?>
@@ -171,11 +182,48 @@ internal static class GradingCreator
       };
     }, async () =>
     {
-      if (inGroup is { } document && await ScriptEngine.TryRunUndoAsync(document, "_END")) inGroup = null;
+      if (inGroup is not { } document || !await ScriptEngine.TryRunUndoAsync(document, "_END")) return;
+      inGroup = null;
+      if (wrongSurface != null) await ScriptEngine.TryRunUndoAsync(document, "1");
     });
+
+    if (wrongSurface != null)
+    {
+      throw gradingId.IsErased
+        ? new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"{wrongSurface} The grading was taken back.")
+        : new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"{wrongSurface} The grading (handle {gradingId.Handle}) couldn't be taken back: ask the user to undo it (Ctrl+Z).");
+    }
 
     if (inGroup != null) answer["undoGroupOpen"] = "The undo group around this grading couldn't be closed: ask the user to type UNDO, then End, or their next Ctrl+Z takes back more than one step.";
     return answer;
+  }
+
+  /// <summary>Why the slope's end line shows that Civil 3D graded to another surface than <paramref name="wanted"/>, or null
+  /// when it lies on that one.</summary>
+  private static string? WrongSurface(CivilDocument civilDoc, Transaction transaction, FeatureLine? outer, string wanted)
+  {
+    if (outer == null || LiesOn(outer, CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, wanted, OpenMode.ForRead))) return null;
+    var reached = civilDoc.GetSurfaceIds().Cast<ObjectId>()
+      .Select(id => transaction.GetObject(id, OpenMode.ForRead)).OfType<Autodesk.Civil.DatabaseServices.Surface>()
+      .FirstOrDefault(surface => LiesOn(outer, surface));
+    return $"Civil 3D graded to {(reached != null ? $"surface '{reached.Name}'" : "something else")}, not to '{wanted}': its Grading Creation Tools have another target surface, and only a person can change that. " +
+      $"Ask the user to open them (Home tab, Grading), press 'Set the target surface', choose '{wanted}' and close the toolbar. Then try again.";
+  }
+
+  /// <summary>Whether every point of the line is on the surface; points beside it are left out, unless they all are.</summary>
+  private static bool LiesOn(FeatureLine line, Autodesk.Civil.DatabaseServices.Surface surface)
+  {
+    var checkedPoints = 0;
+    foreach (Point3d point in line.GetPoints(FeatureLinePointType.AllPoints))
+    {
+      double elevation;
+      try { elevation = surface.FindElevationAtXY(point.X, point.Y); }
+      catch (System.Exception) { continue; } // beside the surface
+      if (Math.Abs(elevation - point.Z) > 0.01) return false;
+      checkedPoints++;
+    }
+
+    return checkedPoints > 0;
   }
 
   /// <summary>How many gradings the drawing has. Civil 3D also keeps a grading object for the plain area inside every closed
@@ -321,7 +369,7 @@ internal static class GradingCreator
     var why = printed.Any(line => line.Contains("Select the start point", StringComparison.OrdinalIgnoreCase))
       ? $"The {side} side of this line already has a grading. The user can change or delete that one in Civil 3D."
       : target == GradingTargetType.Surface
-        ? "To grade to a surface Civil 3D needs its target surface chosen first, and only a person can do that: ask the user to open Create Grading Tools (Home tab, Grading), press 'Set the target surface', choose it and close the toolbar. Then try again."
+        ? "The slope may not reach the surface. Or Civil 3D has no target surface chosen, and only a person can do that: ask the user to open Create Grading Tools (Home tab, Grading), press 'Set the target surface', choose it and close the toolbar. Then try again."
         : $"Civil 3D made no grading{(stopped != null ? $" ({stopped})" : string.Empty)}. The slopes may not reach the target, or the line crosses another one.";
     return new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED",
       $"No grading was made. {why}{(printed.Count > 0 ? $" Civil 3D said: {string.Join(" | ", printed.TakeLast(6))}" : string.Empty)}");

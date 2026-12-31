@@ -75,7 +75,8 @@ const GenericGradingResponseSchema = z.object({}).passthrough();
 const gradingCreateShape = {
   featureLineName: z.string().describe("create: the feature line to grade from (name or handle); it must be in a site"),
   side: z.enum(["left", "right", "inside", "outside"]).describe("create: which side of it, looking along the line; inside or outside for a closed one"),
-  target: z.enum(["distance", "elevation", "relative_elevation", "surface"]).describe("create: what to grade to. surface needs the user to have set the target surface once in the Grading Creation Tools"),
+  target: z.enum(["distance", "elevation", "relative_elevation", "surface"]).describe("create: what to grade to. surface needs surfaceName; Civil 3D uses the target surface last set in its Grading Creation Tools, and a grading that ends on another one is taken back"),
+  surfaceName: z.string().optional().describe("create, surface: the surface to grade to"),
   value: z.number().optional().describe("create: the distance out, the elevation, or how far above (minus: below) the line; none for surface"),
   slope: z.number().optional().describe("create: horizontal run to one of rise, 2 for 2:1. For a distance, minus grades down"),
   cutSlope: z.number().positive().optional().describe("create, elevation or surface: the slope in cut when it differs from slope"),
@@ -348,6 +349,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
           featureLineName: args.featureLineName,
           side: args.side,
           target: args.target,
+          surfaceName: args.surfaceName,
           value: args.value,
           slope: args.slope,
           cutSlope: args.cutSlope,

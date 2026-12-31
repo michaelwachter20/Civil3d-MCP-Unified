@@ -26,7 +26,8 @@ install both parts.
   ordinary layouts, not Civil 3D view frames, and the title blocks' fields are yours to fill in.
 - **Gradings along a feature line.** `civil3d_grading` `create` grades one side of a feature line to a distance, an
   elevation, a height above or below it, or a surface, with Civil 3D's own Create Grading, and answers the elevations it
-  ends on. The line must be in a site. For a surface, you choose the target surface once in the Grading Creation Tools.
+  ends on. The line must be in a site. A grading that ends on another surface than the one asked for is taken back: with
+  several surfaces you may have to set the target surface once in the Grading Creation Tools.
 - **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
   lists and which steps are the AI's; `select` leaves objects selected for you.
 

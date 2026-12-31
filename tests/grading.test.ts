@@ -91,7 +91,7 @@ describe("civil3d_grading_create input schema", () => {
 
   it("takes a side, a target, its value and a slope", () => {
     expect(GradingCreateSchema.safeParse(pad).success).toBe(true);
-    expect(GradingCreateSchema.safeParse({ featureLineName: "8F06", side: "left", target: "surface", cutSlope: 2, fillSlope: 3, criteriaName: "Grade to Surface" }).success).toBe(true);
+    expect(GradingCreateSchema.safeParse({ featureLineName: "8F06", side: "left", target: "surface", surfaceName: "EG", cutSlope: 2, fillSlope: 3, criteriaName: "Grade to Surface" }).success).toBe(true);
   });
 
   it("never guesses the line, the side or the target", () => {

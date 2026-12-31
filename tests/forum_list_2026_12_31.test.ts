@@ -73,6 +73,7 @@ describe("forum list actions, 2026-12-31", () => {
     expect(plugin.indexOf("toolbar.CloseOpened()")).toBeGreaterThan(plugin.indexOf("CommandAsync(answers.ToArray())"));
     // The undo group is closed after the command has really ended: before, the command took the UNDO End as an answer.
     expect(plugin.indexOf("TryRunUndoAsync(document, \"_END\")")).toBeGreaterThan(plugin.indexOf("}, async () =>"));
+    expect(plugin).toContain("Give surfaceName, the surface to grade to");
   });
 
   it("says a command that stopped may have left something, not that it was rolled back", () => {
