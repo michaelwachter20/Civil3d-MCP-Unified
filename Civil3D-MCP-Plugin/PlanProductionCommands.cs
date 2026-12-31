@@ -5,7 +5,7 @@
 // drawing change; the two that write the .dst ask AiPermissions themselves, since only WriteAsync does it for them);
 // createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step; a scale of 0 or less, or an unclear viewport, is refused); publishSheetPdf, exportSheetSet (WriteAsync around PdfPublisher; also reached through
-// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock, createPlanProfileSheet,
+// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock,
 // updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for them; nothing changes);
 // listViewFrames (CivilExecution.ReadAsync: view frame groups, frames, match lines and their coverage).
 // Paths: .dst and .pdf outputs, and an existing .dst that addSheet changes, through FileBoundary.ResolveExportPath;
@@ -269,21 +269,6 @@ public static class PlanProductionCommands
     throw new JsonRpcDispatchException(
       "CIVIL3D.API_ERROR",
       "A sheet has no title block setting: the title block is a block on the sheet's layout. Insert or swap it on the layout. Nothing was changed.");
-  }
-
-  // -------------------------------------------------------------------------
-  // createPlanProfileSheet
-  // -------------------------------------------------------------------------
-
-  /// <summary>createPlanProfileSheet: reads <c>sheetSetName</c> and <c>alignmentName</c> (required) and always throws
-  /// CIVIL3D.API_ERROR: there is no documented API to make plan/profile sheets. Nothing is created.</summary>
-  public static Task<object?> CreatePlanProfileSheetAsync(JsonObject? parameters)
-  {
-    _ = PluginRuntime.GetRequiredString(parameters, "sheetSetName");
-    _ = PluginRuntime.GetRequiredString(parameters, "alignmentName");
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Civil 3D does not document a managed plan/profile sheet factory. No sheet, view frame, or placeholder layout was created.");
   }
 
   // -------------------------------------------------------------------------

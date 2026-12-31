@@ -1,6 +1,6 @@
 // Guards the intended input and response shapes (zod) of the sheet set, sheet and plan/profile sheet tool actions.
 // The schemas are the REAL ones from src/tools/domains/planProductionDomain.ts: input through each alias tool as a
-// call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). plan_profile_sheet_create,
+// call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). 
 // plan_profile_sheet_update_alignment and sheet_set_title_block are in no tool, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
@@ -12,7 +12,7 @@ const SheetSetGetInfoInputSchema = toolInput("civil3d_sheet_set_get_info");
 const SheetAddInputSchema = toolInput("civil3d_sheet_add");
 const SheetGetPropertiesInputSchema = toolInput("civil3d_sheet_get_properties");
 const SheetSetTitleBlockInputSchema = actionInput(PLAN, "sheet_set_title_block");
-const PlanProfileSheetCreateInputSchema = actionInput(PLAN, "plan_profile_sheet_create");
+const PlanProfileSheetCreateInputSchema = toolInput("civil3d_plan_profile_sheet_create");
 const PlanProfileSheetUpdateAlignmentInputSchema = actionInput(PLAN, "plan_profile_sheet_update_alignment");
 const SheetViewCreateInputSchema = toolInput("civil3d_sheet_view_create");
 const SheetViewSetScaleInputSchema = toolInput("civil3d_sheet_view_set_scale");
@@ -195,49 +195,22 @@ describe("civil3d_plan_production — schema validation", () => {
 
   // ------ Plan/profile sheet create ------
   describe("civil3d_plan_profile_sheet_create", () => {
-    it("validates minimal input (alignment only)", () => {
-      expect(() =>
-        PlanProfileSheetCreateInputSchema.parse({
-          sheetSetName: "Road Plans",
-          alignmentName: "Main Road",
-        })
-      ).not.toThrow();
+    it("needs the road and the template, and takes the rest", () => {
+      const least = { alignmentName: "Main Road", templatePath: "Civil 3D (Imperial) Plan and Profile.dwt" };
+      expect(PlanProfileSheetCreateInputSchema.safeParse(least).success).toBe(true);
+      expect(PlanProfileSheetCreateInputSchema.safeParse({ alignmentName: "Main Road" }).success).toBe(false);
+      expect(PlanProfileSheetCreateInputSchema.safeParse({
+        ...least, templateLayout: "ARCH D Plan and Profile 40 Scale", startStation: 0, endStation: 500, scale: 20, sheetLength: 450,
+        sheetName: "C-2", firstNumber: 0, matchLines: false, profileX: 0, profileY: 0, bandSet: "EG-FG", dryRun: true,
+      }).success).toBe(true);
+      expect(PlanProfileSheetCreateInputSchema.safeParse({ ...least, scale: 0 }).success).toBe(false);
     });
 
-    it("validates full input", () => {
-      expect(() =>
-        PlanProfileSheetCreateInputSchema.parse({
-          sheetSetName: "Road Plans",
-          alignmentName: "Main Road",
-          profileName: "EG Profile",
-          sheetTemplatePath: "C:/templates/plan-profile.dwt",
-          startStation: 0.0,
-          endStation: 500.0,
-          viewScale: 50,
-        })
-      ).not.toThrow();
-    });
-
-    it("validates response", () => {
-      const data = {
-        sheetName: "Main Road Plan/Profile",
-        handle: "G7",
-        alignmentName: "Main Road",
-        profileName: "EG Profile",
-        created: true,
-      };
-      expect(() => PlanProfileSheetCreateResponseSchema.parse(data)).not.toThrow();
-    });
-
-    it("validates response with null profileName", () => {
-      const data = {
-        sheetName: "Main Road Plan",
-        handle: "H8",
-        alignmentName: "Main Road",
-        profileName: null,
-        created: true,
-      };
-      expect(() => PlanProfileSheetCreateResponseSchema.parse(data)).not.toThrow();
+    it("validates the answer, with one window or several on a sheet", () => {
+      const windows = [{ startStation: 0, endStation: 1000, planViewport: "2A", twistDegrees: 321.34 }, { startStation: 1000, endStation: 1200 }];
+      expect(() => PlanProfileSheetCreateResponseSchema.parse({
+        alignmentName: "Main Road", templateLayout: "Plan over Plan", created: true, sheetCount: 1, sheets: [{ layoutName: "Main Road - 1", windows }], warnings: null,
+      })).not.toThrow();
     });
   });
 

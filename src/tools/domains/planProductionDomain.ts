@@ -11,8 +11,10 @@
  * (-PUBLISH) in the background, each sheet with its own Page Setup, no viewer opened (PdfPublisher.cs, since 3.4.1:
  * the plugin's own plot engine crashed Civil 3D). It answers once the PDF is finished, or after about 100 s with
  * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `sheet_set_title_block`,
- * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported` and are in no exposure: Civil 3D has
- * no API for them, and the canonical tool's description says what to do instead.
+ * and `plan_profile_sheet_update_alignment` are declared `unsupported` and are in no exposure: Civil 3D has
+ * no API for them, and the canonical tool's description says what to do instead. `plan_profile_sheet_create` makes sheets
+ * along a road from a template's layout with ordinary layouts, viewports and profile views (PlanSheetCommands.cs), because
+ * Civil 3D has no API for its Create View Frames and Create Sheets wizards; it saves nothing and writes no file.
  *
  * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties, sheet_points and view_frames_list are reads. Every other
  * supported action (create, add, view, publish, export) needs an approvalToken.
@@ -46,12 +48,34 @@ const SheetDetailSchema = z.object({
  */
 const SCALE_NOTE = "The scale as people say it: 40 for 1\" = 40' (a feet drawing on an inch sheet), 500 for 1:500 (any other drawing and sheet, e.g. metres on a millimetre sheet). The answer's scaleMeans says how it was read.";
 
+/** What sheets along a road need; `plan_profile_sheet_create`'s own arguments, and the same ones in the canonical shape. */
+const planSheetShape = {
+  alignmentName: z.string().describe("The road the sheets follow"),
+  templatePath: z.string().describe("plan_profile_sheet_create: the .dwt or .dwg to copy the sheet from: a full path, or just the name of one of Civil 3D's own Plan Production templates (\"Civil 3D (Imperial) Plan and Profile.dwt\", also Plan only, Plan over Plan, Profile only, Profile over Profile, and (Metric))"),
+  templateLayout: z.string().optional().describe("plan_profile_sheet_create: the layout in it (\"ARCH D Plan and Profile 40 Scale\"); left out, the answer lists them when there are several"),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
+  scale: z.number().positive().optional().describe("plan_profile_sheet_create: only to change the template's own scale, as people say it (40 for 1\" = 40', 500 for 1:500)"),
+  sheetLength: z.number().positive().optional().describe("plan_profile_sheet_create: how much road each window shows; left out, as much as fits, up to a round station"),
+  sheetName: z.string().optional().describe("plan_profile_sheet_create: the layouts are named this, a dash and a number (default the alignment's name)"),
+  firstNumber: z.number().int().min(0).optional().describe("plan_profile_sheet_create: the first sheet's number (default 1)"),
+  matchLines: z.boolean().optional().describe("plan_profile_sheet_create: draw match lines with the station and the next sheet's name (default true)"),
+  profileX: z.number().optional().describe("plan_profile_sheet_create: where the new profile views go in the model, with profileY (default right of everything)"),
+  profileY: z.number().optional(),
+  profileViewStyle: z.string().optional(),
+  bandSet: z.string().optional(),
+  bandGroundProfile: z.string().optional().describe("plan_profile_sheet_create: the ground profile for the profile views' bands, when there are several"),
+  bandDesignProfile: z.string().optional(),
+  dryRun: z.boolean().optional().describe("plan_profile_sheet_create: only say which sheets there would be"),
+};
+
 /**
  * Every argument any `civil3d_plan_production` action takes, all optional except `action`: the one input schema MCP
  * clients see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
- * The unsupported actions (title block, plan/profile sheets) are missing from the enum on purpose.
+ * The unsupported actions (title block, a view frame's alignment) are missing from the enum on purpose.
  */
 const canonicalPlanProductionInputShape = {
+  ...planSheetShape,
   action: z.enum([
     "sheet_set_list",
     "sheet_set_get_info",
@@ -66,6 +90,7 @@ const canonicalPlanProductionInputShape = {
     "sheet_publish_pdf",
     "sheet_set_export",
     "view_frames_list",
+    "plan_profile_sheet_create",
   ]),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -74,11 +99,7 @@ const canonicalPlanProductionInputShape = {
   sheetNumber: z.string().optional(),
   layoutName: z.string().optional(),
   alignmentName: z.string().optional(),
-  profileName: z.string().optional(),
-  sheetTemplatePath: z.string().optional(),
-  startStation: z.number().optional(),
-  endStation: z.number().optional(),
-  viewScale: z.number().optional(),
+  templatePath: planSheetShape.templatePath.optional(),
   viewName: z.string().optional(),
   centerX: z.number().optional(),
   centerY: z.number().optional(),
@@ -153,15 +174,10 @@ const SheetSetTitleBlockArgsSchema = z.object({
   titleBlockPath: z.string(),
 });
 
+/** Sheets along an alignment, each a copy of a template's layout. */
 const PlanProfileSheetCreateArgsSchema = z.object({
   action: z.literal("plan_profile_sheet_create"),
-  sheetSetName: z.string(),
-  alignmentName: z.string(),
-  profileName: z.string().optional(),
-  sheetTemplatePath: z.string().optional(),
-  startStation: z.number().optional(),
-  endStation: z.number().optional(),
-  viewScale: z.number().optional(),
+  ...planSheetShape,
 });
 
 const PlanProfileSheetUpdateAlignmentArgsSchema = z.object({
@@ -375,32 +391,42 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // In no exposure, like the other unsupported actions here: the plugin always refuses (there is no documented
-    // plan/profile sheet factory), so nothing is sent.
+    // A dryRun only says which sheets there would be, so it needs no approval (readOnlyWhen).
     plan_profile_sheet_create: {
       action: "plan_profile_sheet_create",
       inputSchema: PlanProfileSheetCreateArgsSchema,
       responseSchema: z.object({
-        sheetName: z.string(),
-        handle: z.string(),
         alignmentName: z.string(),
-        profileName: z.string().nullable(),
+        templateLayout: z.string(),
         created: z.boolean(),
-      }),
+        sheetCount: z.number(),
+        sheets: z.array(z.object({ layoutName: z.string(), windows: z.array(z.object({ startStation: z.number(), endStation: z.number() }).passthrough()) }).passthrough()),
+        warnings: z.array(z.string()).nullish(),
+      }).passthrough(),
       capabilities: ["create", "generate"],
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["createPlanProfileSheet"],
-      unsupported: "Civil 3D documents no API that makes plan/profile sheets. Use Create View Frames and Create Sheets in Civil 3D.",
+      readOnlyWhen: (args) => args.dryRun === true,
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("createPlanProfileSheet", {
-          sheetSetName: args.sheetSetName,
           alignmentName: args.alignmentName,
-          profileName: args.profileName,
-          sheetTemplatePath: args.sheetTemplatePath,
+          templatePath: args.templatePath,
+          templateLayout: args.templateLayout,
           startStation: args.startStation,
           endStation: args.endStation,
-          viewScale: args.viewScale,
+          scale: args.scale,
+          sheetLength: args.sheetLength,
+          sheetName: args.sheetName,
+          firstNumber: args.firstNumber,
+          matchLines: args.matchLines,
+          profileX: args.profileX,
+          profileY: args.profileY,
+          profileViewStyle: args.profileViewStyle,
+          bandSet: args.bandSet,
+          bandGroundProfile: args.bandGroundProfile,
+          bandDesignProfile: args.bandDesignProfile,
+          dryRun: args.dryRun,
         }),
       ),
     },
@@ -569,7 +595,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it. sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames and plan/profile sheets only with its Create View Frames and Create Sheets wizards, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it. sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -585,6 +611,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_publish_pdf",
         "sheet_set_export",
         "view_frames_list",
+        "plan_profile_sheet_create",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },
@@ -708,6 +735,14 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
           scale: rawArgs.scale,
         },
       }),
+    },
+    {
+      toolName: "civil3d_plan_profile_sheet_create",
+      displayName: "Civil 3D Plan Profile Sheet Create",
+      description: "Makes plan, profile, or plan and profile sheets along an alignment from a template's layout. dryRun says which first.",
+      inputShape: planSheetShape,
+      supportedActions: ["plan_profile_sheet_create"],
+      resolveAction: (rawArgs) => ({ action: "plan_profile_sheet_create", args: { ...rawArgs, action: "plan_profile_sheet_create" } }),
     },
     {
       toolName: "civil3d_sheet_publish_pdf",

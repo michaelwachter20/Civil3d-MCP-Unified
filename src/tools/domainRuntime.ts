@@ -147,7 +147,7 @@ function buildToolErrorResult(toolName: string, actionName: string | undefined, 
   // Errors from inside execute were marked there (markExecuteFailure); anything else failed before execute ran.
   const outcome = outcomeOf(error) ?? "not_started";
   const changesDrawing = Boolean(error && typeof error === "object" && "changesDrawing" in error && error.changesDrawing);
-  const advice = changesDrawing ? outcomeAdvice(outcome) : undefined;
+  const advice = changesDrawing ? outcomeAdvice(outcome, errorCode) : undefined;
 
   console.error(`Error in ${scopedName}:`, error);
 

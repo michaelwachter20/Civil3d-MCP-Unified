@@ -43,7 +43,11 @@ internal static class LayoutTabs
   /// looks empty to the user. A view the user could have left themselves is not touched (<see cref="SheetView.IsLost"/>),
   /// nor is a sheet that opens inside a viewport. Never throws: the tab has switched, and the view is only looks.
   /// </summary>
-  private static void ShowSheet(Document document, LayoutManager manager)
+  /// <param name="document">The drawing whose tab is open.</param>
+  /// <param name="manager">Its layouts.</param>
+  /// <param name="always">Fit it whatever the view shows: for a sheet just made from a template, which keeps the zoom the
+  /// template was saved with.</param>
+  internal static void ShowSheet(Document document, LayoutManager manager, bool always = false)
   {
     try
     {
@@ -57,8 +61,9 @@ internal static class LayoutTabs
         transaction.Commit();
       }
 
+      if (!sheet.HasSize) return;
       using var view = document.Editor.GetCurrentView();
-      if (!SheetView.IsLost(view.CenterPoint.X, view.CenterPoint.Y, view.Width, view.Height, sheet, drawn)) return;
+      if (!always && !SheetView.IsLost(view.CenterPoint.X, view.CenterPoint.Y, view.Width, view.Height, sheet, drawn)) return;
       var (width, height) = SheetView.Fit(sheet, view.Width / view.Height);
       view.CenterPoint = new Autodesk.AutoCAD.Geometry.Point2d((sheet.MinX + sheet.MaxX) / 2, (sheet.MinY + sheet.MaxY) / 2);
       view.Width = width;

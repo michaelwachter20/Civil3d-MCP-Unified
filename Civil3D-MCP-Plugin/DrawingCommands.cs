@@ -492,13 +492,46 @@ public static class DrawingCommands
     return File.Exists(civil) ? civil : null;
   }
 
-  /// <summary>A .dwt that sits in the folder of AutoCAD's default template: the program's own, so it needs no allowed root.</summary>
+  /// <summary>Civil 3D's own template folder of this user ("...\enu\Template"), or null when it can't be read.</summary>
+  private static string? TemplateFolder() =>
+    Convert.ToString(App.GetSystemVariable("LOCALROOTPREFIX")) is { Length: > 0 } root ? Path.GetFullPath(Path.Combine(root, "Template")) : null;
+
+  /// <summary>A .dwt that sits in the folder of AutoCAD's default template, or anywhere in Civil 3D's own template folder
+  /// (Plan Production has the sheet templates): the program's own, so it needs no allowed root.</summary>
   private static bool IsProgramTemplate(string path)
   {
+    if (!string.Equals(Path.GetExtension(path), ".dwt", StringComparison.OrdinalIgnoreCase)) return false;
+    var full = Path.GetFullPath(path);
+    if (TemplateFolder() is { } own && full.StartsWith(own + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return true;
     var folder = Path.GetDirectoryName(DefaultTemplate() ?? string.Empty);
     return !string.IsNullOrWhiteSpace(folder)
-      && string.Equals(Path.GetExtension(path), ".dwt", StringComparison.OrdinalIgnoreCase)
-      && string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase);
+      && string.Equals(Path.GetDirectoryName(full), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase);
+  }
+
+  /// <summary>
+  /// The full path of a template to read: a .dwt of the program's own, or a .dwt or .dwg in the folders allowed for
+  /// reference files. A bare file name is looked for in Civil 3D's Plan Production templates (sheets along a road); when it
+  /// isn't there CIVIL3D.OBJECT_NOT_FOUND names the ones that are. FileBoundary's errors otherwise.
+  /// </summary>
+  internal static string ResolveTemplatePath(string templatePath)
+  {
+    if (!Path.IsPathRooted(templatePath) && Path.GetFileName(templatePath) == templatePath && TemplateFolder() is { } own)
+    {
+      var folder = Path.Combine(own, "Plan Production");
+      var named = Path.Combine(folder, Path.HasExtension(templatePath) ? templatePath : templatePath + ".dwt");
+      if (!File.Exists(named))
+      {
+        var there = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.dwt").Select(Path.GetFileName).ToList() : new List<string?>();
+        throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND",
+          $"'{templatePath}' isn't one of Civil 3D's Plan Production templates{(there.Count > 0 ? $" ({string.Join(", ", there)})" : string.Empty)}. Give one of those, or the full path of your own .dwt or .dwg.");
+      }
+
+      return named;
+    }
+
+    if (!IsProgramTemplate(templatePath)) return FileBoundary.ResolveReferencePath(templatePath, ".dwt", ".dwg");
+    var full = Path.GetFullPath(templatePath);
+    return File.Exists(full) ? full : throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"Template file was not found: {full}");
   }
 
   /// <summary>

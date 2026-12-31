@@ -5,21 +5,24 @@
  * GradingCommands.cs; domainRuntime.ts turns the definition into validated, approval-checked MCP tools. Every action
  * forwards to one plugin method; nothing is worked out in Node.
  *
- * Civil 3D's API doesn't reach grading groups or gradings, so `group_list` only counts gradings, and the other group
- * and grading actions (group_get, group_create, group_delete, group_volume, group_surface_create, list, get, create,
+ * Civil 3D's API doesn't reach grading groups or gradings already made, so `group_list` only counts gradings, and the
+ * other group and grading actions (group_get, group_create, group_delete, group_volume, group_surface_create, list, get,
  * delete) are in no exposure and declared `unsupported` (refused with CIVIL3D.API_ERROR, no approval, no plugin call,
- * if the orchestrator ever reaches one). Criteria and feature lines work. Coordinates are in drawing units.
+ * if the orchestrator ever reaches one). `create` works: the plugin runs Civil 3D's own Create Grading command with every
+ * answer given and reads back what came of it (GradingCreator.cs). Criteria and feature lines work. Coordinates are in
+ * drawing units.
  *
  * Approval (approvalPolicy.ts): group_list, criteria_list and the feature line reads need none. feature_line_create,
- * feature_line_export_as_polyline and feature_line_elevations_from_surface write the drawing and need an approvalToken.
+ * create, feature_line_export_as_polyline and feature_line_elevations_from_surface write the drawing and need an approvalToken.
  */
 import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
-/** Why every grading group / grading action but group_list is unsupported (GradingCommands.cs's OutOfReach). */
+/** Why every grading group / grading action but group_list and create is unsupported (GradingCommands.cs's OutOfReach). */
 const GRADING_OUT_OF_REACH =
-  "Civil 3D's API doesn't reach grading groups or gradings, in .NET or COM. Use the Grading Creation Tools. A group's " +
+  "Civil 3D's API doesn't reach grading groups, or gradings already made, in .NET or COM. civil3d_grading action=create " +
+  "makes a grading along a feature line; the rest is done by the user in Civil 3D. A group's " +
   "surface is an ordinary surface, so the surface tools can read it and its volumes.";
 
 /** A point the plugin answers with, in drawing units; a missing elevation reads as 0. For answers only. */
@@ -68,6 +71,18 @@ const FeatureLineDetailResponseSchema = z.object({
 
 const GenericGradingResponseSchema = z.object({}).passthrough();
 
+/** What a grading along a feature line needs; `create`'s own arguments, and the same ones in the canonical shape. */
+const gradingCreateShape = {
+  featureLineName: z.string().describe("create: the feature line to grade from (name or handle); it must be in a site"),
+  side: z.enum(["left", "right", "inside", "outside"]).describe("create: which side of it, looking along the line; inside or outside for a closed one"),
+  target: z.enum(["distance", "elevation", "relative_elevation", "surface"]).describe("create: what to grade to. surface needs the user to have set the target surface once in the Grading Creation Tools"),
+  value: z.number().optional().describe("create: the distance out, the elevation, or how far above (minus: below) the line; none for surface"),
+  slope: z.number().optional().describe("create: horizontal run to one of rise, 2 for 2:1. For a distance, minus grades down"),
+  cutSlope: z.number().positive().optional().describe("create, elevation or surface: the slope in cut when it differs from slope"),
+  fillSlope: z.number().positive().optional().describe("create, elevation or surface: the slope in fill when it differs from slope"),
+  criteriaName: z.string().optional().describe("create: a grading criteria from criteria_list, when not the first that fits the target"),
+};
+
 /**
  * Every argument any `civil3d_grading` action takes, all optional except `action`: the one input schema MCP clients
  * see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
@@ -76,6 +91,7 @@ const canonicalGradingInputShape = {
   // The group and grading actions Civil 3D's API can't reach are left out on purpose (they are `unsupported`).
   action: z.enum([
     "group_list",
+    "create",
     "criteria_list",
     "feature_line_list",
     "feature_line_get",
@@ -83,6 +99,10 @@ const canonicalGradingInputShape = {
     "feature_line_create",
     "feature_line_elevations_from_surface",
   ]),
+  ...gradingCreateShape,
+  featureLineName: gradingCreateShape.featureLineName.optional(),
+  side: gradingCreateShape.side.optional(),
+  target: gradingCreateShape.target.optional(),
   name: z.string().optional(),
   targetLayer: z.string().optional(),
   points: z.array(FeatureLinePointSchema).optional(),
@@ -138,17 +158,16 @@ const GradingGetArgsSchema = z.object({
   handle: z.string(),
 });
 
-/**
- * A grading from a feature line (by name) into a group, with a criteria name from criteria_list (Civil 3D's default
- * when left out) on the given side (right when left out). The plugin currently refuses it (see the file header).
- */
-const GradingCreateArgsSchema = z.object({
-  action: z.literal("create"),
-  groupName: z.string(),
-  featureLineName: z.string(),
-  criteriaName: z.string().optional(),
-  side: z.enum(["left", "right", "both"]).optional(),
-});
+/** A grading along the whole side of a feature line. Civil 3D puts it in the site's grading group. */
+const GradingCreateArgsSchema = z.object({ action: z.literal("create"), ...gradingCreateShape });
+
+/** What createGrading answers: the grading read back, with the line its slope ends on. */
+const GradingCreateResponseSchema = z.object({
+  created: z.boolean(),
+  handle: z.string(),
+  criteria: z.string().nullish(),
+  outerLine: z.object({ handle: z.string(), minElevation: z.number(), maxElevation: z.number() }).passthrough().nullish(),
+}).passthrough();
 
 const GradingDeleteArgsSchema = z.object({
   action: z.literal("delete"),
@@ -194,9 +213,9 @@ const FeatureLineElevationsFromSurfaceArgsSchema = z.object({
 
 /**
  * The grading domain: `civil3d_grading` (grading groups, gradings, grading criteria, feature lines, and a surface
- * or volume from a grading group) and its aliases. Every action is one call to GradingCommands.cs; there, every
- * group and grading method except listGradingGroups throws CIVIL3D.API_ERROR at once, so those actions are declared
- * `unsupported` and never sent; the criteria and feature line methods do real work. Listed in toolManifest.ts;
+ * or volume from a grading group) and its aliases. Every action is one call to GradingCommands.cs (create:
+ * GradingCreator.cs); there, every other group and grading method except listGradingGroups throws CIVIL3D.API_ERROR at
+ * once, so those actions are declared `unsupported` and never sent; the criteria and feature line methods do real work. Listed in toolManifest.ts;
  * exposures[0] is the canonical tool.
  */
 export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
@@ -319,18 +338,21 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
     create: {
       action: "create",
       inputSchema: GradingCreateArgsSchema,
-      responseSchema: GenericGradingResponseSchema,
+      responseSchema: GradingCreateResponseSchema,
       capabilities: ["create", "edit"],
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["createGrading"],
-      unsupported: GRADING_OUT_OF_REACH,
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("createGrading", {
-          groupName: args.groupName,
           featureLineName: args.featureLineName,
-          criteriaName: args.criteriaName ?? null,
-          side: args.side ?? "right",
+          side: args.side,
+          target: args.target,
+          value: args.value,
+          slope: args.slope,
+          cutSlope: args.cutSlope,
+          fillSlope: args.fillSlope,
+          criteriaName: args.criteriaName,
         }),
       ),
     },
@@ -444,10 +466,11 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_grading",
       displayName: "Civil 3D Grading",
-      description: "Works with Civil 3D feature lines and grading criteria. Civil 3D's API doesn't reach grading groups or gradings, so group_list only counts gradings; create and edit them with the Grading Creation Tools.",
+      description: "Works with Civil 3D feature lines, grading criteria and gradings. create grades one side of a feature line to a distance, an elevation, a height above or below it, or a surface, as Civil 3D's Create Grading does, and answers the elevations of the line the slope ends on: check them. Civil 3D's API doesn't reach grading groups or gradings already made, so group_list only counts gradings, and the user changes or deletes them, and makes a surface from their group, in Civil 3D.",
       inputShape: canonicalGradingInputShape,
       supportedActions: [
         "group_list",
+        "create",
         "criteria_list",
         "feature_line_list",
         "feature_line_get",
@@ -493,13 +516,21 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_grading_group_list",
       displayName: "Civil 3D Grading Group List",
-      description: "Lists all Civil 3D grading groups in the drawing.",
+      description: "Counts the gradings in the drawing (Civil 3D's API doesn't list grading groups).",
       inputShape: {},
       supportedActions: ["group_list"],
       resolveAction: () => ({ action: "group_list", args: { action: "group_list" } }),
     },
-    // The group and grading actions Civil 3D's API can't reach (group_get ... delete) have no alias: they are kept
-    // only as `unsupported` actions, so nothing offers them.
+    {
+      toolName: "civil3d_grading_create",
+      displayName: "Civil 3D Grading Create",
+      description: "Grades one side of a feature line (in a site) to a distance, an elevation, a height above or below it, or a surface, at the given slope.",
+      inputShape: gradingCreateShape,
+      supportedActions: ["create"],
+      resolveAction: (rawArgs) => ({ action: "create", args: { ...rawArgs, action: "create" } }),
+    },
+    // The other group and grading actions Civil 3D's API can't reach have no alias: they are kept only as `unsupported`
+    // actions, so nothing offers them.
     {
       toolName: "civil3d_grading_criteria_list",
       displayName: "Civil 3D Grading Criteria List",

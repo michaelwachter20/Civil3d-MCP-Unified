@@ -19,11 +19,22 @@ install both parts.
   3D's own Network Adjustment, which only a person can run.
 - **Points from a LandXML file into a survey database.** `civil3d_survey` `landxml_points`, with a `dryRun`. Setups,
   observations and figures still need Import Survey Data in the Survey tab.
+- **Sheets along a road.** `civil3d_plan_production` `plan_profile_sheet_create` copies a layout from your own template or
+  one of Civil 3D's for every stretch of an alignment, turns the plan level along the road and the north arrow with it,
+  adds a profile view of the same stations, and draws match lines that name the next sheet. Plan and profile, plan only,
+  profile only, or two on a sheet. `dryRun` lists the sheets first. It never saves and writes no file. The sheets are
+  ordinary layouts, not Civil 3D view frames, and the title blocks' fields are yours to fill in.
+- **Gradings along a feature line.** `civil3d_grading` `create` grades one side of a feature line to a distance, an
+  elevation, a height above or below it, or a surface, with Civil 3D's own Create Grading, and answers the elevations it
+  ends on. The line must be in a site. For a surface, you choose the target surface once in the Grading Creation Tools.
 - **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
   lists and which steps are the AI's; `select` leaves objects selected for you.
 
 **Fixed**
 
+- **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
+- **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
+  drawing, and the answer now says so.
 - **A sheet opened by the AI for the first time no longer looks empty.** AutoCAD kept the model's view for it, so the
   sheet was a speck far off the screen. It is now zoomed to the sheet; a view you left yourself isn't touched.
 

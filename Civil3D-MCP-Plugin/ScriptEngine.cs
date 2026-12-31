@@ -553,7 +553,7 @@ internal static class ScriptEngine
   }
 
   /// <summary>Runs <c>UNDO _BEGIN</c> or <c>_END</c>; false (logged) when it fails, and the run is then not grouped.</summary>
-  private static async Task<bool> TryRunUndoAsync(Document document, string option)
+  internal static async Task<bool> TryRunUndoAsync(Document document, string option)
   {
     try
     {

@@ -1,12 +1,12 @@
 // Grading criteria and feature lines; grading groups and gradings only as far as the API allows (a count).
 // JSON-RPC methods (CommandDispatcher): listGradingGroups, getGradingGroup, createGradingGroup, deleteGradingGroup,
-// getGradingGroupVolume, createSurfaceFromGradingGroup, listGradings, getGrading, createGrading, deleteGrading,
+// getGradingGroupVolume, createSurfaceFromGradingGroup, listGradings, getGrading, deleteGrading,
 // listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine,
 // setFeatureLineElevationsFromSurface. Called by
 // src/tools/domains/gradingDomain.ts (civil3d_grading); WorkflowCommands' feature-line-to-grading workflow uses it too.
 // Reads use CivilExecution.ReadAsync; createFeatureLine and exportFeatureLineAsPolyline use WriteAsync (one undo step).
-// The nine grading-group/grading methods always throw CIVIL3D.API_ERROR without touching the drawing, because the
-// API can't reach them. Feature lines are found in model space only. No file access; late-bound reads via CivilObjectUtils.
+// The eight other grading-group/grading methods always throw CIVIL3D.API_ERROR without touching the drawing, because the
+// API can't reach them. createGrading, which runs Civil 3D's own command, is in GradingCreator.cs. Feature lines are found in model space only. No file access; late-bound reads via CivilObjectUtils.
 using System.Collections;
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -27,7 +27,7 @@ public static class GradingCommands
   /// workflow). Checked against Civil 3D 2027: the .NET Grading class has no public members, there is no public
   /// GradingGroup type, Site has no grading access, and the COM land interop has only grading styles and settings.</summary>
   internal const string OutOfReach =
-    "Civil 3D's API doesn't reach grading groups or gradings, in .NET or COM. Use the Grading Creation Tools. A group's surface is an ordinary surface, so the surface tools can read it and its volumes. Nothing was changed.";
+    "Civil 3D's API doesn't reach grading groups, or gradings already made, in .NET or COM. civil3d_grading action=create makes a grading along a feature line; the rest is done by the user in Civil 3D. A group's surface is an ordinary surface, so the surface tools can read it and its volumes. Nothing was changed.";
 
   // -------------------------------------------------------------------------
   // listGradingGroups
@@ -38,15 +38,11 @@ public static class GradingCommands
   {
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var modelSpace = (BlockTableRecord)transaction.GetObject(CivilObjectUtils.GetModelSpaceBlockId(database, transaction), OpenMode.ForRead);
-      var gradingClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Autodesk.Civil.DatabaseServices.Grading));
-      var count = modelSpace.Cast<ObjectId>().Count(id => id.ObjectClass.IsDerivedFrom(gradingClass));
-
       return new Dictionary<string, object?>
       {
         ["groups"] = new List<object>(),
-        ["gradingCount"] = count,
-        ["note"] = "Civil 3D's API doesn't list grading groups, so this list is empty whether or not there are any: gradingCount is how many gradings the drawing has.",
+        ["gradingCount"] = GradingCreator.Count(database, transaction),
+        ["note"] = "Civil 3D's API doesn't list grading groups, so this list is empty whether or not there are any: gradingCount is how many gradings the drawing has (the plain area inside a closed feature line isn't counted; an infill can look the same and be missed).",
       };
     });
   }
@@ -99,13 +95,6 @@ public static class GradingCommands
 
   /// <summary>getGrading: not reachable through the API; always CIVIL3D.API_ERROR.</summary>
   public static Task<object?> GetGradingAsync(JsonObject? parameters) => throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", OutOfReach);
-
-  // -------------------------------------------------------------------------
-  // createGrading
-  // -------------------------------------------------------------------------
-
-  /// <summary>createGrading: not reachable through the API; always CIVIL3D.API_ERROR, nothing changed.</summary>
-  public static Task<object?> CreateGradingAsync(JsonObject? parameters) => throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", OutOfReach);
 
   // -------------------------------------------------------------------------
   // deleteGrading

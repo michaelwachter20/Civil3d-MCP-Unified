@@ -4,8 +4,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { hasApprovalRisk } from "../src/tools/approvalPolicy.js";
+import { outcomeAdvice } from "../src/utils/callOutcome.js";
 import type { DomainToolDefinition } from "../src/tools/domainRuntime.js";
 import { CORRIDOR_DOMAIN_DEFINITION } from "../src/tools/domains/corridorDomain.js";
+import { GRADING_DOMAIN_DEFINITION as GRADING } from "../src/tools/domains/gradingDomain.js";
 import { DRAWING_RUNTIME_DOMAIN_DEFINITION as DRAWING } from "../src/tools/domains/drawingRuntimeDomain.js";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION as PLAN } from "../src/tools/domains/planProductionDomain.js";
 import { SURVEY_DOMAIN_DEFINITION as SURVEY } from "../src/tools/domains/surveyDomain.js";
@@ -26,6 +28,8 @@ describe("forum list actions, 2026-12-31", () => {
     ["layout_edit", PLAN, true],
     ["network_check", SURVEY, false],
     ["landxml_points", SURVEY, true],
+    ["create", GRADING, true],
+    ["plan_profile_sheet_create", PLAN, true],
   ];
   it.each(cases)("%s is offered, and asks for approval only when it writes", (action, definition, writes) => {
     expect(definition.exposures[0]!.supportedActions).toContain(action);
@@ -53,6 +57,19 @@ describe("forum list actions, 2026-12-31", () => {
     expect(plugin("SurveyCommands.cs")).toContain("named.Contains(point.Name.Trim())");
     // The one place that switches tabs also puts a lost paper view back on the sheet.
     expect(plugin("LayoutTabs.cs")).toMatch(/manager\.CurrentLayout = layoutName;\s+ShowSheet\(document, manager\);/);
+  });
+
+  it("asks nothing for a dry run of the sheets, and never saves or writes a file for them", () => {
+    const sheets = PLAN.actions.plan_profile_sheet_create!;
+    expect(sheets.readOnlyWhen!({ dryRun: true })).toBe(true);
+    expect(sheets.readOnlyWhen!({})).toBe(false);
+    const plugin = readFileSync(new URL("../Civil3D-MCP-Plugin/PlanSheetCommands.cs", import.meta.url), "utf8");
+    expect(plugin).not.toMatch(/SaveAs|QSAVE|File\.(Write|Copy|Create)/);
+  });
+
+  it("says a command that stopped may have left something, not that it was rolled back", () => {
+    expect(outcomeAdvice("failed", "CIVIL3D.COMMAND_FAILED")).toMatch(/stays in the drawing/);
+    expect(outcomeAdvice("failed", "CIVIL3D.CONFLICT")).toMatch(/rolled back/);
   });
 
   it("keeps the real network adjustment out of reach and the corridor's exact station a read", () => {

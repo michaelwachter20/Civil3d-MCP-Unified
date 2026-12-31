@@ -2,7 +2,7 @@
 
 Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 
-- Catalog entries: 205
+- Catalog entries: 207
 - Domains: 31
 
 | Tool | Domain | Operations | Plugin methods | Safe retry |
@@ -59,7 +59,8 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `create_line_segment` | geometry | — | createLineSegment | no |
 | `civil3d_feature_line` | grading | list, get, export_as_polyline | listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline | no |
 | `civil3d_feature_line_create` | grading | — | createFeatureLine | no |
-| `civil3d_grading` | grading | group_list, criteria_list, feature_line_list, feature_line_get, feature_line_export_as_polyline, feature_line_create, feature_line_elevations_from_surface | listGradingGroups, listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine, setFeatureLineElevationsFromSurface | no |
+| `civil3d_grading` | grading | group_list, create, criteria_list, feature_line_list, feature_line_get, feature_line_export_as_polyline, feature_line_create, feature_line_elevations_from_surface | listGradingGroups, createGrading, listGradingCriteria, listFeatureLines, getFeatureLine, exportFeatureLineAsPolyline, createFeatureLine, setFeatureLineElevationsFromSurface | no |
+| `civil3d_grading_create` | grading | — | createGrading | no |
 | `civil3d_grading_criteria_list` | grading | — | listGradingCriteria | yes |
 | `civil3d_grading_group_list` | grading | — | listGradingGroups | yes |
 | `civil3d_help` | help | search, search_online, search_installed, search_videos, get_topic, status, reindex | — | yes |
@@ -98,7 +99,8 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_pressure_pipe_add` | pipe | — | addPressurePipe | no |
 | `civil3d_pressure_pipe_get_properties` | pipe | — | getPressurePipeProperties | yes |
 | `civil3d_pressure_pipe_resize` | pipe | — | resizePressurePipe | no |
-| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_view_create, sheet_view_set_scale, sheet_view_edit, layout_edit, sheet_points, sheet_publish_pdf, sheet_set_export, view_frames_list | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, createSheetView, setSheetViewScale, editSheetView, editLayout, convertSheetPoints, publishSheetPdf, exportSheetSet, listViewFrames | no |
+| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_view_create, sheet_view_set_scale, sheet_view_edit, layout_edit, sheet_points, sheet_publish_pdf, sheet_set_export, view_frames_list, plan_profile_sheet_create | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, createSheetView, setSheetViewScale, editSheetView, editLayout, convertSheetPoints, publishSheetPdf, exportSheetSet, listViewFrames, createPlanProfileSheet | no |
+| `civil3d_plan_profile_sheet_create` | plan_production | — | createPlanProfileSheet | no |
 | `civil3d_sheet_add` | plan_production | — | addSheet | no |
 | `civil3d_sheet_get_properties` | plan_production | — | getSheetProperties | yes |
 | `civil3d_sheet_publish_pdf` | plan_production | — | publishSheetPdf | no |

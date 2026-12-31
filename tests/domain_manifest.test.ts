@@ -171,8 +171,9 @@ describe("domain manifest migration", () => {
 
     expect(grading).toBeDefined();
     expect(grading!.operations).toContain("group_list");
-    // Civil 3D's API doesn't reach grading groups or gradings: those actions are unsupported and offered by no tool.
-    for (const unsupported of ["group_get", "group_create", "group_delete", "group_volume", "group_surface_create", "list", "get", "create", "delete"]) {
+    expect(grading!.operations).toContain("create");
+    // Civil 3D's API doesn't reach grading groups or gradings already made: those actions are unsupported and offered by no tool.
+    for (const unsupported of ["group_get", "group_create", "group_delete", "group_volume", "group_surface_create", "list", "get", "delete"]) {
       expect(grading!.operations).not.toContain(unsupported);
     }
     expect(grading!.operations).toContain("criteria_list");
@@ -185,7 +186,7 @@ describe("domain manifest migration", () => {
     expect(featureLine!.operations).toContain("export_as_polyline");
 
     expect(gradingGroupCreate).toBeUndefined();
-    expect(gradingCreate).toBeUndefined();
+    expect(gradingCreate).toBeDefined();
     expect(featureLineCreate).toBeDefined();
   });
 
@@ -247,14 +248,14 @@ describe("domain manifest migration", () => {
     expect(planProduction!.operations).toContain("sheet_set_list");
     expect(planProduction!.operations).toContain("sheet_set_create");
     expect(planProduction!.operations).toContain("sheet_add");
-    expect(planProduction!.operations).not.toContain("plan_profile_sheet_create");
+    expect(planProduction!.operations).toContain("plan_profile_sheet_create");
     expect(planProduction!.operations).toContain("sheet_publish_pdf");
     expect(planProduction!.operations).toContain("sheet_set_export");
     expect(planProduction!.safeForRetry).toBe(false);
 
     expect(sheetSetCreate).toBeDefined();
     expect(sheetAdd).toBeDefined();
-    expect(planProfileCreate).toBeUndefined();
+    expect(planProfileCreate).toBeDefined();
     expect(sheetPublish).toBeDefined();
     expect(sheetSetExport).toBeDefined();
   });

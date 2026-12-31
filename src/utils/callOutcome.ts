@@ -103,12 +103,18 @@ export function markStepsMayHaveRun<T>(error: T, sent: boolean | undefined = req
  * The sentence added to an error message for an action that can change the drawing or files, saying what to do next.
  * Undefined for not_started (the message itself says why), so read-only calls aren't cluttered.
  */
-export function outcomeAdvice(outcome: CallOutcome): string | undefined {
+export function outcomeAdvice(outcome: CallOutcome, code?: string): string | undefined {
   if (outcome === "unknown") {
     return "Outcome unknown: Civil 3D gave no usable answer, so the change may or may not be in the drawing. Before doing " +
       "anything else, call civil3d_health (currentOperation: still running; finishedAfterCallerLeft: how a call that " +
       "outlived its wait ended) or check the drawing with a read-only query (civil3d_query), and never simply resend " +
       "this call.";
+  }
+  // A command isn't a transaction (seen live 2026-12-31: Create Grading ended with an error and its grading was there,
+  // while the answer said it had been rolled back).
+  if (outcome === "failed" && code === "CIVIL3D.COMMAND_FAILED") {
+    return "What the command had already done before it stopped stays in the drawing: check it with a read-only query " +
+      "before running it again.";
   }
   if (outcome === "failed") {
     return "Civil 3D reported this failure: a single change was rolled back, so the drawing is as it was (steps of a " +

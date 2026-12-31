@@ -1,4 +1,5 @@
-// Harness checks, with answers worked out by hand, for points through a sheet viewport (ViewportMath.cs), the lines a
+// Harness checks, with answers worked out by hand, for points through a sheet viewport (ViewportMath.cs), sheets along a
+// road (PlanSheetMath.cs), the lines a
 // command printed (CommandLineText.cs), names Civil 3D numbered (NameHints.LooksRenamed), the survey network check
 // (SurveyAdjustment.cs) and the points of a LandXML file (LandXmlPoints.cs). Called once from Program.cs; throws
 // InvalidOperationException on the first failure.
@@ -12,6 +13,7 @@ internal static class SheetSurveyChecks
   {
     Viewports();
     SheetViews();
+    SheetsAlongARoad();
     CommandLines();
     Names();
     Adjustment();
@@ -29,6 +31,34 @@ internal static class SheetSurveyChecks
     var back = offset.ToWorld(paper.X, paper.Y);
     Is(Near(back.X, 1033) && Near(back.Y, 1980), "There and back is the same point.");
     Is(turned.Holds(8, 6) && !turned.Holds(8.1, 4), "The edge is inside, past it isn't.");
+  }
+
+  private static void SheetsAlongARoad()
+  {
+    // Match lines on round stations: a tenth of the window, rounded down to 1, 2.5 or 5 times a power of ten.
+    Is(Near(PlanSheetMath.RoundStep(1005.87), 100) && Near(PlanSheetMath.RoundStep(502.9), 50) && Near(PlanSheetMath.RoundStep(250), 25) && Near(PlanSheetMath.RoundStep(95), 5), "Round steps.");
+
+    // A 3-4-5 road: 500 long, its middle halfway, turned back to level.
+    var straight = PlanSheetMath.AimAt([(0, 0), (150, 200), (300, 400)]);
+    Is(Near(straight.CenterX, 150) && Near(straight.CenterY, 200) && Near(straight.Width, 500) && Near(straight.Height, 0), "A straight road's box.");
+    Is(Near(straight.Twist, 2 * Math.PI - Math.Atan2(4, 3)), "Turned back by its direction.");
+    var bend = PlanSheetMath.AimAt([(1000, 1000), (1100, 1050), (1200, 1000)]);
+    Is(Near(bend.CenterX, 1100) && Near(bend.CenterY, 1025) && Near(bend.Width, 200) && Near(bend.Height, 50) && Near(bend.Twist, 0), "A bend sits in the middle of its box.");
+    Is(Near(PlanSheetMath.AimAt([(0, 0), (0, 10), (10, 10), (0, 0)]).Direction, Math.PI / 2), "A loop goes by its first piece.");
+
+    var spans = PlanSheetMath.Split(0, 1200, 1005.87, 100, (_, _) => true)!;
+    Is(spans.SequenceEqual([new SheetSpan(0, 1000), new SheetSpan(1000, 1200)]), "Two sheets for 1200 feet.");
+    spans = PlanSheetMath.Split(1050, 3000, 1005.87, 100, (_, _) => true)!;
+    Is(spans.SequenceEqual([new SheetSpan(1050, 2000), new SheetSpan(2000, 3000)]), "The first match line is on a round station.");
+    spans = PlanSheetMath.Split(0, 1000, 1005.87, 100, (from, to) => to - from <= 450)!;
+    Is(spans.SequenceEqual([new SheetSpan(0, 400), new SheetSpan(400, 800), new SheetSpan(800, 1000)]), "Shorter sheets where the road bends too much.");
+    Is(PlanSheetMath.Split(0, 1000, 1005.87, 100, (_, _) => false) == null, "Nothing fits.");
+    Is(PlanSheetMath.SplitEvery(0, 1700, 900).SequenceEqual([new SheetSpan(0, 900), new SheetSpan(900, 1700)]), "A length asked for.");
+
+    Is(PlanSheetMath.Across(5, 5, Math.PI / 2, 5, 4, 10, 6) is var (x1, y1, x2, y2) && Near(x1, 5) && Near(y1, 1) && Near(x2, 5) && Near(y2, 7), "Straight up through a window.");
+    Is(PlanSheetMath.Across(0, 0, Math.PI / 4, 0, 0, 4, 2) is var (a1, b1, a2, b2) && Near(a1, -1) && Near(b1, -1) && Near(a2, 1) && Near(b2, 1), "Slanting: cut by top and bottom.");
+    Is(PlanSheetMath.Across(20, 0, Math.PI / 2, 0, 0, 4, 2) == null, "Beside the window.");
+    Is(Near(PlanSheetMath.Readable(Math.PI), 0) && Near(PlanSheetMath.Readable(-Math.PI / 2), Math.PI / 2) && Near(PlanSheetMath.Readable(Math.PI / 2), Math.PI / 2) && Near(PlanSheetMath.Readable(3 * Math.PI / 4), -Math.PI / 4), "Text is never upside down.");
   }
 
   private static void SheetViews()

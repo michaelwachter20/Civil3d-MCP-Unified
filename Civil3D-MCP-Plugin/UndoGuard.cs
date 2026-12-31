@@ -391,7 +391,8 @@ internal static class UndoGuard
       state.LastAiEndUtc = DateTime.UtcNow;
       if (step == null) return;
       step.Edit = succeeded && !keptNothing;
-      if (!step.Edit) step.KeptNothingBecause = succeeded ? "a measurement, nothing kept" : "failed, nothing kept";
+      if (!step.Edit) step.KeptNothingBecause = succeeded ? "a measurement, nothing kept"
+        : step.RanCommands ? "stopped by an error; what its commands had already done stays" : "failed, nothing kept";
       state.Steps.Add(step);
     }
     catch (Exception)

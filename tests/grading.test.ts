@@ -1,5 +1,5 @@
 // Guards the input shapes (zod) of the grading-group, grading and feature-line actions, using the REAL schemas from
-// src/tools/domains/gradingDomain.ts (tests/helpers/realSchemas.ts). The group and grading actions are unsupported and
+// src/tools/domains/gradingDomain.ts (tests/helpers/realSchemas.ts). The group actions and those on gradings already made are unsupported and
 // in no tool, so their action schemas are checked directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
@@ -87,28 +87,19 @@ describe("civil3d_grading_list input schema", () => {
 // ─── civil3d_grading_create ───────────────────────────────────────────────
 
 describe("civil3d_grading_create input schema", () => {
-  it("accepts minimal args", () => {
-    expect(GradingCreateSchema.safeParse({
-      groupName: "GG-1",
-      featureLineName: "FL-PAD",
-    }).success).toBe(true);
+  const pad = { featureLineName: "FL-PAD", side: "outside", target: "distance", value: 10, slope: -2 };
+
+  it("takes a side, a target, its value and a slope", () => {
+    expect(GradingCreateSchema.safeParse(pad).success).toBe(true);
+    expect(GradingCreateSchema.safeParse({ featureLineName: "8F06", side: "left", target: "surface", cutSlope: 2, fillSlope: 3, criteriaName: "Grade to Surface" }).success).toBe(true);
   });
 
-  it("accepts all optional fields", () => {
-    expect(GradingCreateSchema.safeParse({
-      groupName: "GG-1",
-      featureLineName: "FL-PAD",
-      criteriaName: "Grade to Surface",
-      side: "left",
-    }).success).toBe(true);
-  });
-
-  it("rejects invalid side", () => {
-    expect(GradingCreateSchema.safeParse({
-      groupName: "GG-1",
-      featureLineName: "FL-PAD",
-      side: "uphill",
-    }).success).toBe(false);
+  it("never guesses the line, the side or the target", () => {
+    for (const left of ["featureLineName", "side", "target"]) {
+      expect(GradingCreateSchema.safeParse({ ...pad, [left]: undefined }).success).toBe(false);
+    }
+    expect(GradingCreateSchema.safeParse({ ...pad, side: "uphill" }).success).toBe(false);
+    expect(GradingCreateSchema.safeParse({ ...pad, cutSlope: -2 }).success).toBe(false);
   });
 });
 
