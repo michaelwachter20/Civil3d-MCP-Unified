@@ -182,6 +182,13 @@ describe("what the first live runs found", () => {
     expect(source).toContain("dryRun ? CivilExecution.MeasureAsync(Run)");
   });
 
+  it("doesn't let a click meant for one question allow the next, and says which thing it is about", () => {
+    const window = plugin("ConsentWindow.cs");
+    expect(window).toMatch(/Content = "Allow"[^}]*IsEnabled = false/);
+    expect(window.indexOf("allow.IsEnabled = true;")).toBeGreaterThan(window.indexOf("timer.Tick +="));
+    expect(plugin("ChangeConsent.cs")).toContain("Words(request.Method) + Named(request.Parameters)");
+  });
+
   it("clears the unsaved mark after a save under a new name only once the file is there", () => {
     expect(plugin("DrawingCommands.cs")).toMatch(/checks\.All\(check => check\.Verified\)[^;]*SameFile\(database\.Filename, targetPath\)\)\s*Autodesk\.AutoCAD\.Internal\.Utils\.SetDbmod\(0, database\);/);
   });

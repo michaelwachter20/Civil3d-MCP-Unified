@@ -6,7 +6,8 @@ What was left from the reviews of other Civil 3D and AutoCAD servers. The plugin
 
 **New on the ribbon: AI Limits** (all off by default, enforced inside the plugin)
 
-- **Ask me first**: Civil 3D shows what the AI wants to change and waits for your Allow. No answer in 50 s counts as no.
+- **Ask me first**: Civil 3D shows what the AI wants to change and waits for your Allow. No answer in 50 s counts as no,
+  and Allow only works after a second, so a quick click can't approve the next question.
 - **Only this drawing**: the AI may change one drawing and only read the others.
 - **Hide text and pictures**: no pictures of the view and no words out of texts, labels and block attributes; C# and
   AutoCAD commands, which could read them, are refused.

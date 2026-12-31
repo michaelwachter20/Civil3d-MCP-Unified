@@ -100,10 +100,21 @@ internal static class ChangeConsent
       "executeCode" => "run C# code it wrote",
       "runAcadCommand" => "run an AutoCAD command: " + request.Parameters?["command"]?.ToJsonString(),
       "scriptRun" => "run the saved script " + request.Parameters?["name"],
-      _ => Words(request.Method),
+      _ => Words(request.Method) + Named(request.Parameters),
     };
     var line = said.Length == 0 ? words : $"{words} (it says: {said})";
     return line.Length > 400 ? line[..400] + "..." : line;
+  }
+
+  /// <summary>Which one it is about, so two questions in a row can be told apart: " 'C-101'" from a name the AI sent, the
+  /// plain name before others such as layoutName; empty without one.</summary>
+  internal static string Named(JsonObject? parameters)
+  {
+    var name = parameters?.Where(pair => pair.Key.EndsWith("name", StringComparison.OrdinalIgnoreCase))
+      .OrderBy(pair => pair.Key.Equals("name", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+      .Select(pair => pair.Value is JsonValue value && value.TryGetValue<string>(out var text) ? text.Trim() : "")
+      .FirstOrDefault(text => text.Length > 0);
+    return name == null ? "" : $" '{(name.Length > 80 ? name[..80] + "..." : name)}'";
   }
 
   /// <summary>"createSurfaceFromDem" as "create surface from dem".</summary>

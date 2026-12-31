@@ -21,7 +21,9 @@ internal static class ConsentWindow
   {
     var remaining = timeoutSeconds;
     var countdown = new TextBlock { Margin = new Thickness(0, 8, 0, 0), Opacity = 0.7 };
-    var allow = new Button { Content = "Allow", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0) };
+    // Off for the first second: several windows in a row open at one spot, and a quick click on one could allow the next
+    // unread (seen live 2026-12-31: a yes 0.6 s after the window opened).
+    var allow = new Button { Content = "Allow", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsEnabled = false };
     var deny = new Button { Content = "Don't allow", MinWidth = 90, IsDefault = true, IsCancel = true };
     var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
       Margin = new Thickness(0, 14, 0, 0) };
@@ -72,6 +74,7 @@ internal static class ConsentWindow
     timer.Tick += (_, _) =>
     {
       remaining--;
+      allow.IsEnabled = true;
       Tick();
       if (remaining <= 0)
       {
