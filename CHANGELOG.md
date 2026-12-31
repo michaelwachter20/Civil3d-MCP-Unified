@@ -119,6 +119,7 @@ too, so install both parts.
 - **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
 - **Putting a label's own text back works.** `label_set_text` with `clear` always failed, because Civil 3D refuses a blank text.
 - **A resized pressure pipe keeps its ends.** Civil 3D left both at 0,0,0, so `validate_pressure_network` gave open ends there.
+- **Referencing by a drawing's path, with no shortcut project current,** names the action that takes a project folder. It asked for an input this one doesn't have.
 - **Undoing an AI change that brought in blocks or a sheet** was reported as not taking everything back when it had.
 - **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
   drawing, and the answer now says so.

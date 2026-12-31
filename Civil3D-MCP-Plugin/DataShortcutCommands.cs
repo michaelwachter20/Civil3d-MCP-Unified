@@ -227,7 +227,8 @@ public static class DataShortcutCommands
 
   /// <summary>Refuses when no project is current (CIVIL3D.INVALID_INPUT), otherwise loads it. Civil 3D's own commands
   /// answer a missing project with a window that stops every request.</summary>
-  internal static void RequireShortcutFolder()
+  /// <param name="nameOne">How the caller's action takes a project, when it has no <c>projectFolder</c> itself.</param>
+  internal static void RequireShortcutFolder(string? nameOne = null)
   {
     var (current, others) = Projects();
     if (current.Length > 0)
@@ -236,7 +237,7 @@ public static class DataShortcutCommands
       return;
     }
 
-    throw NoCurrentProject(others);
+    throw NoCurrentProject(others, nameOne);
   }
 
   /// <summary>
@@ -295,11 +296,11 @@ public static class DataShortcutCommands
   }
 
   /// <summary>CIVIL3D.INVALID_INPUT for no current shortcut project, naming the working folder's projects.</summary>
-  private static JsonRpcDispatchException NoCurrentProject(List<string> others)
+  private static JsonRpcDispatchException NoCurrentProject(List<string> others, string? nameOne = null)
   {
     var choices = others.Count > 0 ? $" Its projects are: {string.Join(", ", others)}." : string.Empty;
     return new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-      $"Nothing was started: no shortcut project is current in '{Shortcuts.GetWorkingFolder()}'.{choices} Name one with projectFolder; publishing makes it if it's new.");
+      $"Nothing was started: no shortcut project is current in '{Shortcuts.GetWorkingFolder()}'.{choices} {nameOne ?? "Name one with projectFolder; publishing makes it if it's new."}");
   }
 
   /// <summary>
@@ -740,7 +741,8 @@ public static class DataShortcutCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{objectType}' isn't a kind of object data shortcuts carry.");
       }
 
-      RequireShortcutFolder();
+      // This action has no projectFolder (seen live 2026-12-31: the message asked for one).
+      RequireShortcutFolder("Use data_shortcut_reference instead: it takes projectFolder and makes that project current.");
       if (!PublishedItems().Any(item => string.Equals((string?)item["name"], objectName, StringComparison.OrdinalIgnoreCase)
             && IsType(item["type"] ?? string.Empty, objectType)))
       {
