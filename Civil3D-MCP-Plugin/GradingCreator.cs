@@ -11,7 +11,7 @@
 //     Esc queued after it;
 //   - a side that already has a grading asks for a start point instead, and nothing is made;
 //   - grading to a surface uses the toolbar's own target surface, without asking: with one surface that one, with several
-//     the one it had before. Only a person can change it ("Set the target surface"). So the slope's end line is checked
+//     the one it had before. Only a person can change it ("Set the target surface"; it stays after the toolbar closes). So the slope's end line is checked
 //     against the surface asked for (it lies on it exactly), and a grading to another one is taken back.
 // Runs in one command context inside an UNDO group, which a second one closes, through CivilExecution's host gate. What was
 // made is read back.
@@ -207,7 +207,7 @@ internal static class GradingCreator
       .Select(id => transaction.GetObject(id, OpenMode.ForRead)).OfType<Autodesk.Civil.DatabaseServices.Surface>()
       .FirstOrDefault(surface => LiesOn(outer, surface));
     return $"Civil 3D graded to {(reached != null ? $"surface '{reached.Name}'" : "something else")}, not to '{wanted}': its Grading Creation Tools have another target surface, and only a person can change that. " +
-      $"Ask the user to open them (Home tab, Grading), press 'Set the target surface', choose '{wanted}' and close the toolbar. Then try again.";
+      $"Ask the user to open them (Home tab, Grading), press 'Set the target surface', choose '{wanted}', press OK and close the toolbar. Then try again.";
   }
 
   /// <summary>Whether every point of the line is on the surface; points beside it are left out, unless they all are.</summary>
@@ -369,7 +369,7 @@ internal static class GradingCreator
     var why = printed.Any(line => line.Contains("Select the start point", StringComparison.OrdinalIgnoreCase))
       ? $"The {side} side of this line already has a grading. The user can change or delete that one in Civil 3D."
       : target == GradingTargetType.Surface
-        ? "The slope may not reach the surface. Or Civil 3D has no target surface chosen, and only a person can do that: ask the user to open Create Grading Tools (Home tab, Grading), press 'Set the target surface', choose it and close the toolbar. Then try again."
+        ? "The slope may not reach the surface. Or Civil 3D has no target surface chosen, and only a person can do that: ask the user to open Create Grading Tools (Home tab, Grading), press 'Set the target surface', choose it, press OK and close the toolbar. Then try again."
         : $"Civil 3D made no grading{(stopped != null ? $" ({stopped})" : string.Empty)}. The slopes may not reach the target, or the line crosses another one.";
     return new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED",
       $"No grading was made. {why}{(printed.Count > 0 ? $" Civil 3D said: {string.Join(" | ", printed.TakeLast(6))}" : string.Empty)}");
