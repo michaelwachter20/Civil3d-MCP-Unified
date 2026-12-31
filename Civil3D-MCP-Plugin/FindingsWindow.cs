@@ -93,6 +93,11 @@ public static class FindingsWindow
     {
       if (_list?.SelectedItem is Finding finding) GoTo(finding);
     };
+    // A click on the line already chosen changes no selection, but the user wants to go there again.
+    _list.PreviewMouseLeftButtonDown += (_, click) =>
+    {
+      if (click.OriginalSource is DependencyObject clicked && ItemsControl.ContainerFromElement(_list, clicked) is ListViewItem { IsSelected: true, Content: Finding same }) GoTo(same);
+    };
     var panel = new DockPanel { Margin = new Thickness(12) };
     DockPanel.SetDock(_notes, Dock.Top);
     panel.Children.Add(_notes);

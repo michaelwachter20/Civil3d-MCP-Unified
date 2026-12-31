@@ -162,19 +162,37 @@ internal static class AcadCommandGuard
   /// <summary>Whether an answer is coordinates ("0,0", "@10,5", "-3.5,2,0", "@10&lt;45").</summary>
   private static readonly HashSet<string> ViewCommands = new(StringComparer.OrdinalIgnoreCase) { "ZOOM", "Z", "REGEN", "REGENALL", "REDRAW", "REDRAWALL" };
 
-  private static readonly HashSet<string> ViewAnswers = new(StringComparer.OrdinalIgnoreCase) { "", "E", "EXTENTS", "A", "ALL", "W", "WINDOW", "C", "CENTER", "P", "PREVIOUS", "S", "SCALE" };
-
   /// <summary>
-  /// True for a zoom or redraw and nothing else, which "Ask me first" doesn't ask about. Every answer must be a zoom
-  /// option, a number or a point: an answer left over when the command ends runs as a command of its own, so any other
-  /// word makes it a change.
+  /// True for a zoom or redraw and nothing else, which "Ask me first" doesn't ask about. Only the whole shapes below
+  /// count: an answer left over when the command ends runs as a command of its own, and the zoom letters are aliases of
+  /// others (E is ERASE, C is CIRCLE), so ZOOM, E, E, ALL erased the drawing without asking (review, 2026-12-31).
   /// </summary>
   public static bool OnlyChangesView(object[] tokens)
   {
-    static string Bare(string word) => word.Trim().TrimStart('_', '.', '-', '\'');
+    static string Bare(string word) => word.TrimStart('_', '.', '-', '\'');
     if (tokens.Length == 0 || tokens[0] is not string command || !ViewCommands.Contains(Bare(command))) return false;
-    return tokens.Skip(1).All(token => token is not string answer || ViewAnswers.Contains(Bare(answer))
-      || answer.Any(char.IsDigit) && answer.All(letter => char.IsDigit(letter) || letter is '.' or ',' or '-' or '+' or 'x' or 'X' or 'p' or 'P'));
+    if (Bare(command).ToUpperInvariant() is not ("ZOOM" or "Z")) return tokens.Length == 1;
+    // One letter per answer: an option, # a scale, @ a point, ? anything else.
+    var shape = string.Concat(tokens.Skip(1).Select(token => token switch
+    {
+      double or float or int or long or decimal => "#",
+      string text when text.Any(char.IsControl) => "?",
+      string text when LooksLikePoint(text) => "@",
+      string text when System.Text.RegularExpressions.Regex.IsMatch(text, @"^(\d+\.?\d*|\.\d+)(x|xp)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) => "#",
+      string text => Bare(text).ToUpperInvariant() switch
+      {
+        "E" or "EXTENTS" => "E",
+        "A" or "ALL" => "A",
+        "P" or "PREVIOUS" => "P",
+        "W" or "WINDOW" => "W",
+        "C" or "CENTER" => "C",
+        "S" or "SCALE" => "S",
+        _ => "?",
+      },
+      { } other when other.GetType().Name is "Point2d" or "Point3d" => "@",
+      _ => "?",
+    }));
+    return shape is "E" or "A" or "P" or "W@@" or "@@" or "C@#" or "S#" or "#";
   }
 
   private static bool LooksLikePoint(string text) =>

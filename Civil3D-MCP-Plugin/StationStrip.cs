@@ -14,17 +14,24 @@ internal readonly record struct StripStation(double Station, (double X, double Y
 
 internal static class StationStrip
 {
+  /// <summary>How far either side of an angle point the caller puts its two stations, in drawing units.</summary>
+  internal const double BesideAnglePoint = 1e-4;
+  private const double SamePlace = 1e-3;
+
   /// <summary>
   /// The closed outline (last corner not repeated) of the strip through <paramref name="stations"/>, in station order:
   /// up the left edge and back down the right one, without corners that lie within <paramref name="tolerance"/> of the
-  /// line between their neighbours. Null with a reason when an edge runs backwards (the strip is wider than a curve's
-  /// radius) or the outline crosses itself: a volume inside such an outline would mean nothing.
+  /// line between their neighbours. At an angle point (two stations at one place looking different ways, which the caller
+  /// puts either side of it) both edges run to the corner where the two sides' offsets meet. Null with a reason when an
+  /// edge runs backwards (the strip is wider than a curve's radius), a corner has no such place, or the outline crosses
+  /// itself: a volume inside such an outline would mean nothing.
   /// </summary>
   public static (List<(double X, double Y)>? Outline, string? Problem) Outline(IReadOnlyList<StripStation> stations, double tolerance = 0.001)
   {
     if (stations.Count < 2) return (null, "it needs at least two stations");
     for (var i = 1; i < stations.Count; i++)
     {
+      if (IsAnglePoint(stations[i - 1], stations[i])) continue;
       var (before, here) = (stations[i - 1], stations[i]);
       var (dx, dy) = (here.Center.X - before.Center.X, here.Center.Y - before.Center.Y);
       foreach (var (from, to, side) in new[] { (before.Left, here.Left, "left"), (before.Right, here.Right, "right") })
@@ -36,8 +43,11 @@ internal static class StationStrip
       }
     }
 
-    var left = Thin(stations.Select(item => item.Left).ToList(), tolerance);
-    var right = Thin(stations.Select(item => item.Right).ToList(), tolerance);
+    var (leftEdge, leftProblem) = Edge(stations, item => item.Left, "left");
+    var (rightEdge, rightProblem) = Edge(stations, item => item.Right, "right");
+    if ((leftProblem ?? rightProblem) is { } problem) return (null, problem);
+    var left = Thin(leftEdge, tolerance);
+    var right = Thin(rightEdge, tolerance);
     right.Reverse();
     var corners = new List<(double X, double Y)>();
     foreach (var corner in left.Concat(right))
@@ -49,6 +59,85 @@ internal static class StationStrip
     if (corners.Count > 1 && Distance(corners[0], corners[^1]) <= tolerance) corners.RemoveAt(corners.Count - 1);
     if (corners.Count < 3) return (null, "it has no width");
     return CrossesItself(corners) ? (null, "the strip crosses itself: use a shorter station range or smaller widths") : (corners, null);
+  }
+
+  /// <summary>Whether the alignment turns at once between two stations: they are at one place, and their edges aren't.</summary>
+  private static bool IsAnglePoint(StripStation before, StripStation here)
+  {
+    if (Distance(before.Center, here.Center) > SamePlace) return false;
+    var (one, other) = (Across(before), Across(here));
+    return Math.Abs(one.X * other.Y - one.Y * other.X) > 1e-6 || one.X * other.X + one.Y * other.Y < 0;
+  }
+
+  /// <summary>The direction to the left at a station, one long.</summary>
+  private static (double X, double Y) Across(StripStation station)
+  {
+    var length = Distance(station.Left, station.Right);
+    return length <= 0 ? (0, 0) : ((station.Left.X - station.Right.X) / length, (station.Left.Y - station.Right.Y) / length);
+  }
+
+  /// <summary>One edge of the strip, with its corners at angle points: outside a turn the two offsets are carried on to
+  /// where they meet, inside it they are cut back to where they cross.</summary>
+  private static (List<(double X, double Y)> Line, string? Problem) Edge(IReadOnlyList<StripStation> stations, Func<StripStation, (double X, double Y)> side, string name)
+  {
+    var line = new List<(double X, double Y)> { side(stations[0]) };
+    var floor = 0; // the last corner: nothing before it is cut back again
+    for (var i = 1; i < stations.Count; i++)
+    {
+      var (before, here) = (stations[i - 1], stations[i]);
+      var width = Distance(here.Center, side(here));
+      if (width <= 0 || !IsAnglePoint(before, here))
+      {
+        line.Add(side(here));
+        continue;
+      }
+
+      var (one, other) = (Across(before), Across(here));
+      var turnsLeft = one.X * other.Y - one.Y * other.X > 0;
+      if (turnsLeft != (name == "left"))
+      {
+        var together = 1 + one.X * other.X + one.Y * other.Y;
+        // A turn sharper than 120 degrees would carry the corner far out: there the edge goes straight across.
+        if (together > 0.5)
+        {
+          var sign = name == "left" ? width : -width;
+          line.Add((here.Center.X + sign * (one.X + other.X) / together, here.Center.Y + sign * (one.Y + other.Y) / together));
+        }
+
+        line.Add(side(here));
+        continue;
+      }
+
+      var crossed = false;
+      for (var next = i + 1; next < stations.Count && !crossed && !IsAnglePoint(stations[next - 1], stations[next]); next++)
+      {
+        for (var back = line.Count - 2; back >= floor && !crossed; back--)
+        {
+          if (Crossing(line[back], line[back + 1], side(stations[next - 1]), side(stations[next])) is not { } corner) continue;
+          line.RemoveRange(back + 1, line.Count - back - 1);
+          line.Add(corner);
+          floor = line.Count - 1;
+          line.Add(side(stations[next]));
+          i = next;
+          crossed = true;
+        }
+      }
+
+      if (!crossed) return (line, $"the {name} edge has no corner at the angle point near station {here.Station:0.##}: the strip is too wide for the length of road beside it");
+    }
+
+    return (line, null);
+  }
+
+  /// <summary>Where two segments cross or touch, or null.</summary>
+  private static (double X, double Y)? Crossing((double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
+  {
+    var (abX, abY, cdX, cdY) = (b.X - a.X, b.Y - a.Y, d.X - c.X, d.Y - c.Y);
+    var cross = abX * cdY - abY * cdX;
+    if (cross == 0) return null;
+    var along = ((c.X - a.X) * cdY - (c.Y - a.Y) * cdX) / cross;
+    var other = ((c.X - a.X) * abY - (c.Y - a.Y) * abX) / cross;
+    return along is >= -1e-9 and <= 1 + 1e-9 && other is >= -1e-9 and <= 1 + 1e-9 ? (a.X + along * abX, a.Y + along * abY) : null;
   }
 
   /// <summary>The points of an open line without those within <paramref name="tolerance"/> of the line that stays (Douglas-Peucker, no recursion).</summary>

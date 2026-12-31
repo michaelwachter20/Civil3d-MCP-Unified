@@ -194,10 +194,17 @@ internal static class AiPermissions
   /// </summary>
   public static async Task RequireDrawingWriteAsync()
   {
+    await RequireLimitsAsync();
+    if (PluginRuntime.InAiRequest) await ChangeConsent.RequireAsync();
+  }
+
+  /// <summary>The level and the one-drawing limit, before any window asks the user: a yes to a change that would be refused
+  /// anyway is a question for nothing.</summary>
+  public static async Task RequireLimitsAsync()
+  {
     if (!PluginRuntime.InAiRequest) return;
     RequireEditLevel();
     if (OnlyDrawing != null) await CivilExecution.OnMainThreadAsync(() => { RequireOnlyDrawing(); return Task.FromResult(true); });
-    await ChangeConsent.RequireAsync();
   }
 
   /// <summary>As a change starts (main thread): every limit again, since the user may have set one while it waited.</summary>

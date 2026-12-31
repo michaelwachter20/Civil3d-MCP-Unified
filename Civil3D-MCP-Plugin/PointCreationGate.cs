@@ -105,6 +105,7 @@ public static class PointCreationGate
         "civil3d_point action import_file (Civil 3D's own importer).");
     }
 
+    await AiPermissions.RequireLimitsAsync(); // a yes to what would be refused anyway couldn't matter
     var sinceNo = DateTime.UtcNow - _lastDeclinedUtc;
     if (sinceNo < TimeSpan.FromSeconds(DeclinedPauseSeconds))
     {

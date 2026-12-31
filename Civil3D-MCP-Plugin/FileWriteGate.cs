@@ -29,6 +29,7 @@ internal static class FileWriteGate
         $"Commands that write files are turned off for the AI (CIVIL3D_FILE_WRITE_COMMANDS=off): {command}. Use a dedicated tool (civil3d_drawing save with saveAs, PDF publishing, LandXML export), which writes only inside the allowed folders.");
     }
 
+    await AiPermissions.RequireLimitsAsync(); // a yes to what would be refused anyway couldn't matter
     var sinceNo = DateTime.UtcNow - _lastDeclinedUtc;
     if (sinceNo < TimeSpan.FromSeconds(DeclinedPauseSeconds))
     {

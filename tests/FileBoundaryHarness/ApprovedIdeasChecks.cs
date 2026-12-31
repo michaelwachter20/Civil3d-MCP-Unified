@@ -52,6 +52,16 @@ internal static class ApprovedIdeasChecks
     Must(!AcadCommandGuard.OnlyChangesView(["ZOOM", "E", "ERASE", "ALL", ""]), "a command after the zoom is a change");
     Must(!AcadCommandGuard.OnlyChangesView(["ERASE", "L", ""]), "erase is a change");
     Must(!AcadCommandGuard.OnlyChangesView([]), "nothing isn't a zoom");
+    foreach (var zoom in new object[][] { ["ZOOM", "0,0", "10,10"], ["Z", "C", "5,5", 100.0], ["ZOOM", "S", "2x"], ["ZOOM", "0.5"], ["'_ZOOM", "_P"], ["REDRAWALL"] })
+    {
+      Must(AcadCommandGuard.OnlyChangesView(zoom), $"{string.Join(" ", zoom)} only changes the view");
+    }
+
+    // What is left over when the zoom ends runs as a command: E is ERASE, C is CIRCLE.
+    foreach (var edit in new object[][] { ["ZOOM", "E", "E", "ALL", ""], ["REGEN", "E", "ALL", ""], ["ZOOM", "E", "C", "0,0", "10"], ["ZOOM", "E", ""], ["ZOOM", "E\nE"], ["ZOOM", "W", "0,0", "1,1", "P"] })
+    {
+      Must(!AcadCommandGuard.OnlyChangesView(edit), $"{string.Join(" ", edit)} can change the drawing");
+    }
   }
 
   private static void World()
@@ -122,6 +132,27 @@ internal static class ApprovedIdeasChecks
     Must(StationStrip.Outline(Enumerable.Range(0, 361).Select(step => Round(step / 2.0, 60, 10)).ToList()).Problem!.Contains("left"), "wider than the radius is refused, naming the side");
     Must(StationStrip.Outline(Enumerable.Range(0, 801).Select(step => Round(step / 2.0, 10, 10)).ToList()).Problem!.Contains("crosses"), "a strip around more than a full circle is refused");
     Must(StationStrip.Outline([straight[0]]).Problem != null, "one station is no strip");
+
+    // Two legs of 100 with an angle point between them, turned left by some degrees, 10 left and 5 right. Inside the turn
+    // the strip loses 10^2 tan(d/2), outside it gains 5^2 tan(d/2).
+    static List<StripStation> Bend(double degrees, double left, double right, int second = 100)
+    {
+      var turn = degrees * Math.PI / 180;
+      var (c, s) = (Math.Cos(turn), Math.Sin(turn));
+      var stations = Enumerable.Range(0, 100).Select(x => At(x, 0, 0, 1, left, right)).Append(At(100 - 1e-4, 0, 0, 1, left, right)).ToList();
+      stations.AddRange(Enumerable.Range(0, second + 1).Select(step => step == 0 ? 1e-4 : step).Select(along => At(100 + along * c, along * s, -s, c, left, right)));
+      return stations;
+    }
+
+    foreach (var degrees in new[] { 5.0, 45, 90, -30 })
+    {
+      var bend = Math.Tan(Math.Abs(degrees) * Math.PI / 360);
+      var expected = 3000 + (degrees > 0 ? 25 - 100 : 100 - 25) * bend;
+      var (corner, refused) = StationStrip.Outline(Bend(degrees, 10, 5));
+      Must(corner != null && Near(Math.Abs(Area(corner)), expected, 0.01), $"a bend of {degrees} degrees covers {expected:0.###} (got {(corner == null ? refused : Area(corner).ToString())})");
+    }
+
+    Must(StationStrip.Outline(Bend(90, 10, 5, 4)).Problem!.Contains("angle point"), "a leg shorter than the strip is wide is refused, saying why");
   }
 
   private static double Area(IReadOnlyList<(double X, double Y)> corners) =>

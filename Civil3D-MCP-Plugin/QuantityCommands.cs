@@ -285,10 +285,15 @@ public static class QuantityCommands
       throw Bad($"Stations {from:0.###} to {to:0.###} must run forward within alignment '{alignment.Name}' ({alignment.StartingStation:0.###} to {alignment.EndingStation:0.###}).");
     }
 
-    // Even steps, plus the points where tangents and curves meet so a corner isn't cut.
+    // Even steps, plus a station just before and just after each point where tangents and curves meet: at an angle point
+    // the alignment has two directions, and StationStrip makes the corner from both.
+    const double Beside = StationStrip.BesideAnglePoint;
     var steps = Math.Clamp((int)Math.Ceiling(to - from), 1, 4000);
+    var joints = alignment.GetStationSet(StationTypes.GeometryPoint).Select(item => item.RawStation)
+      .Where(item => item > alignment.StartingStation + 2 * Beside && item < alignment.EndingStation - 2 * Beside).ToList();
     var stations = Enumerable.Range(0, steps + 1).Select(step => step == steps ? to : from + (to - from) * step / steps)
-      .Concat(alignment.GetStationSet(StationTypes.GeometryPoint).Select(item => item.RawStation).Where(item => item > from && item < to))
+      .Where(item => !joints.Any(joint => Math.Abs(joint - item) < Beside))
+      .Concat(joints.SelectMany(joint => new[] { joint - Beside, joint + Beside }).Where(item => item > from - Beside / 2 && item < to + Beside / 2))
       .Distinct().OrderBy(item => item).ToList();
     (double X, double Y) At(double station, double offset)
     {

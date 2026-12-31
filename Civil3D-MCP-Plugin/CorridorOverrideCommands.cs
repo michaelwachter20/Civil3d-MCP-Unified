@@ -33,11 +33,12 @@ public static class CorridorOverrideCommands
       List<Dictionary<string, object?>>? section = null;
       if (station is { } asked)
       {
-        section = SectionAt(baseline, asked).Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>().Select(part => new Dictionary<string, object?>
+        section = SectionsAt(baseline, asked).SelectMany(found => found.Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>().Select(part => new Dictionary<string, object?>
         {
+          ["regionIndex"] = found.Region,
           ["subassembly"] = NameOf(transaction, part),
           ["parameters"] = part.Parameters.Select(Describe).ToList(),
-        }).ToList();
+        })).ToList();
       }
 
       return new Dictionary<string, object?>
@@ -56,7 +57,7 @@ public static class CorridorOverrideCommands
 
   /// <summary>
   /// setCorridorOverrides: parameters of corridor <c>corridorName</c> (required) changed at single stations of baseline
-  /// <c>baselineIndex</c> (default 0). <c>overrides</c> [{station, subassembly, parameter, value, comment}] sets a value,
+  /// <c>baselineIndex</c> (default 0). <c>overrides</c> [{station, subassembly, parameter, value, comment, regionIndex}] sets a value,
   /// or with <c>clear</c> true puts the design value back; <c>clearStations</c> takes away every override at those
   /// stations, ones made by hand included. Each station must be one the corridor has a section at (region_edit
   /// addStations adds one). The corridor is rebuilt once and every value is read back: when Civil 3D didn't keep one,
@@ -88,17 +89,18 @@ public static class CorridorOverrideCommands
       var cleared = new List<double>();
       foreach (var station in clearStations)
       {
-        var region = baseline.BaselineRegions.Cast<BaselineRegion>().FirstOrDefault(item => item.GetOverriddenStations().Any(found => Same(found.Station, station)))
-          ?? throw Bad($"Station {station:0.###} has no override on baseline '{baseline.Name}'. Stations with one: {Stations(baseline)}. Nothing was changed.");
-        var exact = region.GetOverriddenStations().First(found => Same(found.Station, station)).Station;
-        region.RemoveOverriddenStation(exact);
-        cleared.Add(exact);
+        // Two regions can meet at a station and each have an override there: both go.
+        var found = baseline.BaselineRegions.Cast<BaselineRegion>()
+          .SelectMany(region => region.GetOverriddenStations().Where(item => Same(item.Station, station)).Select(item => (Region: region, item.Station))).ToList();
+        if (found.Count == 0) throw Bad($"Station {station:0.###} has no override on baseline '{baseline.Name}'. Stations with one: {Stations(baseline)}. Nothing was changed.");
+        foreach (var item in found) item.Region.RemoveOverriddenStation(item.Station);
+        cleared.Add(found[0].Station);
       }
 
       var done = new List<Dictionary<string, object?>>();
       foreach (var change in changes)
       {
-        var parameter = Find(transaction, baseline, change);
+        var (parameter, regionIndex) = Find(transaction, baseline, change);
         var before = Plain(parameter.ValueAsObject);
         if (change.Clear) parameter.ClearOverride();
         else SetValue(parameter, change);
@@ -106,6 +108,7 @@ public static class CorridorOverrideCommands
         done.Add(new Dictionary<string, object?>
         {
           ["station"] = change.Station,
+          ["regionIndex"] = regionIndex,
           ["subassembly"] = change.Subassembly,
           ["parameter"] = parameter.KeyName,
           ["before"] = before,
@@ -119,7 +122,7 @@ public static class CorridorOverrideCommands
       for (var index = 0; index < changes.Count; index++)
       {
         var change = changes[index];
-        var parameter = Find(transaction, baseline, change);
+        var (parameter, _) = Find(transaction, baseline, change);
         done[index]["value"] = Plain(parameter.ValueAsObject);
         done[index]["overridden"] = parameter.IsOverriden;
         if (parameter.IsOverriden == change.Clear || (!change.Clear && !Matches(parameter.ValueAsObject, change.Value!)))
@@ -152,7 +155,7 @@ public static class CorridorOverrideCommands
   }
 
   /// <summary>One asked-for change: a value, or the design value back.</summary>
-  private sealed record Change(double Station, string Subassembly, string Parameter, JsonValue? Value, bool Clear, string? Comment);
+  private sealed record Change(double Station, string Subassembly, string Parameter, JsonValue? Value, bool Clear, string? Comment, int? Region);
 
   private static JsonRpcDispatchException Bad(string message) => new("CIVIL3D.INVALID_INPUT", message);
 
@@ -170,40 +173,53 @@ public static class CorridorOverrideCommands
       var value = row["value"] as JsonValue;
       if (clear == (value != null)) throw Bad($"overrides[{index}] needs a value, or clear=true to put the design value back (not both).");
       changes.Add(new Change(PluginRuntime.GetRequiredDouble(row, "station"), PluginRuntime.GetRequiredString(row, "subassembly"),
-        PluginRuntime.GetRequiredString(row, "parameter"), value, clear, PluginRuntime.GetOptionalString(row, "comment")));
+        PluginRuntime.GetRequiredString(row, "parameter"), value, clear, PluginRuntime.GetOptionalString(row, "comment"), PluginRuntime.GetOptionalInt(row, "regionIndex")));
     }
 
     return changes;
   }
 
-  /// <summary>The section built at a station of the baseline and its region, or a refusal naming the nearest ones.</summary>
-  private static (BaselineRegion Region, AppliedAssembly Section) SectionAt(Baseline baseline, double station)
+  /// <summary>The sections built at a station of the baseline, two where regions meet, each with its region's index; or a
+  /// refusal naming the nearest stations.</summary>
+  private static List<(int Region, AppliedAssembly Section)> SectionsAt(Baseline baseline, double station)
   {
     var all = new List<double>();
+    var sections = new List<(int Region, AppliedAssembly Section)>();
+    var index = 0;
     foreach (BaselineRegion region in baseline.BaselineRegions)
     {
       foreach (var (built, section) in CorridorCommands.RegionSections(baseline, region))
       {
-        if (Same(built, station)) return (region, section());
+        if (Same(built, station)) sections.Add((index, section()));
         all.Add(built);
       }
+
+      index++;
     }
 
+    if (sections.Count > 0) return sections;
     var near = all.Distinct().OrderBy(item => Math.Abs(item - station)).Take(4).OrderBy(item => item).Select(item => item.ToString("0.###", CultureInfo.InvariantCulture));
     throw Bad($"The corridor has no section at station {station:0.###} on baseline '{baseline.Name}' (nearest: {string.Join(", ", near)}). Use one of those, or add the station with region_edit addStations.");
   }
 
-  private static IAppliedSubassemblyParam Find(Transaction transaction, Baseline baseline, Change change)
+  private static (IAppliedSubassemblyParam Parameter, int Region) Find(Transaction transaction, Baseline baseline, Change change)
   {
-    var parts = SectionAt(baseline, change.Station).Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>()
-      .Select(part => (Name: NameOf(transaction, part), Part: part)).ToList();
+    var parts = SectionsAt(baseline, change.Station).Where(found => change.Region == null || found.Region == change.Region)
+      .SelectMany(found => found.Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>().Select(part => (Name: NameOf(transaction, part), Part: part, found.Region))).ToList();
+    if (parts.Count == 0) throw Bad($"Region {change.Region} has no section at station {change.Station:0.###}. overrides_get lists the regions; leave regionIndex out where only one region has the station.");
     var named = parts.Where(part => string.Equals(part.Name, change.Subassembly, StringComparison.OrdinalIgnoreCase)).ToList();
     if (named.Count == 0) throw LookupUtils.NotFound("Subassembly", change.Subassembly, parts.Select(part => part.Name), $"in the section at station {change.Station:0.###}");
+    if (named.Select(item => item.Region).Distinct().ToList() is { Count: > 1 } shared)
+    {
+      throw Bad($"Regions {string.Join(" and ", shared)} meet at station {change.Station:0.###} and both have '{change.Subassembly}': say which one with regionIndex.");
+    }
+
     if (named.Count > 1) throw Bad($"The section at station {change.Station:0.###} has {named.Count} subassemblies named '{change.Subassembly}': give them different names first.");
     var known = named[0].Part.Parameters;
-    return known.FirstOrDefault(item => string.Equals(item.KeyName, change.Parameter, StringComparison.OrdinalIgnoreCase))
+    var parameter = known.FirstOrDefault(item => string.Equals(item.KeyName, change.Parameter, StringComparison.OrdinalIgnoreCase))
       ?? known.FirstOrDefault(item => string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase))
       ?? throw LookupUtils.NotFound("Parameter", change.Parameter, known.Select(item => item.KeyName), $"on subassembly '{named[0].Name}'");
+    return (parameter, named[0].Region);
   }
 
   private static string NameOf(Transaction transaction, AppliedSubassembly part) =>

@@ -129,6 +129,17 @@ internal static class PageSetupCommands
         // Another plotter names its papers its own way: keep the size.
         paper = media.FirstOrDefault(item => item == oldMedia) ?? PaperMath.SameSizeMedia(media, oldSize)
           ?? throw Invalid($"{plotter} has no paper of this layout's size. Give paperSize too.");
+        // When it lists that size only the other way round, turn the sheet with it, or a landscape border lands upright.
+        if (PaperMath.MediaSizeMm(paper) is { } now && now.Width > now.Height != oldSize.X > oldSize.Y)
+        {
+          turned = turned switch
+          {
+            PlotRotation.Degrees000 => PlotRotation.Degrees090,
+            PlotRotation.Degrees090 => PlotRotation.Degrees000,
+            PlotRotation.Degrees180 => PlotRotation.Degrees270,
+            _ => PlotRotation.Degrees180,
+          };
+        }
       }
 
       validator.SetPlotConfigurationName(layout, plotter, paper);

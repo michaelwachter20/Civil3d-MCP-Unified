@@ -61,7 +61,7 @@ public static class ImageCommands
         }
 
         pixels = definition.Size;
-        if (dryRun) return Answer(world.Place(pixels.X, pixels.Y, factor), pixels, null, null);
+        if (dryRun) return Answer(world.Place(pixels.X, pixels.Y, factor), pixels, CivilObjectUtils.ModelExtents(database, transaction), null);
 
         var dictionaryId = RasterImageDef.GetImageDictionary(database);
         if (dictionaryId.IsNull) dictionaryId = RasterImageDef.CreateImageDictionary(database);

@@ -141,7 +141,7 @@ describe("the user's limits in the plugin", () => {
     const gate = plugin("CivilExecution.cs");
     expect(gate).toMatch(/AiPermissions\.RequireDrawingWrite/);
     // Every place that writes outside CivilExecution's own transaction checks for itself.
-    for (const file of ["DrawingCommands.cs", "DataShortcutCommands.cs", "GradingCreator.cs", "PointCommands.cs", "CorridorCommands.cs", "ScriptCommands.cs"]) {
+    for (const file of ["DrawingCommands.cs", "DataShortcutCommands.cs", "GradingCreator.cs", "PointCreationGate.cs", "FileWriteGate.cs", "CorridorCommands.cs", "ScriptCommands.cs"]) {
       expect(plugin(file), file).toMatch(/AiPermissions\.Require/);
     }
   });

@@ -150,6 +150,7 @@ public static class ViewImageCommands
 
         var bytes = CropToArea(File.ReadAllBytes(path), aspect);
         var (pixelWidth, pixelHeight) = PngSize(bytes) ?? (width, height);
+        var (pictured, corners, about) = PicturedWindow(document, database, area, window, plotWindow, layout.ModelType);
         return new Dictionary<string, object?>
         {
           ["mcpImages"] = new[] { new Dictionary<string, object?> { ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(bytes) } },
@@ -157,8 +158,10 @@ public static class ViewImageCommands
           {
             ["layout"] = layoutName,
             ["area"] = area,
-            ["window"] = PicturedWindow(document, database, area, window, layout.ModelType),
+            ["window"] = pictured,
             ["windowIn"] = layout.ModelType ? "drawing coordinates" : "sheet units",
+            ["corners"] = corners,
+            ["windowNote"] = about,
             ["width"] = pixelWidth,
             ["height"] = pixelHeight,
             ["bytes"] = bytes.Length,
@@ -178,28 +181,46 @@ public static class ViewImageCommands
 
   /// <summary>
   /// The part of the drawing the picture shows, so a place in it can be read back as coordinates: the window asked for, the
-  /// view on screen (a turned view gives the box around it), or the drawing's stored extents, which can be a little old.
-  /// Null when it can't be told.
+  /// view on screen, or the drawing's stored extents, which can be a little old. In a turned view (a view twist) the
+  /// picture is turned with it, so its four corners are given instead of a window. Null when it can't be told.
   /// </summary>
-  private static object? PicturedWindow(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? asked, bool model)
+  private static (object? Window, object? Corners, string? Note) PicturedWindow(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area,
+    Extents2d? asked, Extents2d? plotted, bool model)
   {
     static object Box(Extents2d box) => new { minX = Math.Round(box.MinPoint.X, 4), minY = Math.Round(box.MinPoint.Y, 4), maxX = Math.Round(box.MaxPoint.X, 4), maxY = Math.Round(box.MaxPoint.Y, 4) };
-    if (asked is { } given) return Box(given);
     try
     {
+      using var view = document.Editor.GetCurrentView();
+      var turned = model && Math.Abs(Math.IEEERemainder(view.ViewTwist, 2 * Math.PI)) > 1e-6;
       if (area == "extents")
       {
+        if (turned) return (null, null, "The view is turned, and so is the picture: no window can be given for it. Ask for area=window or area=display to get corners.");
         var (min, max) = model ? (database.Extmin, database.Extmax) : (database.Pextmin, database.Pextmax);
-        return max.X > min.X && max.Y > min.Y ? Box(new Extents2d(min.X, min.Y, max.X, max.Y)) : null;
+        return (max.X > min.X && max.Y > min.Y ? Box(new Extents2d(min.X, min.Y, max.X, max.Y)) : null, null, null);
       }
 
-      using var view = document.Editor.GetCurrentView();
-      var shown = new Extents2d(view.CenterPoint.X - view.Width / 2, view.CenterPoint.Y - view.Height / 2, view.CenterPoint.X + view.Width / 2, view.CenterPoint.Y + view.Height / 2);
-      return Box(model ? DisplayBox(DisplayToWorld(view.ViewTwist, view.ViewDirection, view.Target), shown) : shown);
+      if (asked is { } given && !turned) return (Box(given), null, null);
+      var shown = plotted ?? new Extents2d(view.CenterPoint.X - view.Width / 2, view.CenterPoint.Y - view.Height / 2, view.CenterPoint.X + view.Width / 2, view.CenterPoint.Y + view.Height / 2);
+      if (!model) return (Box(shown), null, null);
+      var toWorld = DisplayToWorld(view.ViewTwist, view.ViewDirection, view.Target);
+      if (!turned) return (Box(DisplayBox(toWorld, shown)), null, null);
+      object Corner(double x, double y)
+      {
+        var place = new Point3d(x, y, 0).TransformBy(toWorld);
+        return new { x = Math.Round(place.X, 4), y = Math.Round(place.Y, 4) };
+      }
+
+      return (null, new
+      {
+        topLeft = Corner(shown.MinPoint.X, shown.MaxPoint.Y),
+        topRight = Corner(shown.MaxPoint.X, shown.MaxPoint.Y),
+        bottomLeft = Corner(shown.MinPoint.X, shown.MinPoint.Y),
+        bottomRight = Corner(shown.MaxPoint.X, shown.MinPoint.Y),
+      }, "The view is turned, and so is the picture: corners gives the drawing coordinates of its four corners.");
     }
     catch (Exception)
     {
-      return null;
+      return (null, null, null);
     }
   }
 

@@ -414,7 +414,7 @@ public static class CivilExecution
       if (requestContext != null) ExecutionContext.Restore(requestContext);
 
       // The user may have paused the AI, or the caller gone away, while this waited in the queue: run nothing then.
-      if (AiPermissions.RequestRefusal("queuedWork") is { } paused && PluginRuntime.InAiRequest)
+      if (AiPermissions.RequestRefusal(PluginRuntime.GetCurrentRequestOperation()) is { } paused && PluginRuntime.InAiRequest)
       {
         completion.TrySetException(paused);
         return;
@@ -724,7 +724,7 @@ public static class CivilExecution
       PluginRuntime.StartHostOperation();
       cancellationToken.ThrowIfCancellationRequested();
       // Pause is checked when a request arrives; a request already waiting here when the user paused must not run.
-      if (PluginRuntime.InAiRequest && AiPermissions.RequestRefusal("queuedWork") is { } paused) throw paused;
+      if (PluginRuntime.InAiRequest && AiPermissions.RequestRefusal(PluginRuntime.GetCurrentRequestOperation()) is { } paused) throw paused;
       return await action();
     }
     finally
