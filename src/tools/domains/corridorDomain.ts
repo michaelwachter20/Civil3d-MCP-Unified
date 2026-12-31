@@ -422,7 +422,7 @@ const CorridorOverridesGetArgsSchema = z.object({
 /** One subassembly parameter at one station: a value, or `clear` to put the design value back. */
 const CorridorOverrideSchema = z.object({
   station: z.number().finite(),
-  /** Only needed at a station where two regions meet and both have the subassembly. */
+  /** A check, seldom needed: refused when the station's section isn't this region's (where two meet it is the first's). */
   regionIndex: z.number().int().nonnegative().optional(),
   subassembly: z.string().min(1),
   parameter: z.string().min(1),
@@ -543,7 +543,7 @@ const canonicalCorridorInputShape = {
   includeStations: z.boolean().optional().describe("earthwork_by_code: return the per-station table (default true)"),
   leftWidth: z.number().nonnegative().optional().describe("compute_volumes: with rightWidth, count only this strip along the alignment (startStation, endStation optional)"),
   rightWidth: z.number().nonnegative().optional().describe("compute_volumes: the strip's width right of the alignment"),
-  overrides: z.array(CorridorOverrideSchema).optional().describe("overrides_set: {station, subassembly, parameter, value or clear, comment?, regionIndex? (where two regions meet)}; overrides_get with a station lists the names and values"),
+  overrides: z.array(CorridorOverrideSchema).optional().describe("overrides_set: {station, subassembly, parameter, value or clear, comment?, regionIndex? (refused when the section there is another region's)}; overrides_get with a station lists the names and values"),
   clearStations: z.array(z.number()).optional().describe("overrides_set: take away every override at these stations"),
   codes: z.array(z.string()).optional().describe("stakeout_list: point codes to list, * and ? allowed (section_at shows a corridor's codes)"),
   interval: z.number().positive().optional().describe("stakeout_list: only stations that are a multiple of this"),

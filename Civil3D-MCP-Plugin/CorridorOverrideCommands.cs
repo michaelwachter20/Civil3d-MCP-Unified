@@ -50,7 +50,8 @@ public static class CorridorOverrideCommands
         ["station"] = station,
         ["subassemblies"] = section,
         ["units"] = CivilObjectUtils.LinearUnits(database),
-        ["note"] = "An override keeps its value when the design changes, until it is cleared (overrides_set with clear, or clearStations).",
+        ["note"] = (station is { } at && Joint(baseline, at) ? JointNote + " " : string.Empty)
+          + "An override keeps its value when the design changes, until it is cleared (overrides_set with clear, or clearStations).",
       };
     });
   }
@@ -105,7 +106,6 @@ public static class CorridorOverrideCommands
       }
 
       var done = new List<Dictionary<string, object?>>();
-      var neighbours = changes.Select(change => ValuesByRegion(transaction, baseline, change)).ToList();
       foreach (var change in changes)
       {
         var (parameter, regionIndex) = Find(transaction, baseline, change);
@@ -145,11 +145,6 @@ public static class CorridorOverrideCommands
         done[index]["value"] = Plain(parameter.ValueAsObject);
         done[index]["overridden"] = parameter.IsOverriden;
         done[index]["shapeChanged"] = Shape(baseline, change.Station) != shapes[change.Station];
-        // Where two regions with the same assembly meet, Civil 3D keeps one override for both, whichever region's section
-        // it was set on (seen live 2026-12-31).
-        var also = ValuesByRegion(transaction, baseline, change)
-          .Where(now => now.Key != (int)done[index]["regionIndex"]! && neighbours[index].TryGetValue(now.Key, out var was) && !Equals(was, now.Value)).Select(now => now.Key).ToList();
-        if (also.Count > 0) done[index]["alsoChangedInRegions"] = also;
         if (parameter.IsOverriden == change.Clear || (!change.Clear && !Matches(parameter.ValueAsObject, change.Value!)))
         {
           throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
@@ -174,7 +169,7 @@ public static class CorridorOverrideCommands
         ["changed"] = done,
         ["clearedStations"] = cleared,
         ["regions"] = Overridden(baseline),
-        ["note"] = (done.Any(row => row.ContainsKey("alsoChangedInRegions")) ? "alsoChangedInRegions: the regions that meet at the station use the same assembly, and Civil 3D keeps one override for both, so both changed. " : "")
+        ["note"] = (changes.Any(change => Joint(baseline, change.Station)) ? JointNote + " " : "")
           + (done.Any(row => row["shapeChanged"] is false) ? "Where shapeChanged is false the section looks as it did before: the value may be the same, or not used there. " : "")
           + "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
       };
@@ -211,34 +206,59 @@ public static class CorridorOverrideCommands
     .SelectMany(found => found.Section.Points.Cast<CalculatedPoint>())
     .Select(point => point.StationOffsetElevationToBaseline).Select(at => FormattableString.Invariant($"{at.Y:0.####},{at.Z:0.####}")));
 
-  /// <summary>The sections built at a station of the baseline, two where regions meet, each with its region's index; or a
-  /// refusal naming the nearest stations.</summary>
+  /// <summary>
+  /// The section built at a station of the baseline, with the index of the region whose assembly made it; or a refusal
+  /// naming the nearest stations. Where two regions meet, Civil 3D's API gives one section, the first region's, for both
+  /// of them, whether or not they use the same assembly (seen live 2026-12-31): it is listed once, for its own region.
+  /// </summary>
   private static List<(int Region, AppliedAssembly Section)> SectionsAt(Baseline baseline, double station)
   {
     var all = new List<double>();
-    var sections = new List<(int Region, AppliedAssembly Section)>();
+    var sections = new List<(int Region, bool Own, AppliedAssembly Section)>();
     var index = 0;
     foreach (BaselineRegion region in baseline.BaselineRegions)
     {
       foreach (var (built, section) in CorridorCommands.RegionSections(baseline, region))
       {
-        if (Same(built, station)) sections.Add((index, section()));
+        if (Same(built, station) && section() is { } found) sections.Add((index, found.AssemblyId == region.AssemblyId, found));
         all.Add(built);
       }
 
       index++;
     }
 
-    if (sections.Count > 0) return sections;
+    if (sections.Count > 0)
+    {
+      return sections.OrderByDescending(item => item.Own).ThenBy(item => item.Region).DistinctBy(item => item.Section.AssemblyId)
+        .Select(item => (item.Region, item.Section)).ToList();
+    }
+
     var near = all.Distinct().OrderBy(item => Math.Abs(item - station)).Take(4).OrderBy(item => item).Select(item => item.ToString("0.###", CultureInfo.InvariantCulture));
     throw Bad($"The corridor has no section at station {station:0.###} on baseline '{baseline.Name}' (nearest: {string.Join(", ", near)}). Use one of those, or add the station with region_edit addStations.");
+  }
+
+  private const string JointNote = "Where two regions meet, Civil 3D has one section for both, made by the first region's assembly: a change there is listed under both.";
+
+  /// <summary>Whether two regions of the baseline both have a section at a station.</summary>
+  private static bool Joint(Baseline baseline, double station) =>
+    baseline.BaselineRegions.Cast<BaselineRegion>().Count(region => region.SortedStations().Any(item => Same(item, station))) > 1;
+
+  /// <summary>Why a region asked for has no section of its own at a station.</summary>
+  private static JsonRpcDispatchException NotOfRegion(Baseline baseline, double station, int asked, IEnumerable<int> has)
+  {
+    var regions = baseline.BaselineRegions.Cast<BaselineRegion>().ToList();
+    if (asked < 0 || asked >= regions.Count) return Bad($"Baseline '{baseline.Name}' has no region {asked} (0 to {regions.Count - 1}).");
+    var own = regions[asked].SortedStations().Where(item => !Same(item, station)).OrderBy(item => Math.Abs(item - station)).Take(1).ToList();
+    return Bad($"The section at station {station:0.###} belongs to region {string.Join(" and ", has)}, not {asked}. "
+      + (regions[asked].SortedStations().Any(item => Same(item, station)) ? "Where two regions meet, Civil 3D has one section for both, made by the first region's assembly. " : string.Empty)
+      + (own.Count > 0 ? $"Region {asked}'s nearest section of its own is at {own[0].ToString("0.###", CultureInfo.InvariantCulture)}. " : string.Empty) + "Nothing was changed.");
   }
 
   private static (IAppliedSubassemblyParam Parameter, int Region) Find(Transaction transaction, Baseline baseline, Change change)
   {
     var parts = SectionsAt(baseline, change.Station).Where(found => change.Region == null || found.Region == change.Region)
       .SelectMany(found => found.Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>().Select(part => (Name: NameOf(transaction, part), Part: part, found.Region))).ToList();
-    if (parts.Count == 0) throw Bad($"Region {change.Region} has no section at station {change.Station:0.###}. overrides_get lists the regions; leave regionIndex out where only one region has the station.");
+    if (parts.Count == 0) throw NotOfRegion(baseline, change.Station, change.Region ?? 0, SectionsAt(baseline, change.Station).Select(found => found.Region));
     var named = parts.Where(part => string.Equals(part.Name, change.Subassembly, StringComparison.OrdinalIgnoreCase)).ToList();
     if (named.Count == 0) throw LookupUtils.NotFound("Subassembly", change.Subassembly, parts.Select(part => part.Name), $"in the section at station {change.Station:0.###}");
     if (named.Select(item => item.Region).Distinct().ToList() is { Count: > 1 } shared)
@@ -252,21 +272,6 @@ public static class CorridorOverrideCommands
       ?? known.FirstOrDefault(item => string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase))
       ?? throw LookupUtils.NotFound("Parameter", change.Parameter, known.Select(item => item.KeyName), $"on subassembly '{named[0].Name}'");
     return (parameter, named[0].Region);
-  }
-
-  /// <summary>What a change's parameter is in each region with a section at its station: value and whether overridden.</summary>
-  private static Dictionary<int, (object? Value, bool Overridden)> ValuesByRegion(Transaction transaction, Baseline baseline, Change change)
-  {
-    var values = new Dictionary<int, (object? Value, bool Overridden)>();
-    foreach (var (region, section) in SectionsAt(baseline, change.Station))
-    {
-      var parameter = section.GetAppliedSubassemblies().Cast<AppliedSubassembly>()
-        .FirstOrDefault(part => string.Equals(NameOf(transaction, part), change.Subassembly, StringComparison.OrdinalIgnoreCase))?.Parameters
-        .FirstOrDefault(item => string.Equals(item.KeyName, change.Parameter, StringComparison.OrdinalIgnoreCase) || string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase));
-      if (parameter != null) values[region] = (Plain(parameter.ValueAsObject), parameter.IsOverriden);
-    }
-
-    return values;
   }
 
   private static string NameOf(Transaction transaction, AppliedSubassembly part) =>

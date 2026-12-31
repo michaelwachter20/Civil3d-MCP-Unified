@@ -154,8 +154,9 @@ too, so install both parts.
   nothing behind; data references and scripts warn. A data reference also warns when the drawing then has two
   surfaces of one name, which Civil 3D allows.
 - **Errors from Civil 3D name the call that was refused.**
-- **An override where two regions meet says when both changed.** Civil 3D keeps one override for both regions when they use the same
-  assembly; the answer named only the one asked for.
+- **Overrides where two regions meet.** Civil 3D has one section there for both regions, made by the first one's assembly.
+  `overrides_set` changed that section when asked for the second region's; it now says whose section it is and names
+  the second region's nearest own station.
 - **An unknown command's message points to the full name.** Project Explorer's commands run only with `Aecc` in front
   (`AeccRunProjectExplorerActions`), not under the short name in Autodesk's help.
 - **The Docker files are gone.** Nobody had run the server that way with Civil 3D, and a container can't reach the plugin.
