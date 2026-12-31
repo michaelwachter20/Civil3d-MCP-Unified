@@ -110,7 +110,7 @@ public static class PluginRuntime
   {
     if (CurrentCivilWarnings.Value is not { Events.Count: > 0 } warnings) return message;
     var more = warnings.Events.Count - 3 + warnings.More;
-    return $"{message} Civil 3D logged before this failed (its event window was kept closed, so tell the user): " +
+    return $"{message} Civil 3D logged before this failed (its event window doesn't open for them, so tell the user): " +
       string.Join(" | ", warnings.Events.Take(3).Select(one => $"{one.Type}: {one.Text}")) + (more > 0 ? $" (and {more} more)" : string.Empty);
   }
 
@@ -123,7 +123,7 @@ public static class PluginRuntime
     {
       ["events"] = warnings.Events,
       ["more"] = warnings.More > 0 ? warnings.More : null,
-      ["note"] = "Civil 3D logged these during this call. Its event window was kept closed, so tell the user (View tab, Event Viewer lists them).",
+      ["note"] = "Civil 3D logged these during this call. Its event window doesn't open for them, so tell the user (View tab, Event Viewer lists them).",
     });
     return answer;
   }
