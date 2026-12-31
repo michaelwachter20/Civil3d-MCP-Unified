@@ -154,6 +154,8 @@ too, so install both parts.
   nothing behind; data references and scripts warn. A data reference also warns when the drawing then has two
   surfaces of one name, which Civil 3D allows.
 - **Errors from Civil 3D name the call that was refused.**
+- **The Storm Sewers and network analysis windows answer `closed`, not `completed`.** Civil 3D reports the same thing whether
+  the user went through with it or pressed Esc, so the AI is told to ask.
 - **Overrides where two regions meet.** Civil 3D has one section there for both regions, made by the first one's assembly.
   `overrides_set` changed that section when asked for the second region's; it now says whose section it is and names
   the second region's nearest own station.

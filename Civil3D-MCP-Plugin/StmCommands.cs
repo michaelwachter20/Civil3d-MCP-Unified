@@ -33,7 +33,7 @@ public static class StmCommands
   // ──────────────────────────────────────────────
   /// <summary><c>exportStm</c>: runs Export Data to Storm Sewers (<see cref="ExportCommand"/>), which opens Civil 3D's
   /// export dialog, and answers when the user has closed it (<see cref="RunDialogCommandAsync"/>). <c>filePath</c> must be absent (CIVIL3D.INVALID_INPUT otherwise:
-  /// the dialog can't take one). Returns status "completed" and notes; the drawing isn't changed.
+  /// the dialog can't take one). Returns status "closed" and notes; the drawing isn't changed.
   /// CIVIL3D.COMMAND_FAILED when the command fails.</summary>
   public static Task<object?> ExportStmAsync(JsonObject? parameters)
   {
@@ -51,7 +51,7 @@ public static class StmCommands
       new Dictionary<string, object?>
       {
         ["command"] = ExportCommand,
-        ["status"] = "completed",
+        ["status"] = "closed",
         ["message"] = "The Export Data to Storm Sewers dialog was shown and closed; the .STM file is wherever the user saved it (or nowhere if they cancelled).",
         ["notes"] = new List<string>
         {
@@ -84,8 +84,8 @@ public static class StmCommands
       new Dictionary<string, object?>
       {
         ["command"] = ImportCommand,
-        ["status"] = "completed",
-        ["message"] = "The Import Data From Storm Sewers dialog was shown and closed. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
+        ["status"] = "closed",
+        ["message"] = "The Import Data From Storm Sewers dialog was shown and closed. Civil 3D doesn't say whether the user went through with it or backed out (Esc): ask them. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
         ["notes"] = new List<string>
         {
           "The import command opens a dialog for importing Hydraflow Storm Sewers (.STM) analysis results back into Civil 3D.",
@@ -101,7 +101,7 @@ public static class StmCommands
   /// <summary><c>openStormSanitaryAnalysis</c>: takes no file (<c>filePath</c> is CIVIL3D.INVALID_INPUT, as on the
   /// TypeScript side). Runs Analyze Gravity Network (<see cref="AnalyzeCommand"/>; no Storm and Sanitary Analysis
   /// command is in Civil 3D 2027's menus), the analysis dialog, which can resize pipes and change their results
-  /// in the drawing) inside this request through the host gate, and answers status "completed" when the user has
+  /// in the drawing) inside this request through the host gate, and answers status "closed" when the user has
   /// closed it (<see cref="RunDialogCommandAsync"/>). CIVIL3D.COMMAND_FAILED when the command fails.</summary>
   public static Task<object?> OpenStormSanitaryAnalysisAsync(JsonObject? parameters)
   {
@@ -116,8 +116,8 @@ public static class StmCommands
       new Dictionary<string, object?>
       {
         ["command"] = AnalyzeCommand,
-        ["status"] = "completed",
-        ["message"] = "The gravity network analysis dialog was shown and closed. Anything it changed in the drawing is one undo step.",
+        ["status"] = "closed",
+        ["message"] = "The gravity network analysis dialog was shown and closed. Civil 3D doesn't say whether the user went through with it or backed out (Esc): ask them. Anything it changed in the drawing is one undo step.",
         ["notes"] = new List<string>
         {
           "Use this to perform detailed hydraulic analysis of gravity pipe networks.",
