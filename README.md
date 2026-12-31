@@ -1067,7 +1067,7 @@ Civil 3D.
 Register the source build with Claude Code: `npm run claude:add` (project scope; `claude:add:user` for every
 project, `claude:print-add` to only print the command). For Claude Desktop from source, add a server with command
 `node` and argument `<repo>\build\index.js`, or build the extension with `npm run package:claude` (writes the `.mcpb`
-and checksums to `dist/claude-desktop/`). More deployment options (Docker, npm) are in
+and checksums to `dist/claude-desktop/`). More on packaging and npm is in
 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ### Checks

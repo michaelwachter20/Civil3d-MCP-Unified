@@ -1,7 +1,7 @@
 # Deployment Guide
 
 This guide covers every method for deploying the civil3d-mcp-unified server (a Civil 3D 2027 fork of Sacred-G/Civil3D-mcp): Claude
-Desktop extension packaging, local development, npm package publishing, Docker,
+Desktop extension packaging, local development, npm package publishing
 and Civil 3D plugin installation.
 
 ---
@@ -15,8 +15,7 @@ and Civil 3D plugin installation.
 5. [Civil 3D Plugin Installation](#civil-3d-plugin-installation)
 6. [Environment Variables](#environment-variables)
 7. [Connecting to Claude Desktop](#connecting-to-claude-desktop)
-8. [Docker Deployment](#docker-deployment)
-9. [Verifying the Connection](#verifying-the-connection)
+8. [Verifying the Connection](#verifying-the-connection)
 
 ---
 
@@ -28,7 +27,6 @@ and Civil 3D plugin installation.
 | npm | 8 or later | Comes with Node.js |
 | Autodesk Civil 3D | 2027 | Plugin host. AutoCAD 2027 only loads .NET 10 plugins |
 | .NET 10 SDK | 10.0 | Required to build the C# plugin (Visual Studio 2022 cannot target AutoCAD 2027; use the `dotnet` CLI or VS 2026) |
-| Docker (optional) | 20+ | Only needed for container deployment |
 
 ---
 
@@ -333,39 +331,6 @@ End-to-end flow once everything is running:
 - [ ] `node build/index.js` process is running (or Claude Desktop launched it)
 - [ ] The `civil3d-mcp` server shows as connected in the AI app
 - [ ] Test: ask Claude "run civil3d_health" — should return plugin status
-
----
-
-## Docker Deployment
-
-> **Not tested.** Nobody has run this with Civil 3D, and it probably can't reach the plugin as it is (see the note below).
-> Use the release installer or run the Node server directly.
-
-See [`Dockerfile`](../Dockerfile) and [`docker-compose.yml`](../docker-compose.yml) at the repo root.
-
-### Production build
-
-```bash
-npm ci
-npm run build          # the image copies build/
-docker build -t civil3d-mcp .
-docker run --rm -it \
-  -e CIVIL3D_HOST=host.docker.internal \
-  -e CIVIL3D_PORT=8080 \
-  civil3d-mcp
-```
-
-> **Note:** When running in Docker, Civil 3D must be on the host machine. Use `host.docker.internal` (Docker Desktop) to reach it from inside the container. The plugin listens on loopback (`127.0.0.1`) only, and this fork has not verified that a container can reach it. Running the Node server directly is the tested path. A container also can't see the session files (and their keys) in your Windows profile (`%LOCALAPPDATA%\Civil3DMcpPlugin\sessions`, or `CIVIL3D_SESSIONS_DIR`), and the plugin refuses requests without the key, so this path is untested. The MCP server still communicates via stdio, so use Docker's `-i` flag or pipe stdio from your MCP client.
-
-### Local development with hot-reload
-
-Set `MCP_HTTP_TOKEN` to a long random value first; compose stops without it.
-
-```bash
-docker compose up
-```
-
-This mounts `src/` into the container and runs `tsc --watch` so changes recompile automatically.
 
 ---
 

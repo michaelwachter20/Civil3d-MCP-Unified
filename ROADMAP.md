@@ -24,8 +24,8 @@ Completed in the first tranche:
 - Changed drawing-context collection to one plugin request per connection.
 - Added immediate pending-request rejection, timer cleanup, UUID request IDs,
   response limits, plugin request limits, and plugin request-read timeouts.
-- Added fail-closed non-loopback HTTP binding, origin allowlisting, timing-safe
-  token checks, and authenticated loopback-only Docker publishing.
+- Added fail-closed non-loopback HTTP binding, origin allowlisting, and
+  timing-safe token checks.
 - Upgraded the MCP SDK, removed the unused direct WebSocket dependency, and
   cleared production and development dependency audits.
 
@@ -52,7 +52,6 @@ Live validation evidence:
 - A real MCP server registers and starts without duplicate-tool errors.
 - `civil3d_orchestrate` can collect drawing context without command timeouts.
 - Socket disconnects reject calls promptly instead of waiting 120 seconds.
-- Docker does not expose unauthenticated drawing actions on all interfaces.
 - `npm audit --omit=dev` reports no high-severity production vulnerabilities.
 - TypeScript tests, TypeScript build, and the Civil 3D plugin build all pass.
 
@@ -351,8 +350,6 @@ Still to do, all at a PC with Civil 3D open:
 - Fix any upstream fixed tools affected by the 2027 managed-API removal. They haven't been fully re-validated.
 - Connect a real MCP client (Claude Code / Claude Desktop) and complete the
   preview → approval → execute flow for `civil3d_execute`.
-- Confirm the Docker path can reach the plugin. The plugin listens on loopback
-  only (`RpcTcpServer`), so a container may not be able to connect.
 
 ### Fork phase D - Script robustness
 
@@ -405,7 +402,7 @@ In order. Reviewed 2026-11-01, after the first live day. Details and every test 
    own command), an intersection (only its wizard makes one), a sheet's title block, a view frame's alignment, a
    pressure network's cover setting. Look again with each new Civil 3D. (Superelevation is calculated without the wizard since 3.5.0, for
    undivided crowned roads; merging pressure networks and promoting references run Civil 3D's own commands.)
-2. **Phase C:** the Docker path (never run: it needs a PC with Docker and Civil 3D), and the upstream fixed tools on 2027.
+2. **Phase C:** the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved
    file's old id stay with the old id; OneDrive placeholders may be refused by `FileBoundary` (suspected).
 

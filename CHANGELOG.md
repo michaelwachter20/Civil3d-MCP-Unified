@@ -154,6 +154,7 @@ too, so install both parts.
   nothing behind; data references and scripts warn. A data reference also warns when the drawing then has two
   surfaces of one name, which Civil 3D allows.
 - **Errors from Civil 3D name the call that was refused.**
+- **The Docker files are gone.** Nobody had run the server that way with Civil 3D, and a container can't reach the plugin.
 - **Requests that end up changing nothing no longer leave a step that undo has to go through** (superelevation without
   curves, an unchanged corridor region, a standards check without a change).
 - **A corridor rebuild says how long the last one took**, since Civil 3D gives no progress.
