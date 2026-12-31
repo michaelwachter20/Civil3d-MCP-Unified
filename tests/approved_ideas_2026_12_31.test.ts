@@ -182,6 +182,13 @@ describe("what the first live runs found", () => {
     expect(source).toContain("dryRun ? CivilExecution.MeasureAsync(Run)");
   });
 
+  it("answers a dialog command only once it has ended, not when it stops at a command-line prompt", () => {
+    const source = plugin("StmCommands.cs");
+    expect(source).toContain("while (Running()) await doc.Editor.CommandAsync(Autodesk.AutoCAD.EditorInput.Editor.PauseToken);");
+    expect(source.match(/enterOpensList: true/g)).toHaveLength(1);
+    expect(source.slice(source.indexOf("RunDialogCommandAsync(AnalyzeCommand"))).toContain("enterOpensList: true");
+  });
+
   it("doesn't let a click meant for one question allow the next, and says which thing it is about", () => {
     const window = plugin("ConsentWindow.cs");
     expect(window).toMatch(/Content = "Allow"[^}]*IsEnabled = false/);

@@ -8,6 +8,7 @@
 // the file there. So no caller-supplied path is accepted (nothing to send through FileBoundary), and whatever the import
 // or the analysis changes happens inside the request as one undo step, not behind the host gate's back.
 using System.Text.Json.Nodes;
+using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
 
@@ -123,7 +124,7 @@ public static class StmCommands
           "The analysis includes HGL/EGL calculations, capacity checks, and flow routing.",
           "Results can be exported to .STM format for further analysis.",
         },
-      });
+      }, enterOpensList: true);
   }
 
   /// <summary>
@@ -132,26 +133,46 @@ public static class StmCommands
   /// whatever it changes in the drawing happens inside this request, on the verified drawing, as one undo step, with
   /// no other request running meanwhile. While the user has the dialog open, other requests wait (or are refused as
   /// busy after a minute, HostGuard). CIVIL3D.COMMAND_FAILED, starting with <paramref name="failure"/>, when it fails.
+  /// CommandAsync also comes back when the command stops at a command-line prompt; the analysis asks for a pipe network
+  /// there, so it was called closed before any window was open (seen live 2026-12-31). <paramref name="enterOpensList"/>:
+  /// Enter at that prompt opens the window. Any other prompt is left to the user, and waited for.
   /// </summary>
-  private static async Task<object?> RunDialogCommandAsync(string commandName, string failure, Func<Dictionary<string, object?>> answer)
+  private static async Task<object?> RunDialogCommandAsync(string commandName, string failure, Func<Dictionary<string, object?>> answer, bool enterOpensList = false)
   {
     await AiPermissions.RequireDrawingWriteAsync();
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
+      var started = DateTime.UtcNow;
+      bool Running() => (Convert.ToString(App.GetSystemVariable("CMDNAMES")) ?? string.Empty).Contains(commandName.TrimStart('_'), StringComparison.OrdinalIgnoreCase);
       try
       {
         await doc.Editor.CommandAsync(commandName);
+        if (enterOpensList && Running()) await doc.Editor.CommandAsync(string.Empty);
+        while (Running()) await doc.Editor.CommandAsync(Autodesk.AutoCAD.EditorInput.Editor.PauseToken);
+      }
+      catch (Autodesk.AutoCAD.Runtime.Exception exception) when (exception.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
+      {
+        return Cancelled(commandName);
       }
       catch (System.Exception ex)
       {
         throw new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"{failure}: {ex.Message}");
       }
 
-      return answer();
+      return CommandLineMonitor.OutcomesSince(started).Any(one => one.Outcome == "cancelled" && commandName.EndsWith(one.Command.TrimStart('_'), StringComparison.OrdinalIgnoreCase))
+        ? Cancelled(commandName)
+        : answer();
     });
   }
+
+  private static Dictionary<string, object?> Cancelled(string commandName) => new()
+  {
+    ["command"] = commandName,
+    ["status"] = "cancelled",
+    ["message"] = "The user cancelled it in Civil 3D (Esc). Ask them before opening it again.",
+  };
 
   // ──────────────────────────────────────────────
   //  List SSA Capabilities

@@ -43,6 +43,8 @@ What was left from the reviews of other Civil 3D and AutoCAD servers. The plugin
 - `civil3d_qc` standards fixes with `dryRun` no longer open the drawing for writing.
 - On Civil 3D 2027 without its updates, reading a catchment's flow path or curve number failed; it now reads what that
   version has, and setting a curve number says the update is needed.
+- `civil3d_hydrology` `open_storm_sanitary_analysis` opened no window: it stopped at the command line's "Select a pipe
+  network" and answered as if it were done. It now opens the window with the networks and waits until you close it.
 - Publishing right after a save under a new name no longer warns of unsaved changes: that save now clears the mark.
 
 ## v3.5.0 — 2026-12-31
