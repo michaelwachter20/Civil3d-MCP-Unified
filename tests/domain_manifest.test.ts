@@ -421,7 +421,7 @@ describe("domain manifest migration", () => {
     expect(superelevation!.operations).toContain("design_check");
     expect(GENERATED_TOOL_CATALOG_ENTRIES.find((e) => e.toolName === "civil3d_superelevation_design_check")).toBeDefined();
     expect(intersection).toBeDefined();
-    expect(intersection!.operations).not.toContain("create");
+    expect(intersection!.operations).toContain("create");
     expect(sightDistance).toBeDefined();
     expect(sightDistance!.operations).toContain("stopping_distance_check");
     expect(detention).toBeDefined();

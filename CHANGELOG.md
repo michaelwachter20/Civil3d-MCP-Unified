@@ -103,7 +103,7 @@ too, so install both parts.
   ends that meet but aren't joined and, with `minCoverDepth` or `maxCoverDepth`, pipes outside those limits. It says what
   it didn't check, and never that a network is "valid".
 - **Tools that could only refuse are no longer listed:** superelevation `set` (`calculate` does it now) and
-  `plan_profile_sheet_update_alignment`, which Civil 3D has no way to do from outside.
+  `plan_profile_sheet_update_alignment` (`view_frames_create` with `replaceGroup` does it now).
 - **"Create a corridor" creates one.** `civil3d_orchestrate` answered with advice on what a corridor needs. It now asks for
   what is missing and creates it; "what do I need for a corridor" still gives the advice.
 - **Newer packages**, one of them with a security fix (a build tool; it was never part of the release).
@@ -185,6 +185,11 @@ too, so install both parts.
     fields; words with no place in the new one are listed.
   - **Both sides of a joint between road regions.** `civil3d_corridor` `overrides_set` takes `nextToJoint` with a
     `regionIndex`: the change goes on a section just inside that region, added when there is none.
+  - **Make an intersection.** `civil3d_intersection` `create` makes one where two roads cross or meet in a T: edges, curb
+    returns, their profiles and a corridor. Civil 3D has no other way in than its wizard, so the AI fills that in out of
+    sight. Civil 3D bends the side road's design profile to meet the main road; the answer shows it before and after.
+  - **Make view frames, or move them to another alignment.** `civil3d_plan_production` `view_frames_create` does it the same
+    way; `replaceGroup` takes the old frames away and makes new ones on the alignment you name, in one undo step.
   - **Whether you finished or pressed Esc.** After the Storm Sewers import and network analysis windows close, the answer
     says whether anything in the drawing changed, and what.
 - `civil3d_drawing` `attach_image` puts an aerial or scan where its world file says; `show_findings` opens a window with a

@@ -28,7 +28,6 @@ const IGNORED_ON_PURPOSE: Record<string, string> = {
   "featureLineToGradingWorkflow.*": "gradings are out of the API's reach",
   "adjustSurveyNetwork.*": "no API runs a survey network adjustment",
   "importSurveyLandXml.*": "the survey interface has no LandXML import",
-  "updatePlanProfileSheetAlignment.*": "a view frame's alignment is read-only",
   // Read by name through a table, which a text scan can't follow.
   "setSuperelevationStation.leftLaneSlope": "read through the slopes table (SuperelevationCommands)",
   "setSuperelevationStation.rightLaneSlope": "read through the slopes table",

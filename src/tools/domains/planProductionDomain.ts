@@ -10,11 +10,11 @@
  * publishes the same way as `sheet_publish_pdf`: AutoCAD's own batch plot
  * (-PUBLISH) in the background, each sheet with its own Page Setup, no viewer opened (PdfPublisher.cs, since 3.4.1:
  * the plugin's own plot engine crashed Civil 3D). It answers once the PDF is finished, or after about 100 s with
- * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `plan_profile_sheet_update_alignment`
- * is declared `unsupported` and is in no exposure: Civil 3D has
- * no API for it, and the canonical tool's description says what to do instead. `plan_profile_sheet_create` makes sheets
+ * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) 
+ * `view_frames_create` runs Civil 3D's own Create View Frames wizard out of sight (ViewFrameCreator.cs), as its API
+ * can't make view frames. `plan_profile_sheet_create` makes sheets
  * along a road from a template's layout with ordinary layouts, viewports and profile views (PlanSheetCommands.cs), because
- * Civil 3D has no API for its Create View Frames and Create Sheets wizards; it saves nothing and writes no file.
+ * Civil 3D has no API for its Create Sheets wizard; it saves nothing and writes no file.
  *
  * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties, sheet_points and view_frames_list are reads. Every other
  * supported action (create, add, view, publish, export) needs an approvalToken.
@@ -72,7 +72,6 @@ const planSheetShape = {
 /**
  * Every argument any `civil3d_plan_production` action takes, all optional except `action`: the one input schema MCP
  * clients see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
- * The unsupported action (a view frame's alignment) is missing from the enum on purpose.
  */
 const canonicalPlanProductionInputShape = {
   ...planSheetShape,
@@ -90,12 +89,17 @@ const canonicalPlanProductionInputShape = {
     "sheet_publish_pdf",
     "sheet_set_export",
     "view_frames_list",
+    "view_frames_create",
     "plan_profile_sheet_create",
     "section_sheets_create",
     "layout_create",
     "page_setup_edit",
     "sheet_set_title_block",
   ]),
+  sheetType: z.enum(["plan_and_profile", "plan", "profile"]).optional().describe("view_frames_create: default plan_and_profile"),
+  rotateToNorth: z.boolean().optional().describe("view_frames_create: frames turned to north rather than along the road"),
+  groupName: z.string().optional().describe("view_frames_create: the new view frame group's name"),
+  replaceGroup: z.string().optional().describe("view_frames_create: a view frame group to take away first, to move frames to another alignment"),
   oldBlock: z.string().optional().describe("sheet_set_title_block: the block on the layout to swap; needed when it has more than one"),
   newBlock: z.string().optional().describe("sheet_set_title_block: a block of this drawing, or of titleBlockPath"),
   titleBlockPath: z.string().optional().describe("sheet_set_title_block: a .dwg or .dwt with the new title block; without newBlock its model space becomes the block"),
@@ -195,12 +199,19 @@ const PlanProfileSheetCreateArgsSchema = z.object({
   ...planSheetShape,
 });
 
-const PlanProfileSheetUpdateAlignmentArgsSchema = z.object({
-  action: z.literal("plan_profile_sheet_update_alignment"),
-  sheetSetName: z.string(),
-  sheetName: z.string(),
-  alignmentName: z.string(),
-  profileName: z.string().optional(),
+/** Civil 3D view frames along an alignment, made by its own wizard out of sight (ViewFrameCreator.cs). */
+const ViewFramesCreateArgsSchema = z.object({
+  action: z.literal("view_frames_create"),
+  alignmentName: z.string().min(1),
+  templatePath: z.string().min(1),
+  templateLayout: z.string().min(1),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
+  sheetType: z.enum(["plan_and_profile", "plan", "profile"]).optional(),
+  rotateToNorth: z.boolean().optional(),
+  matchLines: z.boolean().optional(),
+  groupName: z.string().min(1).optional(),
+  replaceGroup: z.string().min(1).optional(),
 });
 
 /**
@@ -478,23 +489,31 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
-    // Unsupported (the plugin always refuses): a view frame's alignment is read-only once made, so the runtime's answer
-    // tells the AI to make new view frames instead.
-    plan_profile_sheet_update_alignment: {
-      action: "plan_profile_sheet_update_alignment",
-      inputSchema: PlanProfileSheetUpdateAlignmentArgsSchema,
-      responseSchema: z.object({ sheetName: z.string(), alignmentName: z.string(), updated: z.boolean() }),
-      capabilities: ["edit", "manage"],
+    view_frames_create: {
+      action: "view_frames_create",
+      inputSchema: ViewFramesCreateArgsSchema,
+      responseSchema: z.object({
+        created: z.boolean(),
+        groupName: z.string(),
+        alignmentName: z.string(),
+        frames: z.array(z.object({ name: z.string(), startStation: z.number(), endStation: z.number() }).passthrough()),
+      }).passthrough(),
+      capabilities: ["create", "generate"],
       requiresActiveDrawing: true,
       safeForRetry: false,
-      pluginMethods: ["updatePlanProfileSheetAlignment"],
-      unsupported: "A view frame's alignment can't be changed once it's made. Make new view frames with Create View Frames.",
+      pluginMethods: ["createViewFrames"],
       execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("updatePlanProfileSheetAlignment", {
-          sheetSetName: args.sheetSetName,
-          sheetName: args.sheetName,
+        async (appClient) => await appClient.sendCommand("createViewFrames", {
           alignmentName: args.alignmentName,
-          profileName: args.profileName,
+          templatePath: args.templatePath,
+          templateLayout: args.templateLayout,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          sheetType: args.sheetType,
+          rotateToNorth: args.rotateToNorth,
+          matchLines: args.matchLines,
+          groupName: args.groupName,
+          replaceGroup: args.replaceGroup,
         }),
       ),
     },
@@ -706,7 +725,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it; layout_create makes a new empty one on the paper asked for; page_setup_edit changes a layout's paper, plotter or plot style (what is on the sheet doesn't move). section_sheets_create puts the section views already in the drawing on sheets, in station order, as many on each as fit (dryRun first). sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. sheet_set_title_block swaps the title block on layoutNames for another block of the drawing or of a .dwg/.dwt, in the same place, all in one undo step: attributes with the same tag keep their words and fields, and the answer lists words that had no place. Look at the sheets afterwards.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it; layout_create makes a new empty one on the paper asked for; page_setup_edit changes a layout's paper, plotter or plot style (what is on the sheet doesn't move). section_sheets_create puts the section views already in the drawing on sheets, in station order, as many on each as fit (dryRun first). sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts, not from view frames. view_frames_create makes Civil 3D's own view frames along alignmentName (all of it, or startStation to endStation) for templateLayout of templatePath, and reads them back; a frame's alignment can't be changed, so replaceGroup takes the old group away and makes the new one on the other alignment in one undo step. It makes no sheets: the user does that with Create Sheets. sheet_set_title_block swaps the title block on layoutNames for another block of the drawing or of a .dwg/.dwt, in the same place, all in one undo step: attributes with the same tag keep their words and fields, and the answer lists words that had no place. Look at the sheets afterwards.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -722,6 +741,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_publish_pdf",
         "sheet_set_export",
         "view_frames_list",
+        "view_frames_create",
         "plan_profile_sheet_create",
         "section_sheets_create",
         "layout_create",

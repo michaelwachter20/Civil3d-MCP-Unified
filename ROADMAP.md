@@ -398,8 +398,9 @@ Status: Complete in automated tests. Not live-tested in Civil 3D.
 In order. Reviewed 2026-11-01, after the first live day. Details and every test are in
 [docs/LIVE-TEST-PLAN.md](docs/LIVE-TEST-PLAN.md); part 5 has the results.
 
-1. **No way in, so not offered:** grading groups (gradings themselves are made, replaced and deleted since 3.5.0), an
-   intersection and view frames (only their wizards make them). Look again with each new Civil 3D. (Superelevation is calculated without the wizard since 3.5.0, for
+1. **No way in, so not offered:** grading groups (gradings themselves are made, replaced and deleted since 3.5.0) and
+   Create Sheets (it saves files). Look again with each new Civil 3D. (Intersections and view frames come from Civil 3D's
+   own wizards, filled in out of sight, since 3.5.0; superelevation is calculated without the wizard, for
    undivided crowned roads; merging pressure networks and promoting references run Civil 3D's own commands.)
 2. **Phase C:** the upstream fixed tools on 2027.
 3. **Smaller ones noticed:** the reference-only line isn't on `files` and `read` of User Knowledge; notes on a moved

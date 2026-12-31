@@ -16,7 +16,7 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_alignment_report` | alignment | — | getAlignment, alignmentSampleStations | yes |
 | `civil3d_alignment_set_station_equation` | alignment | — | alignmentSetStationEquation | no |
 | `civil3d_alignment_widen_transition` | alignment | — | alignmentWidenTransition | no |
-| `civil3d_intersection` | alignment | list, get | listIntersections, getIntersection | yes |
+| `civil3d_intersection` | alignment | list, get, create | listIntersections, getIntersection, createIntersection | no |
 | `civil3d_intersection_get` | alignment | — | getIntersection | yes |
 | `civil3d_intersection_list` | alignment | — | listIntersections | yes |
 | `civil3d_superelevation` | alignment | get, calculate, set_station, design_check, report | getSuperelevation, calculateSuperelevation, setSuperelevationStation, checkSuperelevationDesign, generateSuperelevationReport | no |
@@ -99,7 +99,7 @@ Generated from the runtime manifest for civil3d-mcp 3.5.0. Do not edit by hand.
 | `civil3d_pressure_pipe_add` | pipe | — | addPressurePipe | no |
 | `civil3d_pressure_pipe_get_properties` | pipe | — | getPressurePipeProperties | yes |
 | `civil3d_pressure_pipe_resize` | pipe | — | resizePressurePipe | no |
-| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_view_create, sheet_view_set_scale, sheet_view_edit, layout_edit, sheet_points, sheet_publish_pdf, sheet_set_export, view_frames_list, plan_profile_sheet_create, section_sheets_create, layout_create, page_setup_edit, sheet_set_title_block | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, createSheetView, setSheetViewScale, editSheetView, editLayout, convertSheetPoints, publishSheetPdf, exportSheetSet, listViewFrames, createPlanProfileSheet, createSectionSheets, createLayout, editPageSetup, setSheetTitleBlock | no |
+| `civil3d_plan_production` | plan_production | sheet_set_list, sheet_set_get_info, sheet_set_create, sheet_add, sheet_get_properties, sheet_view_create, sheet_view_set_scale, sheet_view_edit, layout_edit, sheet_points, sheet_publish_pdf, sheet_set_export, view_frames_list, view_frames_create, plan_profile_sheet_create, section_sheets_create, layout_create, page_setup_edit, sheet_set_title_block | listSheetSets, getSheetSetInfo, createSheetSet, addSheet, getSheetProperties, createSheetView, setSheetViewScale, editSheetView, editLayout, convertSheetPoints, publishSheetPdf, exportSheetSet, listViewFrames, createViewFrames, createPlanProfileSheet, createSectionSheets, createLayout, editPageSetup, setSheetTitleBlock | no |
 | `civil3d_plan_profile_sheet_create` | plan_production | — | createPlanProfileSheet | no |
 | `civil3d_sheet_add` | plan_production | — | addSheet | no |
 | `civil3d_sheet_get_properties` | plan_production | — | getSheetProperties | yes |

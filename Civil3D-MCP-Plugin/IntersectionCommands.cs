@@ -1,8 +1,7 @@
-// Intersection objects: list and inspect; creation is not in the managed API.
-// JSON-RPC methods (CommandDispatcher): listIntersections, getIntersection, createIntersection. Called by
+// Intersection objects: list and inspect. createIntersection is in IntersectionCreator.cs.
+// JSON-RPC methods (CommandDispatcher): listIntersections, getIntersection. Called by
 // src/tools/domains/intersectionDomain.ts (civil3d_intersection).
-// Reads use CivilExecution.ReadAsync (no undo step). createIntersection checks its arguments and always throws
-// CIVIL3D.API_ERROR without touching the drawing. No file access, no reflection.
+// Reads use CivilExecution.ReadAsync (no undo step). No file access, no reflection.
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.Civil.DatabaseServices;
@@ -10,9 +9,8 @@ using Autodesk.Civil.DatabaseServices;
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// Typed Civil 3D intersection queries. The managed API exposes
-/// Intersection inspection, but it does not expose an Intersection.Create
-/// factory; creation therefore returns an explicit capability error.
+/// Typed Civil 3D intersection queries. The managed API reads intersections
+/// and has no way to make one.
 /// </summary>
 public static class IntersectionCommands
 {
@@ -53,24 +51,6 @@ public static class IntersectionCommands
 
       return new Dictionary<string, object?> { ["intersections"] = intersections };
     });
-  }
-
-  /// <summary>
-  /// createIntersection: requires <c>name</c>, <c>mainRoadAlignment</c>, <c>mainRoadProfile</c>,
-  /// <c>intersectingRoadAlignment</c> and <c>intersectingRoadProfile</c> (CIVIL3D.INVALID_INPUT when missing), then
-  /// always throws CIVIL3D.API_ERROR: there is no Intersection.Create in the API. Nothing is created.
-  /// </summary>
-  public static Task<object?> CreateIntersectionAsync(JsonObject? parameters)
-  {
-    _ = PluginRuntime.GetRequiredString(parameters, "name");
-    _ = PluginRuntime.GetRequiredString(parameters, "mainRoadAlignment");
-    _ = PluginRuntime.GetRequiredString(parameters, "mainRoadProfile");
-    _ = PluginRuntime.GetRequiredString(parameters, "intersectingRoadAlignment");
-    _ = PluginRuntime.GetRequiredString(parameters, "intersectingRoadProfile");
-
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Civil 3D does not expose an Intersection.Create method in the managed .NET API. No intersection or related corridor data was created; use the Civil 3D Create Intersection command for this operation.");
   }
 
   /// <summary>

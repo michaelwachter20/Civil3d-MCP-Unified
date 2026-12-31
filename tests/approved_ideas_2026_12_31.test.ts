@@ -3,6 +3,7 @@
 // while a long call runs, and the note on a kept answer that is older than a change. Also that the plugin's own limits
 // ("Ask me first", "Only this drawing", "Hide text and pictures") stand where every write and every answer passes.
 // Pure unit test: no Civil 3D.
+import { INTERSECTION_DOMAIN_DEFINITION } from "../src/tools/domains/intersectionDomain.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { hasApprovalRisk } from "../src/tools/approvalPolicy.js";
@@ -199,5 +200,34 @@ describe("what the first live runs found", () => {
 
   it("clears the unsaved mark after a save under a new name only once the file is there", () => {
     expect(plugin("DrawingCommands.cs")).toMatch(/checks\.All\(check => check\.Verified\)[^;]*SameFile\(database\.Filename, targetPath\)\)\s*Autodesk\.AutoCAD\.Internal\.Utils\.SetDbmod\(0, database\);/);
+  });
+});
+
+describe("Civil 3D's own wizards, driven out of sight", () => {
+  it("makes an intersection or view frames as one undo step, taken back when it goes wrong", () => {
+    const driver = plugin("WizardDriver.cs");
+    expect(driver).toContain('if (failed != null && changed) takenBack = await ScriptEngine.TryRunUndoAsync(document, "1");');
+    expect(driver.indexOf("RequireDrawingWriteAsync")).toBeLessThan(driver.indexOf('"_BEGIN"'));
+    for (const file of ["IntersectionCreator.cs", "ViewFrameCreator.cs"]) expect(plugin(file)).toContain("WizardCommand.RunAsync(");
+  });
+
+  it("never leaves a hidden window waiting: it is cancelled, or shown when it won't close", () => {
+    const driver = plugin("WizardDriver.cs");
+    expect(driver.indexOf("Post(CancelButton);")).toBeGreaterThan(driver.indexOf("Post(FinishButton);"));
+    expect(driver.lastIndexOf("ShowAll();", driver.indexOf("private string Answer"))).toBeGreaterThan(driver.indexOf("Post(CancelButton);"));
+  });
+
+  it("puts the command settings back whether or not it worked", () => {
+    expect(plugin("IntersectionCreator.cs")).toMatch(/finally\s*\{\s*try \{ WizardCommand\.Change\(database, _ => kept\(\)\); \}/);
+    expect(plugin("ViewFrameCreator.cs")).toMatch(/finally\s*\{\s*try \{ WizardCommand\.Change\(database, _ => \(settings\.SheetType\.Value/);
+  });
+
+  it("asks for approval and both roads", () => {
+    const { create, list } = INTERSECTION_DOMAIN_DEFINITION.actions;
+    expect(create.capabilities).toEqual(["create"]);
+    expect(list.capabilities).toContain("query");
+    expect(create.inputSchema.safeParse({ action: "create", mainRoadAlignment: "Main" }).success).toBe(false);
+    expect(create.inputSchema.safeParse({ action: "create", mainRoadAlignment: "Main", intersectingRoadAlignment: "Side", curbRadius: 0 }).success).toBe(false);
+    expect(create.inputSchema.safeParse({ action: "create", mainRoadAlignment: "Main", intersectingRoadAlignment: "Side", curbRadius: 25 }).success).toBe(true);
   });
 });

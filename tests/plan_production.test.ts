@@ -1,7 +1,7 @@
 // Guards the intended input and response shapes (zod) of the sheet set, sheet and plan/profile sheet tool actions.
 // The schemas are the REAL ones from src/tools/domains/planProductionDomain.ts: input through each alias tool as a
 // call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). 
-// plan_profile_sheet_update_alignment is in no tool and sheet_set_title_block has no alias, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
+// view_frames_create and sheet_set_title_block have no alias, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION as PLAN } from "../src/tools/domains/planProductionDomain.js";
@@ -13,7 +13,7 @@ const SheetAddInputSchema = toolInput("civil3d_sheet_add");
 const SheetGetPropertiesInputSchema = toolInput("civil3d_sheet_get_properties");
 const SheetSetTitleBlockInputSchema = actionInput(PLAN, "sheet_set_title_block");
 const PlanProfileSheetCreateInputSchema = toolInput("civil3d_plan_profile_sheet_create");
-const PlanProfileSheetUpdateAlignmentInputSchema = actionInput(PLAN, "plan_profile_sheet_update_alignment");
+const ViewFramesCreateInputSchema = actionInput(PLAN, "view_frames_create");
 const SheetViewCreateInputSchema = toolInput("civil3d_sheet_view_create");
 const SheetViewSetScaleInputSchema = toolInput("civil3d_sheet_view_set_scale");
 const PublishPdfInputSchema = toolInput("civil3d_sheet_publish_pdf");
@@ -211,27 +211,18 @@ describe("civil3d_plan_production — schema validation", () => {
     });
   });
 
-  // ------ Update alignment ------
-  describe("civil3d_plan_profile_sheet_update_alignment", () => {
-    it("validates input", () => {
-      expect(() =>
-        PlanProfileSheetUpdateAlignmentInputSchema.parse({
-          sheetSetName: "Road Plans",
-          sheetName: "Sheet 1",
-          alignmentName: "New Road",
-        })
-      ).not.toThrow();
+  // ------ View frames ------
+  describe("view_frames_create", () => {
+    const frames = { action: "view_frames_create", alignmentName: "Main Road", templatePath: "Civil 3D (Imperial) Plan and Profile.dwt", templateLayout: "ARCH D Plan and Profile 40 Scale" };
+
+    it("takes a road and a template's layout, and the rest when given", () => {
+      expect(() => ViewFramesCreateInputSchema.parse(frames)).not.toThrow();
+      expect(() => ViewFramesCreateInputSchema.parse({ ...frames, startStation: 100, endStation: 900, sheetType: "plan", rotateToNorth: true, matchLines: false, groupName: "Plans", replaceGroup: "Old plans" })).not.toThrow();
     });
 
-    it("validates input with profileName", () => {
-      expect(() =>
-        PlanProfileSheetUpdateAlignmentInputSchema.parse({
-          sheetSetName: "Road Plans",
-          sheetName: "Sheet 1",
-          alignmentName: "New Road",
-          profileName: "Design Profile",
-        })
-      ).not.toThrow();
+    it("needs the layout the frames are sized for, and a sheet type Civil 3D has", () => {
+      expect(() => ViewFramesCreateInputSchema.parse({ ...frames, templateLayout: undefined })).toThrow();
+      expect(() => ViewFramesCreateInputSchema.parse({ ...frames, sheetType: "section" })).toThrow();
     });
   });
 

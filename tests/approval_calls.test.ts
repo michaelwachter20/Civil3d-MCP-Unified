@@ -17,6 +17,7 @@ import { approvalTargetFor, captureDomainToolHandlers, type DomainToolDefinition
 import { getToolHandler } from "../src/tools/toolHandlerRegistry.js";
 import { ASSEMBLY_DOMAIN_DEFINITION } from "../src/tools/domains/assemblyDomain.js";
 import { COST_ESTIMATION_DOMAIN_DEFINITION } from "../src/tools/domains/costEstimationDomain.js";
+import { GRADING_DOMAIN_DEFINITION } from "../src/tools/domains/gradingDomain.js";
 import { HYDROLOGY_DOMAIN_DEFINITION } from "../src/tools/domains/hydrologyDomain.js";
 import { PIPE_DOMAIN_DEFINITION } from "../src/tools/domains/pipeDomain.js";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION } from "../src/tools/domains/planProductionDomain.js";
@@ -86,17 +87,17 @@ describe("through the runtime", () => {
 
   it("refuses an unsupported action with CIVIL3D.API_ERROR, without approval and without calling the plugin", async () => {
     // No real tool offers one (next test), so a made-up tool does.
-    const [canonical] = PLAN_PRODUCTION_DOMAIN_DEFINITION.exposures;
+    const [canonical] = GRADING_DOMAIN_DEFINITION.exposures;
     captureDomainToolHandlers({
-      ...PLAN_PRODUCTION_DOMAIN_DEFINITION,
-      exposures: [{ ...canonical, toolName: "test_unsupported", supportedActions: ["plan_profile_sheet_update_alignment"] }],
+      ...GRADING_DOMAIN_DEFINITION,
+      exposures: [{ ...canonical, toolName: "test_unsupported", supportedActions: ["group_delete"] }],
     });
     const result = await getToolHandler("test_unsupported")!({
-      action: "plan_profile_sheet_update_alignment", sheetSetName: "C:/Plans/Set.dst", sheetName: "C-101", alignmentName: "Main Road",
+      action: "group_delete", name: "Pond",
     });
     expect(result.isError).toBe(true);
     expect(result.errorCode).toBe("CIVIL3D.API_ERROR");
-    expect(result.content[0].text).toMatch(/view frame/);
+    expect(result.content[0].text).toMatch(/grading group/i);
     expect(sendCommandMock).not.toHaveBeenCalled();
   });
 

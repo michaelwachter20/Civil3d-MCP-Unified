@@ -476,7 +476,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_intersection` | Lists intersections and reads one |
+| `civil3d_intersection` | Lists intersections, reads one, or makes one where two roads cross or meet in a T: edges, curb returns, profiles and a corridor (`create`) |
 | `civil3d_intersection_list` | Lists the intersections in the drawing |
 | `civil3d_intersection_get` | Properties of one intersection |
 
@@ -654,7 +654,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), sheets along a road from a template (`plan_profile_sheet_create`), sheets of section views (`section_sheets_create`), new layouts and page setups by paper name such as ARCH D (`layout_create`, `page_setup_edit`), another title block on sheets (`sheet_set_title_block`) |
+| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), Civil 3D's own view frames along a road (`view_frames_create`), sheets along a road from a template (`plan_profile_sheet_create`), sheets of section views (`section_sheets_create`), new layouts and page setups by paper name such as ARCH D (`layout_create`, `page_setup_edit`), another title block on sheets (`sheet_set_title_block`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |
@@ -913,7 +913,8 @@ Other actions: `get_topic` (one topic by id, `includeImages`), `search_videos` (
   you make a surface from their group in Civil 3D. In a drawing
   with several surfaces you may have to choose the target surface once in the Grading Creation Tools; a grading that
   ends on another surface is taken back.
-- The AI's sheets along a road are ordinary layouts, not Civil 3D view frames: if the road moves, they are made again.
+- The AI's sheets along a road are ordinary layouts, not from Civil 3D view frames: if the road moves, they are made
+  again. It can make view frames too, but turning those into sheets is Civil 3D's Create Sheets, which you run.
 - Some actions open Civil 3D dialogs (STM, Storm and Sanitary Analysis, data shortcut sync) and wait until you close
   them (`CIVIL3D_DIALOG_TIMEOUT`, 30 minutes).
 - The view follower works in model space only. `view_image` pictures the active viewport.

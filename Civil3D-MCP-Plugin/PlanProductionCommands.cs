@@ -5,8 +5,8 @@
 // drawing change; the two that write the .dst ask AiPermissions themselves, since only WriteAsync does it for them);
 // createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step; a scale of 0 or less, or an unclear viewport, is refused); publishSheetPdf, exportSheetSet (WriteAsync around PdfPublisher; also reached through
-// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock is in TitleBlockCommands.cs,
-// updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for it; nothing changes);
+// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock is in TitleBlockCommands.cs and
+// createViewFrames in ViewFrameCreator.cs;
 // listViewFrames (CivilExecution.ReadAsync: view frame groups, frames, match lines and their coverage).
 // Paths: .dst and .pdf outputs, and an existing .dst that addSheet changes, through FileBoundary.ResolveExportPath;
 // existing .dst files that are only read through ResolveImportPath.
@@ -260,20 +260,6 @@ public static class PlanProductionCommands
   }
 
   // -------------------------------------------------------------------------
-  // updatePlanProfileSheetAlignment
-  // -------------------------------------------------------------------------
-
-  /// <summary>updatePlanProfileSheetAlignment: reads <c>alignmentName</c> (required) and always throws
-  /// CIVIL3D.API_ERROR: a view frame's alignment is read-only. Nothing changes.</summary>
-  public static Task<object?> UpdatePlanProfileSheetAlignmentAsync(JsonObject? parameters)
-  {
-    _ = PluginRuntime.GetRequiredString(parameters, "alignmentName");
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "A view frame's alignment can't be changed once it's made (ViewFrame.AlignmentId is read-only). Make new view frames with Create View Frames. Nothing was changed.");
-  }
-
-  // -------------------------------------------------------------------------
   // listViewFrames
   // -------------------------------------------------------------------------
 
@@ -281,7 +267,7 @@ public static class PlanProductionCommands
   /// The drawing's view frames (idea from the 2026-12-10 reviews): each view frame group with its alignment, its frames
   /// in station order (name, start and end station, sheet and sheet set it was made for) and its match lines (number,
   /// station), plus a coverage check: gaps between frames, and the alignment's ends left outside every frame. Civil 3D
-  /// has no API to create view frames (only the Create View Frames wizard), so this only reads. <c>alignmentName</c>
+  /// has no API to create view frames; ViewFrameCreator drives its wizard. <c>alignmentName</c>
   /// keeps the groups of that alignment. Read only.
   /// </summary>
   public static Task<object?> ListViewFramesAsync(JsonObject? parameters)
@@ -349,7 +335,7 @@ public static class PlanProductionCommands
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = groups.Count == 0
           ? "No view frames" + (string.IsNullOrWhiteSpace(alignmentName) ? "" : $" for alignment '{alignmentName}'") + ". Civil 3D makes them only with its Create View Frames wizard (no API)."
-          : "Civil 3D makes and changes view frames only with its Create View Frames wizard (no API); this only reads them.",
+          : "view_frames_create makes them; a group already made can be replaced, not changed.",
       };
     });
   }
