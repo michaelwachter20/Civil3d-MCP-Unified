@@ -197,11 +197,17 @@ internal static class LabelMoreCommands
   }
 
   /// <summary>Where the labels go: the middle of each segment, which Civil 3D counts by segment (0.5 is the middle of the
-  /// first, 1.5 of the second), not by length: a share of the length put every label on the first segment (seen live
-  /// 2026-12-31). A line, an arc and a lot line are one segment.</summary>
+  /// first, 1.5 of the second), not by length: a share of the length put every label on the first segment. A lot line
+  /// that is one closed loop (a lot made from a closed polyline) takes no label here: Civil 3D's API only allows its first
+  /// corner ("range [0, 0]"), and a label moved from there is a dragged one with a leader (all seen live 2026-12-31).</summary>
   private static List<double> SegmentMiddles(Curve curve)
   {
-    if (curve is not (Polyline or FeatureLine)) return new List<double> { 0.5 };
+    if (curve is ParcelSegment { Closed: true })
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", "Civil 3D's API can't label this lot line: the whole outline is one closed line, and it only allows a label at its first corner. The user can add them with Annotate > Add Labels > Parcel > Add Parcel Labels, label type Multiple Segment, then a click on the lot's area label. Lots made from corner points (civil3d_parcel create with points) have a line per side, and those can be labeled here.");
+    }
+
+    if (curve is not (Polyline or FeatureLine or ParcelSegment)) return new List<double> { 0.5 };
     var count = (int)Math.Round(curve.EndParam);
     if (count > 500) throw Bad($"That line has {count} segments, more than the 500 labels one call adds.");
     var middles = new List<double>();

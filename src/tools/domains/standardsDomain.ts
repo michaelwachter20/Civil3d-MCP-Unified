@@ -426,7 +426,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_standards",
       displayName: "Civil 3D Standards",
-      description: "Inspects and manages Civil 3D styles, labels, standards guidance, and drawing-standard compliance through a single domain tool. label_add also labels surface slopes and contours, the tangents, curves and spirals of an alignment, any line, arc, polyline, feature line or lot line (objectType line with objectHandle), and places notes (objectType note; then label_set_text for its words).",
+      description: "Inspects and manages Civil 3D styles, labels, standards guidance, and drawing-standard compliance through a single domain tool. label_add also labels surface slopes and contours, the tangents, curves and spirals of an alignment, any line, arc, polyline, feature line or lot line (objectType line with objectHandle; not a lot outline that is one closed line), and places notes (objectType note; then label_set_text for its words).",
       inputShape: canonicalStandardsInputShape,
       supportedActions: [
         "label_list",

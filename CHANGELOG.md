@@ -29,6 +29,7 @@ The rest of the list from the second look at other Civil 3D servers. The plugin 
 - **Assemblies from files** (`civil3d_assembly` `import_subassembly` for a .pkt, `import_assembly` out of another drawing).
 - **More labels** (`civil3d_standards` `label_add`): surface slope and contour labels, tangent, curve and spiral labels of an
   alignment, segment labels on lines, arcs, polylines, feature lines and lot lines, and notes.
+  A lot outline that is one closed line can't be labeled through Civil 3D's API, and the answer says so.
 - **Balance points**: `earthwork_by_sections` also gives the stations where cut and fill balance, and how much moves which
   way between them.
 
