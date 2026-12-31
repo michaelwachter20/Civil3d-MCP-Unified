@@ -169,7 +169,7 @@ public static class ScriptCommands
   /// and optionally <c>dialog</c> {title, press, times?}: a dialog the command opens and the button the plugin presses in
   /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
   /// <c>cancelIfWaiting</c> (bool, default false) presses Esc for the command when the answers run out and it still waits
-  /// (see <see cref="CancelLeftWaitingAsync"/>).
+  /// (see <see cref="CancelLeftWaitingAsync"/>). A command that fails at a prompt always gets the Esc.
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
   /// drawing. The answer has <c>completed</c>, <c>commands</c> (each command that ran, and whether it ended, was cancelled
   /// or failed) and <c>commandLines</c> (what was printed); when the command is still waiting for input after the answers,
@@ -246,9 +246,14 @@ public static class ScriptCommands
       catch (System.Exception exception)
       {
         var restored = watch.RestoreDialogSwitches();
+        // An answer it can't take can leave the command at its prompt (seen live 2026-12-31: CIRCLE with a word as its
+        // radius). It has failed, so end it, instead of leaving the user in a command they didn't start.
+        var left = StillRunningCommands();
+        if (left.Count > 0) document.SendStringToExecute("\x03\x03", true, false, false);
         throw new JsonRpcDispatchException(
           "CIVIL3D.COMMAND_FAILED",
           $"Command '{commandName}' failed: {exception.Message}. Check the prompt sequence (use \"\" for Enter) and prefix with '_.' for language independence." +
+          (left.Count > 0 ? $" It was still at a prompt, so Esc was pressed for {string.Join(", ", left)}." : string.Empty) +
           (restored != null ? $" Dialog switches it had changed were put back: {string.Join(", ", restored.Select(pair => $"{pair.Key}={pair.Value ?? "(couldn't)"}"))}." : string.Empty));
       }
       finally

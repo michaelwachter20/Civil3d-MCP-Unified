@@ -134,7 +134,7 @@ too, so install both parts.
   **Search Autodesk's online help** is off.
 - **AutoCAD commands say how they went.** `acad_command` answers which commands ended, were cancelled or failed, and what
   they printed. File windows stay shut while it runs. With `cancelIfWaiting=true` a command that is still asking when the
-  answers run out gets an Esc, instead of holding up Civil 3D until you press it.
+  answers run out gets an Esc, instead of holding up Civil 3D until you press it; so does one that fails at a prompt.
 - **`command_line` says a command is active while it waits at a prompt.** It said no.
 - **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
   tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave

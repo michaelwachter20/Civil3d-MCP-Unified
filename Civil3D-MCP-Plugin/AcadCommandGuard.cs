@@ -65,6 +65,13 @@ internal static class AcadCommandGuard
 
       foreach (var raw in token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
       {
+        if (raw == "~")
+        {
+          // At a file prompt "~" opens the file window even with FILEDIA off (seen live 2026-12-31: INSERT).
+          throw new JsonRpcDispatchException("CIVIL3D.SANDBOX_VIOLATION",
+            "'~' as an answer opens AutoCAD's file window in front of the user. Give the file's full path instead.");
+        }
+
         var word = raw.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant();
         if (word.Length == 0) continue;
         if (ProtectedVariables.TryGetValue(word, out var decides))

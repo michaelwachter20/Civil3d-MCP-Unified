@@ -191,6 +191,11 @@ internal static class ScriptToolChecks
 
   private static void AcadCommandsAreGuarded()
   {
+    // "~" at a file prompt opens the file window even with FILEDIA off; inside a word it is just text.
+    AcadCommandGuard.Check(new object[] { "_.TEXT", "0,0", "0.2", "0", "~5 ft" }, null);
+    try { AcadCommandGuard.Check(new object[] { "_.INSERT", "~" }, null); Assert(false, "A ~ answer must be refused."); }
+    catch (JsonRpcDispatchException refused) { Assert(refused.Message.Contains("file window"), "A ~ answer must say why it is refused."); }
+
     // Commands that write files are found in any word, whatever their prefix; QSAVE (save in place) isn't one.
     Assert(AcadCommandGuard.FileWriteCommand(new object[] { "FILEDIA", "0", "_.SAVEAS", "", @"C:\Out\A.dwg" }) == "SAVEAS", "SAVEAS must be found.");
     Assert(AcadCommandGuard.FileWriteCommand(new object[] { "_.REGEN", "-EXPORT P" }) == "EXPORT", "A later -EXPORT must be found.");
