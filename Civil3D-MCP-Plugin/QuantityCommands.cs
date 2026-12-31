@@ -86,7 +86,7 @@ public static class QuantityCommands
   /// <summary>Why a corridor has no material quantities: no QTO material list on its alignments' sample-line groups.</summary>
   internal static string NoMaterialListNote(string corridorName) =>
     $"No QTO material list was found on the sample-line groups of corridor '{corridorName}''s baseline alignments. " +
-    "Run Compute Materials in Civil 3D for a sample-line group on that alignment first.";
+    "Run civil3d_quantity_takeoff compute_materials (or Civil 3D's Compute Materials) for a sample line group on that alignment first.";
 
   /// <summary>
   /// The QTO material lists of every sample-line group on <paramref name="corridorName"/>'s baseline alignments, with

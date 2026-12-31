@@ -256,7 +256,7 @@ public static class PressureNetworkCommands
         for (var index = 0; index < part.ConnectionCount; index++)
         {
           using var connection = part.GetConnectionAt(index);
-          if (connection.Open) open.Add((part, connection.Position));
+          if (connection.Open) open.Add((part, part is PressurePipe pipe ? PipeEnd(pipe, index, connection.Position) : connection.Position));
         }
       }
 
@@ -733,6 +733,9 @@ public static class PressureNetworkCommands
 
       pipe.UpgradeOpen();
       pipe.SwapPartSize(part);
+      // The swap leaves the pipe's two connections at 0,0,0; setting an end point again puts both back and keeps the
+      // joints (seen live 2026-12-31). A curved pipe is left alone: moving its end could change the curve.
+      if (!pipe.IsCurve && !pipe.IsVerticalCurve) pipe.StartPoint = pipe.StartPoint;
 
       // The catalog's sizes were scaled to drawing units from the pipe's own part; the swapped pipe has the last word.
       if (newDiameter.HasValue && !SameDiameter(pipe.InnerDiameter, newDiameter.Value))
@@ -753,6 +756,15 @@ public static class PressureNetworkCommands
         ["resized"] = true,
       };
     });
+  }
+
+  /// <summary>Where a pipe's connection is: Civil 3D's own position, or the pipe's end when that position isn't on the
+  /// pipe, as after a part size swap (0,0,0).</summary>
+  private static Point3d PipeEnd(PressurePipe pipe, int index, Point3d position)
+  {
+    var (start, end) = (pipe.StartPoint, pipe.EndPoint);
+    if (position.DistanceTo(start) <= 0.01 || position.DistanceTo(end) <= 0.01) return position;
+    return index == 0 ? start : end;
   }
 
   /// <summary>Whether two inner diameters in drawing units are the same size (within 0.1 %, since catalog sizes are

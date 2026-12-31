@@ -1006,7 +1006,12 @@ public static class LabelCommands
       var targetComponent = componentIds[index];
       if (clear)
       {
-        label.SetTextComponentOverride(targetComponent, string.Empty);
+        // Civil 3D refuses a blank override and only clears all of them at once (seen live 2026-12-31), so the other
+        // components' own texts are put back afterwards.
+        var others = componentIds.Where(id => id != targetComponent && label.IsTextComponentOverriden(id))
+          .Select(id => (Id: id, Text: label.GetTextComponentOverride(id), Justification: label.GetTextComponentJustificationOverride(id))).ToList();
+        if (label.IsTextComponentOverriden(targetComponent)) label.ClearAllTextComponentOverrides();
+        foreach (var other in others) label.SetTextComponentOverride(other.Id, other.Text, other.Justification);
         PostCommitVerification.ExpectFact<Autodesk.Civil.DatabaseServices.Label>(labelId, $"{names[index]} shows the style's text",
           l => !l.IsTextComponentOverriden(targetComponent) || string.IsNullOrEmpty(l.GetTextComponentOverride(targetComponent)));
       }

@@ -885,7 +885,7 @@ public static class SurfaceCommands
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.API_ERROR",
-          $"Surface '{name}' has no stored slope analysis. Generate slope ranges on the Surface Properties Analysis tab, then retry.");
+          $"Surface '{name}' has no stored slope analysis. Make one with civil3d_surface set_analysis (kind slopes), which changes the drawing, or the user can on the Analysis tab of Surface Properties; then retry.");
       }
 
       var slopeBands = analysisData.Select((range, index) => new Dictionary<string, object?>
@@ -893,7 +893,7 @@ public static class SurfaceCommands
         ["rangeIndex"] = index,
         ["minPercent"] = range.MinimumSlope * 100.0,
         ["maxPercent"] = range.MaximumSlope * 100.0,
-        ["color"] = range.Scheme.ColorName,
+        ["color"] = ColorText(range.Scheme),
       }).ToList();
 
       return new Dictionary<string, object?>
@@ -931,7 +931,7 @@ public static class SurfaceCommands
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.API_ERROR",
-          $"Surface '{name}' has no stored elevation analysis. Generate elevation ranges on the Surface Properties Analysis tab, then retry.");
+          $"Surface '{name}' has no stored elevation analysis. Make one with civil3d_surface set_analysis (kind elevations), which changes the drawing, or the user can on the Analysis tab of Surface Properties; then retry.");
       }
 
       var elevBands = analysisData.Select((range, index) => new Dictionary<string, object?>
@@ -939,7 +939,7 @@ public static class SurfaceCommands
         ["rangeIndex"] = index,
         ["minElevation"] = range.MinimumElevation,
         ["maxElevation"] = range.MaximumElevation,
-        ["color"] = range.Scheme.ColorName,
+        ["color"] = ColorText(range.Scheme),
       }).ToList();
 
       return new Dictionary<string, object?>
@@ -960,6 +960,12 @@ public static class SurfaceCommands
       };
     });
   }
+
+  /// <summary>A band's colour: its name, else its AutoCAD colour number, else red,green,blue. An index colour has no name.</summary>
+  private static string ColorText(Autodesk.AutoCAD.Colors.Color color) =>
+    !string.IsNullOrEmpty(color.ColorName) ? color.ColorName
+    : color.IsByAci ? color.ColorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture)
+    : $"{color.Red},{color.Green},{color.Blue}";
 
   /// <summary>The direction (aspect) ranges stored in surface <c>name</c>'s Analysis tab, converted from radians to
   /// degrees. Reads stored ranges only.</summary>
@@ -984,7 +990,7 @@ public static class SurfaceCommands
         ["sectorIndex"] = index,
         ["startAngle"] = band.MinimumDirection * 180.0 / Math.PI,
         ["endAngle"] = band.MaximumDirection * 180.0 / Math.PI,
-        ["color"] = band.Scheme.ColorName,
+        ["color"] = ColorText(band.Scheme),
       }).ToList();
 
       return new Dictionary<string, object?>

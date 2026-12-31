@@ -117,6 +117,8 @@ too, so install both parts.
   so `design_check` couldn't match them. `design_check` no longer fails lengths taken from AASHTO's own tables, which are
   rounded to the whole foot or metre.
 - **The number of gradings.** The plain area inside every closed feature line of a site was counted as a grading too.
+- **Putting a label's own text back works.** `label_set_text` with `clear` always failed, because Civil 3D refuses a blank text.
+- **A resized pressure pipe keeps its ends.** Civil 3D left both at 0,0,0, so `validate_pressure_network` gave open ends there.
 - **Undoing an AI change that brought in blocks or a sheet** was reported as not taking everything back when it had.
 - **An AutoCAD command that stopped with an error was said to be rolled back.** What it had done before stays in the
   drawing, and the answer now says so.
