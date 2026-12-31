@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v4.0.1 — 2026-12-31
+
+Installation texts only; the tools are the same as in 4.0.0.
 
 - The install guide and the installer's last message name both ribbon tabs: Civil 3D Extras comes with the same plugin as
   Civil 3D MCP, and nobody was told to look for it.
