@@ -50,6 +50,10 @@ internal static class NameHints
       Regex.IsMatch((text ?? string.Empty).Trim(), "^" + Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, TimeSpan.FromSeconds(1)));
 
+  /// <summary>True for a name with the number Civil 3D adds when a name is taken: "EG (1)". Its own numbering, "Pipe - (1)",
+  /// isn't one.</summary>
+  internal static bool LooksRenamed(string name) => Regex.IsMatch(name, @"[^\s-] \([1-9]\d*\)$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
   private static string Plain(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
   /// <summary>The fewest single-letter changes that turn one text into the other (Levenshtein).</summary>

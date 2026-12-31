@@ -338,6 +338,8 @@ try
   // Swapping a surface's triangle edges (EdgeSwapMathChecks.cs).
   EdgeSwapMathChecks.Run();
   SuperelevationMathChecks.Run();
+  // Sheet viewports, command output, renamed objects and survey data (SheetSurveyChecks.cs).
+  SheetSurveyChecks.Run();
   // Sliding or swinging a lot line to an area (LotLineMathChecks.cs).
   LotLineMathChecks.Run();
 // The PI table of an alignment (AlignmentPiChecks.cs).

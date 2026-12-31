@@ -386,6 +386,21 @@ public static class CivilObjectUtils
     };
   }
 
+  /// <summary>
+  /// Refuses (CIVIL3D.CONFLICT) when Civil 3D gave a new object another name than <paramref name="asked"/>: it renames
+  /// without a word when the name is taken ("EG (1)"), and work then goes on with the wrong object. Call it right after
+  /// the create, inside the write: the refusal takes the new object back. A name with counters (&lt;[...]&gt;) is
+  /// Civil 3D's to fill in and isn't checked.
+  /// </summary>
+  public static void RequireAskedName(AcDbObject created, string? asked, string kind)
+  {
+    if (string.IsNullOrWhiteSpace(asked) || asked.Contains("<[", StringComparison.Ordinal)) return;
+    var given = GetName(created);
+    if (given == null || string.Equals(given.Trim(), asked.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+    throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+      $"Civil 3D named the new {kind} '{given}' instead of '{asked}', as it does when that name is taken. Nothing was created: give another name, or use the {kind} that is already there.");
+  }
+
   /// <summary>Sets <c>Name</c> late-bound when the object has a writable one; otherwise does nothing.</summary>
   public static void TrySetName(AcDbObject obj, string name)
   {

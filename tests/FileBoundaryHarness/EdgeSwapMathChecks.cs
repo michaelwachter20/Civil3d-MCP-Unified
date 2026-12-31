@@ -40,6 +40,17 @@ internal static class EdgeSwapMathChecks
     var arrow = new EdgeSwapMath(new[] { (new Spot(0, 0), new Spot(0, 10), new Spot(-10, -10)), (new Spot(0, 0), new Spot(0, 10), new Spot(10, -10)) });
     Is(arrow.Swapped(new Edge(new Spot(0, 0), new Spot(0, 10))).Problem?.Contains("bends inward") == true, "An arrowhead can't be swapped.");
     Is(new EdgeSwapMath(Array.Empty<(Spot, Spot, Spot)>()).Nearest(a) == null, "No triangles, no edge.");
+
+    // Which stored swaps still do something (EdgeSwapReview.cs): the middle edge is swapped, the first diagonal isn't.
+    var (without, with) = (Squares(), Squares());
+    with.Swap(new Edge(b, e));
+    var judged = EdgeSwapReview.Judge(without, with, new[] { new Spot(10, 5), new Spot(10, 4.5), new Spot(5, 9), new Spot(100, 100) });
+    Is(judged[0].Verdict == EdgeSwapReview.Verdict.Works, "The swap at the middle of b-e works.");
+    Is(judged[1].Verdict == EdgeSwapReview.Verdict.OtherEdge, "A swap off the middle of the edge it flips was made for another.");
+    Is(judged[2].Verdict == EdgeSwapReview.Verdict.NothingSeen && judged[3].Verdict == EdgeSwapReview.Verdict.NothingSeen, "No edge there differs.");
+    Is(EdgeSwapReview.Same(Squares(), without) && !EdgeSwapReview.Same(without, with), "Same edges, and not.");
+    var ring = new[] { a, c, f, d };
+    Is(EdgeSwapReview.Inside(ring, new Spot(10, 5)) && !EdgeSwapReview.Inside(ring, new Spot(21, 5)), "Inside the ring, and not.");
   }
 
   private static void Is(bool holds, string what)

@@ -382,6 +382,7 @@ public static class AlignmentEditCommands
       // A negative offset is left of the parent, a positive one right.
       var offsetAlignmentId = Alignment.CreateOffsetAlignment(offsetName, baseAlignment.ObjectId, offset, styleId);
       var offsetAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, offsetAlignmentId, OpenMode.ForWrite);
+      CivilObjectUtils.RequireAskedName(offsetAlignment, offsetName, "alignment");
       if (!string.IsNullOrWhiteSpace(layerName))
       {
         offsetAlignment.LayerId = layerId;
@@ -439,6 +440,7 @@ public static class AlignmentEditCommands
 
       var resultAlignment = CivilObjectUtils.GetRequiredObject<Alignment>(
         transaction, offsetAlignmentId, OpenMode.ForRead);
+      CivilObjectUtils.RequireAskedName(resultAlignment, offsetName, "alignment");
 
       return new Dictionary<string, object?>
       {

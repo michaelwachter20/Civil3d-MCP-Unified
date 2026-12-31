@@ -1,6 +1,6 @@
 /**
  * The plan production domain: `civil3d_plan_production` and one alias per action (`civil3d_sheet_set_list`,
- * `civil3d_sheet_add`, `civil3d_sheet_publish_pdf`, ...). The plugin side is PlanProductionCommands.cs; domainRuntime.ts
+ * `civil3d_sheet_add`, `civil3d_sheet_publish_pdf`, ...). The plugin side is PlanProductionCommands.cs and ViewportCommands.cs; domainRuntime.ts
  * turns these definitions into validated, approval-checked MCP tools. Every action forwards to one plugin method;
  * nothing runs in Node.
  *
@@ -14,7 +14,7 @@
  * `plan_profile_sheet_create` and `plan_profile_sheet_update_alignment` are declared `unsupported` and are in no exposure: Civil 3D has
  * no API for them, and the canonical tool's description says what to do instead.
  *
- * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties and view_frames_list are reads. Every other
+ * Approval (approvalPolicy.ts): sheet_set_list, sheet_set_get_info, sheet_get_properties, sheet_points and view_frames_list are reads. Every other
  * supported action (create, add, view, publish, export) needs an approvalToken.
  */
 import { z } from "zod";
@@ -60,6 +60,9 @@ const canonicalPlanProductionInputShape = {
     "sheet_get_properties",
     "sheet_view_create",
     "sheet_view_set_scale",
+    "sheet_view_edit",
+    "layout_edit",
+    "sheet_points",
     "sheet_publish_pdf",
     "sheet_set_export",
     "view_frames_list",
@@ -85,6 +88,17 @@ const canonicalPlanProductionInputShape = {
   station: z.number().optional().describe("sheet_view_create with alignmentName: the station to centre the viewport on (default the middle)."),
   rotateToAlignment: z.boolean().optional().describe("sheet_view_create with alignmentName: twist the view so the alignment runs left to right (default true)."),
   viewportHandle: z.string().optional(),
+  on: z.boolean().optional().describe("sheet_view_edit: turn the viewport on or off"),
+  worldX: z.number().optional().describe("sheet_view_edit: the drawing point to show in the middle, with worldY"),
+  worldY: z.number().optional(),
+  twistDegrees: z.number().optional().describe("sheet_view_edit: the view's twist about its middle, counterclockwise"),
+  freezeLayers: z.array(z.string()).optional().describe("sheet_view_edit: layers to freeze in this viewport only"),
+  thawLayers: z.array(z.string()).optional(),
+  locked: z.boolean().optional(),
+  newName: z.string().optional().describe("layout_edit: the layout tab's new name"),
+  position: z.number().int().positive().optional().describe("layout_edit: where the tab goes, 1 = first after Model"),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).optional().describe("sheet_points: the points to convert"),
+  to: z.enum(["paper", "world"]).optional().describe("sheet_points: paper (drawing to sheet, default) or world (sheet to drawing)"),
   layoutNames: z.array(z.string()).optional(),
   outputPath: z.string().optional(),
   overwrite: z.boolean().optional(),
@@ -190,6 +204,40 @@ const SheetViewSetScaleArgsSchema = z.object({
   layoutName: z.string(),
   viewportHandle: z.string().optional(),
   scale: z.number().positive().describe(SCALE_NOTE),
+});
+
+/** A viewport that is already there: only what is given changes (ViewportCommands.EditSheetViewAsync). */
+const SheetViewEditArgsSchema = z.object({
+  action: z.literal("sheet_view_edit"),
+  layoutName: z.string(),
+  viewportHandle: z.string().optional(),
+  on: z.boolean().optional(),
+  worldX: z.number().optional(),
+  worldY: z.number().optional(),
+  twistDegrees: z.number().optional(),
+  scale: z.number().positive().optional().describe(SCALE_NOTE),
+  centerX: z.number().optional(),
+  centerY: z.number().optional(),
+  width: z.number().positive().optional(),
+  height: z.number().positive().optional(),
+  freezeLayers: z.array(z.string().min(1)).optional(),
+  thawLayers: z.array(z.string().min(1)).optional(),
+  locked: z.boolean().optional(),
+}).refine((args) => (args.worldX === undefined) === (args.worldY === undefined), { message: "Give worldX and worldY together." });
+
+const LayoutEditArgsSchema = z.object({
+  action: z.literal("layout_edit"),
+  layoutName: z.string(),
+  newName: z.string().min(1).max(255).optional(),
+  position: z.number().int().positive().optional(),
+}).refine((args) => args.newName !== undefined || args.position !== undefined, { message: "Give newName, position or both." });
+
+const SheetPointsArgsSchema = z.object({
+  action: z.literal("sheet_points"),
+  layoutName: z.string(),
+  viewportHandle: z.string().optional(),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).min(1).max(5000),
+  to: z.enum(["paper", "world"]).optional(),
 });
 
 /** Each sheet is published with its own Page Setup, so these are refused since 3.4.1 (kept so a caller hears why). */
@@ -415,6 +463,66 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    sheet_view_edit: {
+      action: "sheet_view_edit",
+      inputSchema: SheetViewEditArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["editSheetView"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("editSheetView", {
+          layoutName: args.layoutName,
+          viewportHandle: args.viewportHandle,
+          on: args.on,
+          worldX: args.worldX,
+          worldY: args.worldY,
+          twistDegrees: args.twistDegrees,
+          scale: args.scale,
+          centerX: args.centerX,
+          centerY: args.centerY,
+          width: args.width,
+          height: args.height,
+          freezeLayers: args.freezeLayers,
+          thawLayers: args.thawLayers,
+          locked: args.locked,
+        }),
+      ),
+    },
+    layout_edit: {
+      action: "layout_edit",
+      inputSchema: LayoutEditArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["editLayout"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("editLayout", {
+          layoutName: args.layoutName,
+          newName: args.newName,
+          position: args.position,
+        }),
+      ),
+    },
+    sheet_points: {
+      action: "sheet_points",
+      inputSchema: SheetPointsArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["convertSheetPoints"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("convertSheetPoints", {
+          layoutName: args.layoutName,
+          viewportHandle: args.viewportHandle,
+          points: args.points,
+          to: args.to,
+        }),
+      ),
+    },
     // The plugin checks the output path (FileBoundary: export roots, .pdf, no overwrite without `overwrite: true`),
     // then runs AutoCAD's -PUBLISH in the background. sheet_set_export publishes the set's sheets the same way, but
     // from whichever drawings they are in, and refuses (nothing published) when the set has none to plot.
@@ -461,7 +569,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames and plan/profile sheets only with its Create View Frames and Create Sheets wizards, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it. sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; Civil 3D makes view frames and plan/profile sheets only with its Create View Frames and Create Sheets wizards, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -471,6 +579,9 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_get_properties",
         "sheet_view_create",
         "sheet_view_set_scale",
+        "sheet_view_edit",
+        "layout_edit",
+        "sheet_points",
         "sheet_publish_pdf",
         "sheet_set_export",
         "view_frames_list",

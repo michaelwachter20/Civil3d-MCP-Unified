@@ -462,6 +462,26 @@ internal static class UndoGuard
     return (groups, runs, edits - changes);
   }
 
+  /// <summary>
+  /// The AI's own undo steps, newest first, and what came before them (getUndoHistory): each step's request, whether it kept
+  /// a change, and whether it ran commands, whose undo effect isn't known.
+  /// </summary>
+  public static Dictionary<string, object?> History(Document document)
+  {
+    var state = For(document);
+    return new Dictionary<string, object?>
+    {
+      ["aiSteps"] = Enumerable.Reverse(state.Steps).Select(step => new Dictionary<string, object?>
+      {
+        ["request"] = step.Method,
+        ["keptAChange"] = step.Edit,
+        ["emptyBecause"] = step.Edit ? null : step.KeptNothingBecause,
+        ["ranCommands"] = step.RanCommands ? true : null,
+      }).ToList(),
+      ["before"] = state.EndedBy,
+    };
+  }
+
   /// <summary>The names of the surfaces that are still in the drawing (their handles when they can't be read).</summary>
   private static List<string> SurfaceNames(IEnumerable<ObjectId> ids)
   {

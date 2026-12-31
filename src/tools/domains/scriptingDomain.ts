@@ -667,7 +667,9 @@ export const SCRIPTING_DOMAIN_DEFINITION: DomainToolDefinition = {
         "dialog waits for it; give dialog {\"title\":\"Project Objects To Section View\",\"press\":\"OK\"} (exact window title and " +
         "button caption) and the plugin presses that button itself, only in that window, only during this command; the " +
         "answer's dialog.pressed says whether it did. Without it, or when nothing matched, the user answers the dialog. " +
-        "Command-line output is not captured; verify with civil3d_query. When the command is still waiting for input after " +
+        "The answer says how it went: completed, commands (each command that ran: ended, cancelled or failed) and commandLines (what " +
+        "it printed; the newest line can be missing). File windows are kept shut, so a command that asks for a file asks on the " +
+        "command line instead. Verify results with civil3d_query. When the command is still waiting for input after " +
         "the answers, the answer says completed:false with stillRunning and lastCommandLines: tell the user (they finish it or press " +
         "Esc) instead of building on it. Prefer civil3d_execute for anything the API can do. " +
         "Protected action (approval flow). Shell, NETLOAD, AutoLISP and similar commands are blocked.",

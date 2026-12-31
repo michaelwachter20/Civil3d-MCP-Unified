@@ -169,8 +169,11 @@ public static class ScriptCommands
   /// and optionally <c>dialog</c> {title, press, times?}: a dialog the command opens and the button the plugin presses in
   /// it during this command only (<see cref="DialogButtonPresser"/>); the answer's <c>dialog.pressed</c> says how often.
   /// Runs in command context through the host gate (not WriteAsync: no transaction of its own), so it can change the
-  /// drawing. Command-line output isn't captured; when the command is still waiting for input after the answers, the
-  /// answer has completed=false, stillRunning (the command names) and lastCommandLines. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
+  /// drawing. The answer has <c>completed</c>, <c>commands</c> (each command that ran, and whether it ended, was cancelled
+  /// or failed) and <c>commandLines</c> (what was printed); when the command is still waiting for input after the answers,
+  /// completed is false, with stillRunning (the command names). File and plot dialogs are switched off for the run
+  /// (FILEDIA, CMDDIA), so such a command asks on the command line instead of opening a window, unless <c>dialog</c> is
+  /// given or the command sets those itself. Throws CIVIL3D.INVALID_INPUT (no command name, a handle that isn't an
   /// object of the active drawing), CIVIL3D.SANDBOX_VIOLATION (AutoLISP or a blocked command while host protection is
   /// on), CIVIL3D.COMMAND_FAILED, and asks the user first for commands that create COGO points or write files
   /// (CIVIL3D.USER_DECLINED when they don't allow it).
@@ -227,6 +230,9 @@ public static class ScriptCommands
       var watch = SystemVariableWatch.Take();
       // AutoCAD only prints "Unknown command" and goes on to run each answer as a command, which read as success.
       var unknown = new List<string>();
+      var linesBefore = CommandLineMonitor.LastLines(WatchedLines);
+      var noWindows = dialog == null && !AcadCommandGuard.SetsDialogSwitch(tokens);
+      if (noWindows) SystemVariableWatch.HideFileDialogs();
       void NoteUnknown(object? sender, Autodesk.AutoCAD.ApplicationServices.UnknownCommandEventArgs e) => unknown.Add(e.GlobalCommandName);
       document.UnknownCommand += NoteUnknown;
       Extras.ExtrasCommands.WithoutWindows = true; // the user's own tools don't pop up a window for the AI
@@ -261,6 +267,10 @@ public static class ScriptCommands
       // ("Select objects:", a pick, a prompt the answers didn't expect). Say so instead of plain success, or the AI
       // builds on a command that never finished and a later call cancels it (LuiccianDev/autocad-mcp review).
       var stillRunning = StillRunningCommands();
+      if (noWindows && stillRunning.Count == 0) watch.RestoreFileDialogs();
+      var ran = CommandLineMonitor.OutcomesSince(started);
+      var stopped = ran.Where(one => one.Outcome is "cancelled" or "failed").ToList();
+      var printed = CommandLineText.New(linesBefore, CommandLineMonitor.LastLines(WatchedLines));
       PluginLog.Info("Script", $"acad_command {commandName} tokens={tokens.Length} dialogPressed={presser?.Pressed} stillRunning={string.Join("|", stillRunning)}");
       var answer = new Dictionary<string, object?>
       {
@@ -268,13 +278,18 @@ public static class ScriptCommands
         ["command"] = commandName,
         ["tokenCount"] = tokens.Length,
         ["elapsedMs"] = (long)(DateTime.UtcNow - started).TotalMilliseconds,
-        ["note"] = "Command-line output is not captured. Verify results with civil3d_query.",
+        ["completed"] = stillRunning.Count == 0 && stopped.Count == 0,
+        ["commands"] = ran.Select(one => $"{one.Command}: {one.Outcome}").ToList(),
+        // The newest line can still be missing right after CommandAsync returns (seen live), so this is not proof.
+        ["commandLines"] = printed.TakeLast(40).ToList(),
+        ["note"] = stopped.Count > 0
+          ? $"{string.Join(", ", stopped.Select(one => $"{one.Command} was {(one.Outcome == "failed" ? "stopped by an error" : "cancelled")}"))}: commandLines may say why. Check the drawing before going on."
+          : "commandLines is what the command printed (the newest line can be missing). Verify results with civil3d_query.",
       };
       if (stillRunning.Count > 0)
       {
         // The command line can lag one prompt behind right after CommandAsync returns (live: "Specify first point:"
         // while LINE already waited for the next point), so these are the last lines, not a reliable current prompt.
-        answer["completed"] = false;
         answer["stillRunning"] = stillRunning;
         answer["lastCommandLines"] = CommandLineMonitor.LastLines(3);
         if (watch.RestoreDialogSwitches() is { } restoredWhileWaiting) answer["systemVariablesRestored"] = restoredWhileWaiting;
@@ -304,6 +319,9 @@ public static class ScriptCommands
       return answer;
     });
   }
+
+  /// <summary>How many of the newest command-line lines are compared before and after a command.</summary>
+  private const int WatchedLines = 100;
 
   /// <summary>
   /// The commands still running after acad_command's answers were used up: CMDNAMES of the active drawing plus those

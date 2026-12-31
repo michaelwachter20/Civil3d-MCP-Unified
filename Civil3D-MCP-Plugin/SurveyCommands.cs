@@ -1,7 +1,8 @@
 // SurveyCommands.cs - handlers for Civil 3D survey databases (civil3d_survey, src/tools/domains/surveyDomain.ts).
 // Methods (CommandDispatcher.cs): listSurveyDatabases, createSurveyDatabase, listSurveyNetworks, createSurveyNetwork,
 // listSurveyPoints, addSurveyPoint, addSurveySetup, listSurveyObservations, adjustSurveyNetwork, listSurveyFigures,
-// getSurveyFigure, createSurveyFigure, addSurveyToDrawing, importSurveyLandXml. Everything goes through SurveyCom
+// getSurveyFigure, createSurveyFigure, addSurveyToDrawing, importSurveyLandXml, checkSurveyNetwork (an adjustment worked
+// out here, SurveyAdjustment.cs, read only), addSurveyLandXmlPoints (LandXmlPoints.cs). Everything goes through SurveyCom
 // (late-bound COM), and COM errors become CIVIL3D.API_ERROR. The lists and getSurveyFigure only read (databases opened
 // read-only) and run on the read path (CivilExecution.OnActiveDocumentAsync: host gate, main thread, no lock, no
 // command context, no transaction, no undo step); the calls that change something run through
@@ -35,6 +36,9 @@ public static class SurveyCommands
   private static readonly string[] VerticalTypes = { "", "vertical_angle", "vertical_distance", "none" };
   private static readonly string[] DirectionTypes = { "bearing_ne", "bearing_se", "bearing_sw", "bearing_nw", "azimuth" };
   private static readonly string[] DistanceUnits = { "", "feet", "meters", "survey_feet" };
+
+  /// <summary>Said with every change to a survey database.</summary>
+  private const string DiskNote = "This is in the survey database on disk, not the drawing: Undo doesn't take it back.";
 
   // COM enum values (index into the arrays above where one exists).
   private const int TargetPrism = 1;
@@ -328,6 +332,7 @@ public static class SurveyCommands
         ["networkName"] = networkName,
         ["pointNumber"] = number,
         ["control"] = control,
+        ["undo"] = DiskNote,
       };
     }));
   }
@@ -394,6 +399,7 @@ public static class SurveyCommands
         ["instrumentHeight"] = units.Length(() => (double)setup.InstrumentHeight),
         ["backsightCircleDegrees"] = units.Angle(() => (double)setup.BacksightFace1),
         ["observationCount"] = (int)setup.Observations.Count,
+        ["undo"] = DiskNote,
       };
     }));
   }
@@ -477,6 +483,7 @@ public static class SurveyCommands
         ["networkName"] = networkName ?? string.Empty,
         ["observationCount"] = rows.Count,
         ["observations"] = rows,
+        ["note"] = observationType == "gps" ? "Civil 3D's survey interface doesn't give out GPS vectors, so this list is empty whatever the database holds: look in the Survey tab." : null,
       };
     }));
   }
@@ -547,6 +554,258 @@ public static class SurveyCommands
     throw new JsonRpcDispatchException(
       "CIVIL3D.API_ERROR",
       "Civil 3D's survey interface holds the adjustment settings but has no call that runs an adjustment. Nothing was adjusted; use Network Adjustment in the Survey tab.");
+  }
+
+  /// <summary>
+  /// <c>checkSurveyNetwork</c>: a horizontal least-squares adjustment of one network's shots, worked out here
+  /// (SurveyAdjustment) because the survey interface can't run Civil 3D's own. Changes nothing. Reads <c>databaseName</c>,
+  /// <c>networkName</c> (required), and the expected errors <c>angleSeconds</c> (5), <c>distanceMm</c> (5),
+  /// <c>distancePpm</c> (2) and <c>centeringMm</c> (1.5). Control points are held; a point shot once from one setup has
+  /// nothing to check it and is left out. Each shot's angle and distance come from the position Civil 3D computed for it, so
+  /// its own corrections are in them. CIVIL3D.INVALID_INPUT for a bad error value, CIVIL3D.CONFLICT when the network can't be
+  /// adjusted (no redundancy, a loose point), CIVIL3D.OBJECT_NOT_FOUND.
+  /// </summary>
+  public static Task<object?> CheckSurveyNetworkAsync(JsonObject? parameters)
+  {
+    var databaseName = PluginRuntime.GetRequiredString(parameters, "databaseName");
+    var networkName = PluginRuntime.GetRequiredString(parameters, "networkName");
+    static double Checked(string name, double value, bool zero)
+    {
+      if (!double.IsFinite(value) || value < 0 || value == 0 && !zero) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{name} must be {(zero ? "0 or more" : "above 0")}.");
+      return value;
+    }
+
+    var angleSeconds = Checked("angleSeconds", PluginRuntime.GetOptionalDouble(parameters, "angleSeconds") ?? 5, zero: false);
+    var distanceMm = Checked("distanceMm", PluginRuntime.GetOptionalDouble(parameters, "distanceMm") ?? 5, zero: false);
+    var distancePpm = Checked("distancePpm", PluginRuntime.GetOptionalDouble(parameters, "distancePpm") ?? 2, zero: true);
+    var centeringMm = Checked("centeringMm", PluginRuntime.GetOptionalDouble(parameters, "centeringMm") ?? 1.5, zero: true);
+
+    return OnComRead(() => WithNetwork(databaseName, networkName, false, (project, network) =>
+    {
+      var units = (Units)Units.Of(project);
+      var millimetre = units.PerMetre / 1000;
+      var places = new Dictionary<int, (double E, double N)>();
+      (double E, double N)? Place(int number)
+      {
+        if (places.TryGetValue(number, out var known)) return known;
+        var point = project.GetPointByNumber(number);
+        if (units.Length(() => (double)point.Easting) is not { } east || units.Length(() => (double)point.Northing) is not { } north) return null;
+        return places[number] = (east, north);
+      }
+
+      var control = new HashSet<int>();
+      foreach (var point in SurveyCom.Items(network.ControlPoints)) control.Add((int)point.PointNumber);
+      var measured = new List<SurveyAdjustment.Measurement>();
+      var skipped = 0;
+      var occupied = new HashSet<int>();
+      var setupsSeeing = new Dictionary<int, HashSet<int>>();
+      var setupIndex = 0;
+      foreach (var setup in SurveyCom.Items(network.Setups))
+      {
+        setupIndex++;
+        var station = (int)setup.StationPointNumber;
+        var backsight = (int)setup.BacksightPointNumber;
+        if (Place(station) is not { } here) continue;
+        occupied.Add(station);
+        var back = backsight > 0 && !(bool)setup.AzimuthFlag ? Place(backsight) : null;
+        if (back != null) occupied.Add(backsight);
+        // Where Civil 3D had the instrument when it placed the shots.
+        var from = units.Length(() => (double)setup.Easting) is { } se && units.Length(() => (double)setup.Northing) is { } sn ? (E: se, N: sn) : here;
+        foreach (var shot in SurveyCom.Items(setup.Observations))
+        {
+          var to = (int)shot.PointNumber;
+          if (to == station || Place(to) == null || units.Length(() => (double)shot.Easting) is not { } east || units.Length(() => (double)shot.Northing) is not { } north)
+          {
+            skipped++;
+            continue;
+          }
+
+          var seen = (E: east, N: north);
+          var length = SurveyAdjustment.Distance(from, seen);
+          if (length < 1e-6)
+          {
+            skipped++;
+            continue;
+          }
+
+          if (!setupsSeeing.TryGetValue(to, out var setups)) setupsSeeing[to] = setups = new HashSet<int>();
+          setups.Add(setupIndex);
+          if ((int)shot.DistanceType != 3)
+          {
+            var sigma = Math.Sqrt(Math.Pow(distanceMm * millimetre, 2) + Math.Pow(length * distancePpm / 1e6, 2) + 2 * Math.Pow(centeringMm * millimetre, 2));
+            measured.Add(new(SurveyAdjustment.Measurement.Distance, station, to, 0, length, sigma));
+          }
+
+          if (to == backsight) continue; // its angle is the zero of the setup
+          var pointing = angleSeconds / 3600 * Math.PI / 180;
+          var absolute = (int)shot.AngleType >= 5 || back == null;
+          var direction = SurveyAdjustment.Azimuth(from, seen);
+          var backLength = back is { } b ? SurveyAdjustment.Distance(from, b) : double.PositiveInfinity;
+          var angleSigma = Math.Sqrt(pointing * pointing + Math.Pow(centeringMm * millimetre / length, 2) + (absolute ? 0 : Math.Pow(centeringMm * millimetre / backLength, 2)));
+          measured.Add(absolute
+            ? new(SurveyAdjustment.Measurement.Azimuth, station, to, 0, direction, angleSigma)
+            : new(SurveyAdjustment.Measurement.Angle, station, to, backsight, direction - SurveyAdjustment.Azimuth(from, back!.Value), angleSigma));
+        }
+      }
+
+      // A point shot once from one setup moves with it and checks nothing: its two measurements only add two unknowns.
+      var sideShots = setupsSeeing.Where(one => one.Value.Count == 1 && !occupied.Contains(one.Key) && !control.Contains(one.Key)
+        && measured.Count(item => item.To == one.Key) <= 2).Select(one => one.Key).ToHashSet();
+      var used = measured.Where(item => !sideShots.Contains(item.To)).ToList();
+      var free = used.SelectMany(item => new[] { item.At, item.To, item.Back }).Where(point => point > 0 && !control.Contains(point)).Distinct().ToList();
+      if (free.Count > 400) throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"This network has {free.Count} points to adjust; the check takes at most 400. Use Network Adjustment in the Survey tab.");
+      if (used.Count <= 2 * free.Count || free.Count == 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+          $"Nothing in network '{networkName}' checks itself: {used.Count} measurements for {free.Count} points that aren't control ({sideShots.Count} points shot only once were left out). An adjustment needs a closed traverse, a second control point at the end, or points shot from two setups.");
+      }
+
+      SurveyAdjustment.Outcome outcome;
+      try
+      {
+        outcome = SurveyAdjustment.Solve(places, free, used);
+      }
+      catch (InvalidOperationException exception)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"Network '{networkName}' can't be adjusted: {exception.Message}. Nothing was changed.");
+      }
+
+      var worst = outcome.Residuals.OrderByDescending(item => Math.Abs(item.Sigmas ?? 0)).ToList();
+      var suspect = worst.FirstOrDefault() is { Sigmas: { } sigmas } first && Math.Abs(sigmas) > 3.29 ? first : null;
+      static string Name(SurveyAdjustment.Measurement item) => item.Kind switch
+      {
+        SurveyAdjustment.Measurement.Distance => $"distance {item.At} to {item.To}",
+        SurveyAdjustment.Measurement.Azimuth => $"azimuth {item.At} to {item.To}",
+        _ => $"angle at {item.At} from {item.Back} to {item.To}",
+      };
+      return new Dictionary<string, object?>
+      {
+        ["databaseName"] = databaseName,
+        ["networkName"] = networkName,
+        ["changed"] = false,
+        ["controlPoints"] = control.OrderBy(point => point).ToList(),
+        ["measurements"] = used.Count,
+        ["redundancy"] = outcome.Redundancy,
+        ["referenceFactor"] = Math.Round(outcome.ReferenceFactor, 3),
+        ["expectedRange95"] = new[] { Math.Round(outcome.Low, 3), Math.Round(outcome.High, 3) },
+        ["verdict"] = outcome.ReferenceFactor > outcome.High
+          ? "The misses are bigger than the errors expected: look at the worst residuals first, or the expected errors are too small for this instrument and crew."
+          : outcome.ReferenceFactor < outcome.Low
+            ? "The misses are smaller than expected: good work, or the expected errors are too large."
+            : "The misses are as big as the errors expected.",
+        ["suspect"] = suspect == null ? null : $"The {Name(suspect.Of)} misses by {Math.Abs(suspect.Sigmas!.Value):0.0} times its expected error: check it before trusting the rest, since one wrong measurement pulls the others.",
+        ["points"] = outcome.Points.Select(point => new Dictionary<string, object?>
+        {
+          ["point"] = point.Point,
+          ["easting"] = Math.Round(point.Easting, 4),
+          ["northing"] = Math.Round(point.Northing, 4),
+          ["shiftEast"] = Math.Round(point.ShiftEast, 4),
+          ["shiftNorth"] = Math.Round(point.ShiftNorth, 4),
+          ["sigmaEast"] = Math.Round(point.SigmaEast, 4),
+          ["sigmaNorth"] = Math.Round(point.SigmaNorth, 4),
+        }).ToList(),
+        ["worstResiduals"] = worst.Take(15).Select(item => new Dictionary<string, object?>
+        {
+          ["measurement"] = Name(item.Of),
+          ["miss"] = item.Of.Kind == SurveyAdjustment.Measurement.Distance ? Math.Round(item.Miss, 4) : Math.Round(item.Miss * 180 / Math.PI * 3600, 2),
+          ["unit"] = item.Of.Kind == SurveyAdjustment.Measurement.Distance ? Named(DistanceUnits, (int)project.GetProjectSettings().DistanceUnit) : "seconds",
+          ["timesExpected"] = item.Sigmas is { } times ? Math.Round(times, 2) : null,
+        }).ToList(),
+        ["leftOut"] = sideShots.Count + skipped == 0 ? null : $"{sideShots.Count} points shot only once (nothing checks them)" + (skipped > 0 ? $", {skipped} shots Civil 3D has no position for" : string.Empty) + ".",
+        ["expectedErrors"] = new Dictionary<string, object?> { ["angleSeconds"] = angleSeconds, ["distanceMm"] = distanceMm, ["distancePpm"] = distancePpm, ["centeringMm"] = centeringMm },
+        ["note"] = "A check worked out by this plugin, horizontal only. It isn't Civil 3D's Network Adjustment and nothing in the survey database changed. To adjust the database, a person runs Least Squares Analysis or the traverse analysis in the Survey tab; the surveyor in charge decides which result is used.",
+      };
+    }));
+  }
+
+  /// <summary>
+  /// <c>addSurveyLandXmlPoints</c>: the points (CgPoint) of a LandXML file into one network of a survey database, the part of
+  /// Import Survey Data the survey interface has no call for. Reads <c>filePath</c> (.xml or .landxml, import roots),
+  /// <c>databaseName</c>, <c>networkName</c> (required), <c>control</c> (default false), <c>ifNumberExists</c> (refuse,
+  /// default, or skip) and <c>dryRun</c>. A point whose name isn't a number gets the next free one, its name kept. Lengths go
+  /// from the file's unit to the database's. Setups, observations and figures in the file aren't read. Everything is checked
+  /// before the first point is added. CIVIL3D.INVALID_INPUT for a file that can't be read or a number in use.
+  /// </summary>
+  public static Task<object?> AddLandXmlPointsAsync(JsonObject? parameters)
+  {
+    var filePath = FileBoundary.ResolveImportPath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".xml", ".landxml");
+    var databaseName = PluginRuntime.GetRequiredString(parameters, "databaseName");
+    var networkName = PluginRuntime.GetRequiredString(parameters, "networkName");
+    var control = PluginRuntime.GetOptionalBool(parameters, "control") ?? false;
+    var dryRun = PluginRuntime.GetOptionalBool(parameters, "dryRun") ?? false;
+    var ifExists = PluginRuntime.GetOptionalString(parameters, "ifNumberExists") ?? "refuse";
+    if (ifExists is not ("refuse" or "skip")) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "ifNumberExists must be refuse or skip.");
+
+    IReadOnlyList<LandXmlPoints.Point> points;
+    string unit;
+    try
+    {
+      using var stream = File.OpenRead(filePath);
+      (points, unit) = LandXmlPoints.Read(stream);
+    }
+    catch (FormatException exception)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{Path.GetFileName(filePath)}' can't be used: {exception.Message}. Nothing was added.");
+    }
+
+    if (points.Count == 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{Path.GetFileName(filePath)}' holds no points (CgPoint). Nothing was added.");
+    if (points.Where(point => point.Number != null).GroupBy(point => point.Number).FirstOrDefault(group => group.Count() > 1) is { } twice)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Point {twice.Key} is in the file {twice.Count()} times. Nothing was added.");
+    }
+
+    object? Work(dynamic project, dynamic network)
+    {
+      var taken = SurveyCom.Numbers((object?)project.GetPointNumbers()).ToHashSet();
+      var clash = points.Where(point => point.Number is { } number && taken.Contains(number)).ToList();
+      if (clash.Count > 0 && ifExists == "refuse")
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"{clash.Count} of the file's {points.Count} point numbers are already in '{databaseName}' ({string.Join(", ", clash.Take(10).Select(point => point.Number))}{(clash.Count > 10 ? ", ..." : string.Empty)}). Nothing was added. Give ifNumberExists=skip to add only the others.");
+      }
+
+      var units = (Units)Units.Of(project);
+      var numbers = new HashSet<int>(taken.Concat(points.Where(point => point.Number != null).Select(point => point.Number!.Value)));
+      var next = numbers.Count == 0 ? 1 : numbers.Max() + 1;
+      var adding = points.Except(clash).Select(point => (Number: point.Number ?? next++, Point: point)).ToList();
+      if (!dryRun)
+      {
+        var collection = control ? network.ControlPoints : network.NonControlPoints;
+        foreach (var (number, point) in adding)
+        {
+          var made = collection.Create(number, point.Number == null ? point.Name : string.Empty, point.Description, point.Easting, point.Northing, point.Elevation ?? units.None);
+          made.Save();
+        }
+
+        network.Save();
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["status"] = dryRun ? "dryRun" : "added",
+        ["databaseName"] = databaseName,
+        ["networkName"] = networkName,
+        ["count"] = adding.Count,
+        ["skipped"] = clash.Count > 0 ? clash.Select(point => point.Number).ToList() : null,
+        ["control"] = control,
+        ["fileUnit"] = unit,
+        ["databaseUnit"] = Named(DistanceUnits, (int)project.GetProjectSettings().DistanceUnit),
+        ["first"] = adding.Take(5).Select(item => new Dictionary<string, object?>
+        {
+          ["number"] = item.Number,
+          ["easting"] = Math.Round(item.Point.Easting * units.PerMetre, 4),
+          ["northing"] = Math.Round(item.Point.Northing * units.PerMetre, 4),
+          ["elevation"] = item.Point.Elevation is { } height ? Math.Round(height * units.PerMetre, 4) : null,
+          ["description"] = item.Point.Description,
+        }).ToList(),
+        ["note"] = "Only the file's points: its setups, observations and figures weren't read (Import Survey Data in the Survey tab does those).",
+        ["undo"] = dryRun ? null : DiskNote,
+      };
+    }
+
+    return dryRun
+      ? OnComRead(() => WithNetwork(databaseName, networkName, false, (project, network) => (object?)Work(project, network)))
+      : OnCom(() => WithNetwork(databaseName, networkName, true, (project, network) => (object?)Work(project, network)));
   }
 
   // -------------------------------------------------------------------------
@@ -747,6 +1006,7 @@ public static class SurveyCommands
 
       var answer = DescribeFigure(figure, databaseName, (Units)Units.Of(project), true);
       answer["status"] = "created";
+      answer["undo"] = DiskNote;
       return answer;
     }));
   }

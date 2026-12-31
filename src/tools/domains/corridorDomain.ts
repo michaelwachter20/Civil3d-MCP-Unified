@@ -205,6 +205,7 @@ const CorridorGetFeatureLinesArgsSchema = z.object({
  */
 const CorridorSectionAtArgsSchema = z.object({
   action: z.literal("section_at"),
+  exactStation: z.boolean().optional(),
   name: z.string(),
   station: z.number().finite(),
   baselineName: z.string().optional(),
@@ -386,7 +387,8 @@ const canonicalCorridorInputShape = {
   linkCodes: z.array(z.string()).optional().describe("surface_add: link codes the surface is made from (Top for finished grade, Datum for subgrade)"),
   asBreaklines: z.boolean().optional().describe("surface_add: add the links as breaklines (default true)"),
   overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional().describe("surface_add: overhang correction (default none)"),
-  station: z.number().optional().describe("section_at: the station (the nearest processed station is used)"),
+  station: z.number().optional().describe("section_at: the station (the nearest processed station is used, unless exactStation)"),
+  exactStation: z.boolean().optional().describe("section_at: work out the section at this very station in a trial rebuild that is rolled back; takes as long as a rebuild, changes nothing"),
   baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station); shape_quantities: only this baseline"),
   shapeCodes: z.array(z.string()).optional().describe("shape_quantities: only these shape codes (default all)"),
   addStations: z.array(z.number()).optional().describe("region_edit: raw stations to add a section at"),
@@ -517,6 +519,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           corridorName: args.name,
           station: args.station,
           baselineName: args.baselineName,
+          exactStation: args.exactStation,
         }),
       ),
     },
@@ -749,7 +752,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed. shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed, or with exactStation=true at that very station (a trial rebuild, nothing kept). shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",

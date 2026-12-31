@@ -316,6 +316,7 @@ public static class GradingCommands
       if (!string.IsNullOrWhiteSpace(name))
       {
         CivilObjectUtils.TrySetName(fl, name);
+        CivilObjectUtils.RequireAskedName(fl, name, "feature line");
       }
       ((Autodesk.AutoCAD.DatabaseServices.Entity)fl).LayerId = layerId;
 

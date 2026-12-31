@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+Things Civil 3D gives no direct way to do, worked on from our own list of ideas for Autodesk. The plugin changed too, so
+install both parts.
+
+**Added**
+
+- **Which edge swaps no longer do anything.** `civil3d_surface` `check_edge_swaps` tries a surface with and without its
+  stored edge swaps (taken back afterwards) and lists the ones that changed nothing.
+- **A corridor section at any station.** `civil3d_corridor` `section_at` with `exactStation=true` works the section out at
+  that very station in a trial rebuild that is taken back, so the corridor doesn't gain a station.
+- **Sheet viewports and layout tabs can be changed.** `civil3d_plan_production` `sheet_view_edit` turns a viewport on or
+  off, aims it at a point, twists, scales, moves, resizes or locks it and freezes layers in it only; `layout_edit` renames
+  or moves a tab; `sheet_points` converts points between the drawing and the sheet.
+- **A survey network check.** `civil3d_survey` `network_check` works out a horizontal least-squares adjustment: how far
+  each point would move, how good it is, and which measurements miss most. It changes nothing and doesn't replace Civil
+  3D's own Network Adjustment, which only a person can run.
+- **Points from a LandXML file into a survey database.** `civil3d_survey` `landxml_points`, with a `dryRun`. Setups,
+  observations and figures still need Import Survey Data in the Survey tab.
+- **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
+  lists and which steps are the AI's; `select` leaves objects selected for you.
+
+**Better**
+
+- **AutoCAD commands say how they went.** `acad_command` answers which commands ended, were cancelled or failed, and what
+  they printed. File windows stay shut while it runs.
+- **No silent renames.** When a name is taken, Civil 3D gives the new object another one ("EG (1)") without a word. The
+  tools that create alignments, profiles, profile views, sample line groups and feature lines now refuse instead and leave
+  nothing behind; data references and scripts warn.
+- **Errors from Civil 3D name the call that was refused.**
+- **Requests that end up changing nothing no longer leave a step that undo has to go through** (superelevation without
+  curves, an unchanged corridor region, a standards check without a change).
+- **A corridor rebuild says how long the last one took**, since Civil 3D gives no progress.
+- **Survey answers say that the data is on disk**, where Undo doesn't reach, and that GPS vectors can't be read.
+
 ## v3.5.0 — 2026-12-30
 
 Fixes and additions from a second look at ten other Civil 3D servers, and things Civil 3D itself can't do or only does by

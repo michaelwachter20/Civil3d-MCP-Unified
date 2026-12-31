@@ -800,10 +800,70 @@ public static class DrawingCommands
       ?? throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No undo check {checkId} in this drawing (only the last undo's check is kept)."));
   }
 
+  /// <summary>
+  /// getUndoHistory (read only): Civil 3D's undo and redo lists for the active drawing, as the names its Undo and Redo
+  /// drop-downs show (<c>undo</c>, <c>redo</c>, at most <c>limit</c>, default 30, with the totals), and which of the newest
+  /// steps are the AI's own (UndoGuard.History). The names come from AutoCAD's undocumented Internal.Utils: when that
+  /// fails they are null and the AI's own list still answers.
+  /// </summary>
+  public static Task<object?> GetUndoHistoryAsync(JsonObject? parameters)
+  {
+    var limit = Math.Clamp(PluginRuntime.GetOptionalInt(parameters, "limit") ?? 30, 1, 200);
+    return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
+    {
+      static List<string>? Names(Func<IEnumerable<string>?> read)
+      {
+        try { return read()?.Select(name => name?.Trim() ?? string.Empty).ToList(); }
+        catch (Exception exception)
+        {
+          PluginLog.Warn("Undo", $"Couldn't read Civil 3D's undo list: {exception.Message}");
+          return null;
+        }
+      }
+
+      var undo = Names(Autodesk.AutoCAD.Internal.Utils.GetUndoHistory);
+      var redo = Names(Autodesk.AutoCAD.Internal.Utils.GetRedoHistory);
+      var answer = UndoGuard.History(doc);
+      answer["undo"] = undo?.Take(limit).ToList();
+      answer["undoSteps"] = undo?.Count;
+      answer["redo"] = redo?.Take(limit).ToList();
+      answer["redoSteps"] = redo?.Count;
+      answer["note"] = "aiSteps are the AI's own steps since the user last worked in the drawing, newest first: action=undo takes back only those. An empty one is a step Civil 3D added for a request that kept nothing.";
+      return answer;
+    });
+  }
+
+  /// <summary>
+  /// selectObjects: leaves the objects <c>handles</c> (up to 5000 of the active drawing) selected for the user, grips on, in
+  /// place of what was selected; an empty list clears it. Changes nothing in the drawing. Outside command context on purpose:
+  /// a selection made inside it is cleared when it ends. CIVIL3D.INVALID_INPUT for a handle that isn't a live object here.
+  /// </summary>
+  public static Task<object?> SelectObjectsAsync(JsonObject? parameters)
+  {
+    var handles = (PluginRuntime.GetParameter(parameters, "handles") as JsonArray)?.Select(node => node?.GetValue<string>() ?? string.Empty).ToList();
+    if (handles is not { Count: <= 5000 }) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "handles must list 0 to 5000 object handles.");
+    return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
+    {
+      var ids = handles.Select(text =>
+        long.TryParse(text.Trim(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var value)
+          && doc.Database.TryGetObjectId(new Handle(value), out var id) && !id.IsNull && !id.IsErased
+          ? id
+          : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"'{text}' isn't the handle of an object in this drawing. The selection wasn't changed.")).Distinct().ToArray();
+      doc.Editor.SetImpliedSelection(ids);
+      var selected = ids.Length == 0 ? 0 : doc.Editor.SelectImplied().Value?.Count ?? 0;
+      return new Dictionary<string, object?>
+      {
+        ["selected"] = selected,
+        ["asked"] = ids.Length,
+        ["note"] = selected < ids.Length ? "Not all of them could be selected: objects on another tab, or on a layer that is off or frozen, can't be." : null,
+      };
+    });
+  }
+
   /// <summary>Plugin methods that write only the survey database on disk: undo uses up their step but keeps their data.</summary>
   private static readonly HashSet<string> SurveyDiskMethods = new(StringComparer.Ordinal)
   {
-    "createSurveyDatabase", "createSurveyNetwork", "addSurveyPoint", "addSurveySetup", "createSurveyFigure",
+    "createSurveyDatabase", "createSurveyNetwork", "addSurveyPoint", "addSurveySetup", "createSurveyFigure", "addSurveyLandXmlPoints",
   };
 
   /// <summary>Redoes <c>steps</c> (default 1) undone steps by queuing <c>MREDO n</c> on the command line, like undo: REDO itself takes no count.</summary>

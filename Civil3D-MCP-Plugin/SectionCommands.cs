@@ -116,6 +116,7 @@ public static class SectionCommands
       var groupId = SampleLineGroup.Create(groupName, alignment.ObjectId);
       // Open for write before GetSectionSources(): it updates the group and crashes Civil 3D on a group open for read.
       var group = CivilObjectUtils.GetRequiredObject<SampleLineGroup>(transaction, groupId, OpenMode.ForWrite);
+      CivilObjectUtils.RequireAskedName(group, groupName, "sample line group");
       var sectionSources = group.GetSectionSources();
       var requestedSurfaces = (PluginRuntime.GetParameter(parameters, "surfaces") as JsonArray)?.Select(node => node?.GetValue<string>()).Where(value => !string.IsNullOrWhiteSpace(value)).Cast<string>().ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

@@ -1563,6 +1563,7 @@ public static class QcCommands
           }
         }
 
+        if (dryRun || changes.All(change => change.ContainsKey("renameSkipped") && change.Count == 3)) CivilExecution.MarkRunKeptNothing();
         return new Dictionary<string, object?>
         {
           ["layerPrefix"] = layerPrefix,

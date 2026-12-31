@@ -147,6 +147,11 @@ internal static class AcadCommandGuard
     return true;
   }
 
+  /// <summary>Whether the command itself sets FILEDIA or CMDDIA, so acad_command leaves them alone.</summary>
+  public static bool SetsDialogSwitch(object[] tokens) => tokens.OfType<string>()
+    .SelectMany(token => token.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+    .Any(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant() is "FILEDIA" or "CMDDIA");
+
   /// <summary>Whether an answer is coordinates ("0,0", "@10,5", "-3.5,2,0", "@10&lt;45").</summary>
   private static bool LooksLikePoint(string text) =>
     System.Text.RegularExpressions.Regex.IsMatch(text, @"^[@#*]?[-+]?(\d+\.?\d*|\.\d+)([,<][-+]?(\d+\.?\d*|\.\d+)){1,2}$");

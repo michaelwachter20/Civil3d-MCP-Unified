@@ -25,6 +25,8 @@ internal sealed class SystemVariableWatch
   /// <summary>The switches that hide dialogs or prompts: put back when a command fails or is left waiting.</summary>
   private static readonly string[] DialogSwitches = { "FILEDIA", "CMDDIA", "ATTDIA", "ATTREQ", "EXPERT", "NOMUTT" };
 
+  private static readonly string[] FileDialogSwitches = { "FILEDIA", "CMDDIA" };
+
   private readonly Dictionary<string, object?> _before;
 
   private SystemVariableWatch(Dictionary<string, object?> before) => _before = before;
@@ -58,6 +60,27 @@ internal sealed class SystemVariableWatch
     }
 
     return changed.Count > 0 ? changed : null;
+  }
+
+  /// <summary>Makes commands ask on the command line instead of opening a file or plot window, for an AI run.</summary>
+  public static void HideFileDialogs()
+  {
+    foreach (var name in FileDialogSwitches)
+    {
+      try { App.SetSystemVariable(name, (short)0); }
+      catch (Exception) { /* stays as the user has it */ }
+    }
+  }
+
+  /// <summary>Puts FILEDIA and CMDDIA back as they were before <see cref="HideFileDialogs"/>.</summary>
+  public void RestoreFileDialogs()
+  {
+    foreach (var name in FileDialogSwitches)
+    {
+      if (!_before.TryGetValue(name, out var before)) continue;
+      try { App.SetSystemVariable(name, before); }
+      catch (Exception) { /* reported by Changed() */ }
+    }
   }
 
   /// <summary>Puts back the dialog switches that changed; returns each as name -> the value restored, plus names it

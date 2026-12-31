@@ -695,6 +695,7 @@ public static class CorridorEditingCommands
 
       var changed = changesRange || changesSpacing || clearAdded || added.Count > 0;
       if (changed) corridor.Rebuild();
+      else CivilExecution.MarkRunKeptNothing();
 
       var regionGuid = region.RegionGUID;
       PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"region '{region.Name}' as set ({from:0.###} to {to:0.###})", c =>

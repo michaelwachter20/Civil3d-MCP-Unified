@@ -30,6 +30,15 @@ describe("surface edits", () => {
     expect(schema.safeParse({ action: "swap_edges", name: "EG", points: [] }).success).toBe(false);
   });
 
+  it("check_edge_swaps is a read, run as a trial that is rolled back", () => {
+    expect(surface.check_edge_swaps!.capabilities).toEqual(["query", "analyze"]);
+    expect(surface.check_edge_swaps!.safeForRetry).toBe(true);
+    expect(SURFACE_DOMAIN_DEFINITION.exposures[0]!.supportedActions).toContain("check_edge_swaps");
+    const source = plugin("SurfaceEditCommands.cs");
+    const start = source.indexOf("SurfaceCheckEdgeSwapsAsync(");
+    expect(source.slice(start, start + 300)).toContain("CivilExecution.MeasureAsync");
+  });
+
   it("edit_boundary needs something to change", () => {
     const schema = surface.edit_boundary!.inputSchema;
     expect(schema.safeParse({ action: "edit_boundary", name: "EG" }).success).toBe(false);
@@ -41,7 +50,7 @@ describe("surface edits", () => {
     const source = plugin("SurfaceEditCommands.cs");
     expect(source.indexOf("if (problems.Count > 0) throw")).toBeGreaterThan(0);
     expect(source.indexOf("if (problems.Count > 0) throw")).toBeLessThan(source.indexOf("surface.SwapEdge(found);"));
-    expect(source).toMatch(/var triangles = surface\.GetTriangles\(false\);\s*return new EdgeSwapMath\(triangles\.Count == 0 \?/);
+    expect(source).toMatch(/var triangles = surface\.GetTriangles\(hidden\);\s*return new EdgeSwapMath\(triangles\.Count == 0 \?/);
     expect(plugin("LandXmlCommands.cs")).toMatch(/var triangles = surface\.GetTriangles\(false\);\s*if \(triangles\.Count == 0\)/);
   });
 

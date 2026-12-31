@@ -376,6 +376,7 @@ public static class AlignmentCommands
 
       var alignmentId = Alignment.Create(civilDoc, polylineOptions, name, siteId, layerId, styleId, labelSetId);
       var alignment = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, alignmentId, OpenMode.ForRead);
+      CivilObjectUtils.RequireAskedName(alignment, name, "alignment");
       var curvesAdded = new List<Dictionary<string, object?>>();
       if (radii != null)
       {
@@ -538,6 +539,7 @@ public static class AlignmentCommands
       }
 
       var curbReturn = CivilObjectUtils.GetRequiredObject<Alignment>(transaction, returnId, OpenMode.ForRead);
+      CivilObjectUtils.RequireAskedName(curbReturn, name, "alignment");
       var pieces = new List<Dictionary<string, object?>>();
       for (var entityIndex = 0; entityIndex < curbReturn.Entities.Count; entityIndex++)
       {

@@ -720,7 +720,7 @@ public static class PlanProductionCommands
 
   /// <summary>The layout named <paramref name="layoutName"/> (ignoring case; Model included), open for read;
   /// CIVIL3D.OBJECT_NOT_FOUND otherwise.</summary>
-  private static Layout FindLayoutByName(Autodesk.AutoCAD.DatabaseServices.Database database, Transaction transaction, string layoutName)
+  internal static Layout FindLayoutByName(Autodesk.AutoCAD.DatabaseServices.Database database, Transaction transaction, string layoutName)
   {
     var layoutDict = (DBDictionary)transaction.GetObject(database.LayoutDictionaryId, OpenMode.ForRead);
     foreach (DictionaryEntry entry in layoutDict)
@@ -797,7 +797,7 @@ public static class PlanProductionCommands
   /// <summary>Runs <paramref name="change"/> with layout <paramref name="layoutName"/> as the current tab, then puts the
   /// user's own tab back. Viewport changes made while their layout isn't current are replaced by the layout's cached
   /// view the next time it is opened.</summary>
-  private static void WithLayoutCurrent(string layoutName, Action change)
+  internal static void WithLayoutCurrent(string layoutName, Action change)
   {
     var manager = LayoutManager.Current;
     var previous = manager.CurrentLayout;
@@ -871,7 +871,7 @@ public static class PlanProductionCommands
   /// viewport. CIVIL3D.INVALID_INPUT, listing the layout's model viewports (handle, centre, size, scale), when the
   /// layout has none, the handle matches none of them, or there are several and no handle was given.
   /// </summary>
-  private static Viewport FindViewport(
+  internal static Viewport FindViewport(
     Autodesk.AutoCAD.DatabaseServices.Database database,
     Transaction transaction,
     Layout layout,

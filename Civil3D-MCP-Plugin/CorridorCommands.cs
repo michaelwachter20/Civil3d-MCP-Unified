@@ -26,6 +26,9 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class CorridorCommands
 {
+  /// <summary>How long each corridor's last rebuild here took, for the job's message: Corridor.Rebuild reports no progress.</summary>
+  private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> LastRebuildSeconds = new();
+
   /// <summary>
   /// Every corridor in the drawing: name, handle, baseline, region and corridor-surface counts, whether it is out of
   /// date, and its last build time when Civil 3D exposes one. Read only.
@@ -180,15 +183,20 @@ public static class CorridorCommands
 
               // Corridor.Rebuild() is synchronous and exposes no cancellation
               // handle. Abort before entering and after it returns.
-              JobRegistry.Progress(job.JobId, 40, $"Rebuilding corridor {name}", null);
+              var rebuildKey = $"{doc.Name}|{corridor.Handle}";
+              var last = LastRebuildSeconds.TryGetValue(rebuildKey, out var seconds) ? $" The last time took {Math.Max(1, Math.Round(seconds)):0} s." : string.Empty;
+              JobRegistry.Progress(job.JobId, 40, $"Rebuilding corridor {name}: Civil 3D gives no progress and can't be used until it is done.{last}", null);
               int? reread = rereadTargets ? MarkRegionsWithTargets(corridor) : null;
+              var clock = System.Diagnostics.Stopwatch.StartNew();
               corridor.Rebuild();
+              LastRebuildSeconds[rebuildKey] = clock.Elapsed.TotalSeconds;
               cancellationToken.ThrowIfCancellationRequested();
 
               return new Dictionary<string, object?>
               {
                 ["corridorName"] = name,
                 ["state"] = GetCorridorState(corridor),
+                ["rebuildSeconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1),
                 ["regionsReread"] = reread,
               };
             });
@@ -446,23 +454,31 @@ public static class CorridorCommands
   /// the assembly made there, read from the built corridor (Baseline.GetAppliedAssemblyAtStation). <c>corridorName</c>
   /// and <c>station</c> are required; <c>baselineName</c> picks the baseline, otherwise the first whose range holds the
   /// station. Civil 3D keeps sections only at the stations it processed (its frequencies), so another station gives the
-  /// nearest processed one, with <c>exact</c> false and a note saying so. Points are sorted by offset (negative = left
+  /// nearest processed one, with <c>exact</c> false and a note saying so. <c>exactStation</c> true works out the section at
+  /// that very station instead: the station is added to its region and the corridor rebuilt in a trial that is rolled back,
+  /// which takes as long as a rebuild and changes nothing. Points are sorted by offset (negative = left
   /// of the baseline) with their codes, offset, elevation (absolute) and x, y; links list their codes and points;
   /// shapes their codes and area. <c>assembly</c> is the one that made the section; where two regions meet, the note says
   /// so, since Civil 3D gives only one of the two sections there. Read only. CIVIL3D.INVALID_INPUT for a station outside every baseline or an unknown
-  /// baseline, CIVIL3D.CONFLICT for an out-of-date or never-built corridor (rebuild it first).
+  /// baseline, CIVIL3D.CONFLICT for an out-of-date or never-built corridor (rebuild it first), or with <c>exactStation</c>
+  /// a station in no region, a missing subassembly file or a corridor that can't be opened for a change.
   /// </summary>
-  public static Task<object?> GetCorridorSectionAsync(JsonObject? parameters)
+  public static async Task<object?> GetCorridorSectionAsync(JsonObject? parameters)
   {
     var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
     var station = PluginRuntime.GetRequiredDouble(parameters, "station");
     var baselineName = PluginRuntime.GetOptionalString(parameters, "baselineName");
+    var exactStation = PluginRuntime.GetOptionalBool(parameters, "exactStation") ?? false;
     if (!double.IsFinite(station))
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "station must be a finite number.");
     }
 
-    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    var kept = await CivilExecution.ReadAsync((doc, civilDoc, database, transaction) => Read(civilDoc, database, transaction, trial: false));
+    if (!exactStation || kept["exact"] is true) return kept;
+    return await CivilExecution.MeasureAsync((doc, civilDoc, database, transaction) => Read(civilDoc, database, transaction, trial: true));
+
+    Dictionary<string, object?> Read(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database, Transaction transaction, bool trial)
     {
       var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, corridorName, OpenMode.ForRead);
       var baselines = corridor.Baselines.Cast<Baseline>().ToList();
@@ -486,6 +502,7 @@ public static class CorridorCommands
           $"Corridor '{corridor.Name}' is out of date, so its sections may not match its design: rebuild it first (civil3d_corridor action=rebuild).");
       }
 
+      if (trial) RebuildWithStation(transaction, corridor, baseline, station);
       var processed = baseline.SortedStations();
       if (processed.Length == 0)
       {
@@ -570,10 +587,28 @@ public static class CorridorCommands
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = (exact
           ? "Offsets are from the baseline (negative = left); elevations are absolute; shape areas are in square drawing units."
-          : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For a section exactly at {station:0.###}, add it with region_edit (addStations).")
+            + (trial ? " Worked out for this station in a trial rebuild that was taken back: the corridor itself has no section here and wasn't changed." : string.Empty)
+          : $"Civil 3D keeps sections only at the stations it processed; the nearest to {station:0.###} is {used:0.###} (nearby: {string.Join(", ", nearby.Select(item => item.ToString("0.###")))}). For the section exactly at {station:0.###}, ask again with exactStation=true (a trial rebuild, nothing kept), or add the station for good with region_edit (addStations).")
           + shared + noPlace,
       };
-    });
+    }
+  }
+
+  /// <summary>
+  /// Adds <paramref name="station"/> to the region it is in and rebuilds the corridor, for a trial the caller rolls back.
+  /// Civil 3D works out again only the regions that changed.
+  /// </summary>
+  private static void RebuildWithStation(Transaction transaction, Corridor corridor, Baseline baseline, double station)
+  {
+    var region = baseline.BaselineRegions.Cast<BaselineRegion>().FirstOrDefault(item => station > item.StartStation && station < item.EndStation)
+      ?? throw new JsonRpcDispatchException("CIVIL3D.CONFLICT",
+        $"Station {station:0.###} is in no region of baseline '{baseline.Name}', so the corridor has no section there.");
+    CorridorAssemblies.RequireFiles(transaction, corridor, false);
+    CivilObjectUtils.RequireOwnGeometry(corridor);
+    CivilObjectUtils.RequireEditable(corridor, transaction);
+    corridor.UpgradeOpen();
+    region.AddStation(station, "trial");
+    corridor.Rebuild();
   }
 
   /// <summary>

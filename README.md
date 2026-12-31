@@ -330,7 +330,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 |------|-------------|
 | `civil3d_health` | Connection, plugin and queue status, AI permissions, what a running call is doing (`currentStage`) |
 | `civil3d_session` | Lists the Civil 3D sessions with the connection on, picks one (`use`), unlocks one with its password (`unlock`) |
-| `civil3d_drawing` | Drawing info, new, open, save, undo/redo, settings, selection, open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget |
+| `civil3d_drawing` | Drawing info, new, open, save, undo/redo and what is on those lists (`history`), settings, reading or setting the selection (`select`), open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget |
 | `civil3d_report` | Reads back answers too big to send whole: lists the kept answers and pages through one of their lists |
 | `civil3d_job` | Starts, checks or cancels a long-running job |
 | `get_drawing_info` | Basic information about the active drawing |
@@ -346,7 +346,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 |------|-------------|
 | `civil3d_query` | Runs read-only C# (always rolled back) |
 | `civil3d_execute` | Runs C# that may change the drawing, as one undo step (approval) |
-| `acad_command` | Runs an AutoCAD command with its prompt answers (approval) |
+| `acad_command` | Runs an AutoCAD command with its prompt answers and says how it ended and what it printed (approval) |
 | `civil3d_script` | Saves, lists, reads, runs and deletes saved scripts; `compile` checks code, `api` looks up real Autodesk types and members, `status` |
 | `civil3d_skills` | Lists, searches and reads skills; `write`, `append_version_section` and `retire` to learn |
 | `civil3d_preferences` | Your standing rules for working in Civil 3D; the AI gets them with the `working_safely_in_civil3d` skill it reads first in every chat |
@@ -407,7 +407,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_survey` | Survey databases, networks, points, setups, observations and figures; adds survey data to the drawing |
+| `civil3d_survey` | Survey databases, networks, points, setups, observations and figures; a least-squares check of a network that changes nothing (`network_check`); the points of a LandXML file (`landxml_points`); adds survey data to the drawing |
 | `civil3d_survey_database_list` | Lists the survey databases |
 | `civil3d_survey_figure_list` | Lists survey figures |
 | `civil3d_survey_figure_get` | 3D vertices of one survey figure |
@@ -489,7 +489,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps; boundaries changed in place or linked to their outline; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps, and which stored ones no longer do anything (`check_edge_swaps`); boundaries changed in place or linked to their outline; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -512,7 +512,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`); shape quantities such as pavement and base (`shape_quantities`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`, with `exactStation` also between the stations the corridor was built at); shape quantities such as pavement and base (`shape_quantities`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -644,7 +644,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, view frames and their coverage (`view_frames_list`) |
+| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |

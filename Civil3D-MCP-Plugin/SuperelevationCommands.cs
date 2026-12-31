@@ -238,6 +238,7 @@ public static class SuperelevationCommands
 
       if (curves.Count == 0)
       {
+        CivilExecution.MarkRunKeptNothing();
         result["note"] = "No curve needs superelevation, so nothing was written.";
         return result;
       }

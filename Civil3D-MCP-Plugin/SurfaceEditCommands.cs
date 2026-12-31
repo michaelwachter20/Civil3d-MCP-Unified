@@ -2,7 +2,8 @@
 // (src/tools/domains/surfaceDomain.ts). JSON-RPC methods: surfaceSwapEdges (edges given by a spot on them, as the Swap Edge
 // command takes them; EdgeSwapMath plans, Civil 3D swaps), surfaceEditBoundary (type, shape, place, name) and
 // surfaceUpdateBoundaries (boundaries linked to their outline). Each is a CivilExecution.WriteAsync: command context,
-// document lock, one transaction, one undo step. The boundary work is Extras/SurfaceBoundaries.cs, shared with the ribbon.
+// document lock, one transaction, one undo step. surfaceCheckEdgeSwaps only looks (a trial that is rolled back;
+// EdgeSwapReview judges). The boundary work is Extras/SurfaceBoundaries.cs, shared with the ribbon.
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.Civil;
@@ -91,7 +92,120 @@ public static class SurfaceEditCommands
         ["surfaceName"] = surface.Name,
         ["swapped"] = plan.Count,
         ["edges"] = plan.Select(swap => new Dictionary<string, object?> { ["was"] = Text(swap.Old), ["now"] = Text(swap.New) }).ToList(),
-        ["note"] = "Civil 3D keeps a swap by its place, not by its points: if the surface's points change around it, check it again.",
+        ["note"] = "Civil 3D keeps a swap by its place, not by its points: if the surface's points change around it, check it again (check_edge_swaps).",
+      };
+    });
+  }
+
+  /// <summary>How long the one-by-one part of surfaceCheckEdgeSwaps may take: each swap costs a rebuild.</summary>
+  private static readonly TimeSpan OneByOneTime = TimeSpan.FromSeconds(45);
+
+  /// <summary>
+  /// surfaceCheckEdgeSwaps: which of the edge swaps in the definition of TIN surface <c>name</c> still work. Reads the
+  /// triangles with every swap off and on, in a trial that is rolled back, and turns off by itself each swap that seems to
+  /// do nothing. Reports swaps that change nothing, ones that now flip another edge than the one they were made for, ones
+  /// the user has turned off, and ones applied after a hide boundary they are inside of, whose triangles then show.
+  /// </summary>
+  public static Task<object?> SurfaceCheckEdgeSwapsAsync(JsonObject? parameters)
+  {
+    var name = PluginRuntime.GetRequiredString(parameters, "name");
+    return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var surface = Tin(civilDoc, transaction, name);
+      var swaps = new List<(int Place, EdgeSwapMath.Spot At, bool Enabled)>();
+      var hides = new List<(int Place, List<EdgeSwapMath.Spot> Ring)>();
+      for (var place = 0; place < surface.Operations.Count; place++)
+      {
+        switch (surface.Operations[place])
+        {
+          case SurfaceOperationSwapEdge swap:
+            swaps.Add((place, new EdgeSwapMath.Spot(swap.MidLocation.X, swap.MidLocation.Y), swap.Enabled));
+            break;
+          case SurfaceOperationAddBoundary { BoundaryType: SurfaceBoundaryType.Hide, Enabled: true } hide:
+            for (var i = 0; i < hide.Count; i++)
+            {
+              hides.Add((place, hide[i].Vertices.Cast<Autodesk.AutoCAD.Geometry.Point3d>().Select(corner => new EdgeSwapMath.Spot(corner.X, corner.Y)).ToList()));
+            }
+
+            break;
+        }
+      }
+
+      if (swaps.Count == 0) return new Dictionary<string, object?> { ["surfaceName"] = surface.Name, ["swaps"] = 0, ["note"] = "This surface's definition has no edge swaps." };
+
+      // Hidden triangles too: a swap under a hide boundary still works, it only doesn't show.
+      EdgeSwapMath Rebuilt()
+      {
+        surface.Rebuild();
+        return Edges(surface, hidden: true);
+      }
+
+      var on = swaps.Where(swap => swap.Enabled).ToList();
+      void Turn(IEnumerable<(int Place, EdgeSwapMath.Spot At, bool Enabled)> which, bool enabled)
+      {
+        foreach (var swap in which) surface.Operations[swap.Place].Enabled = enabled;
+      }
+
+      var with = Rebuilt();
+      var showing = Edges(surface);
+      Turn(on, false);
+      var without = Rebuilt();
+      Turn(on, true);
+
+      var time = System.Diagnostics.Stopwatch.StartNew();
+      var (works, nothing, other, shows, unchecked_) = (0, new List<object?>(), new List<object?>(), new List<object?>(), 0);
+      foreach (var (swap, finding) in on.Zip(EdgeSwapReview.Judge(without, with, on.Select(swap => swap.At))))
+      {
+        var row = new Dictionary<string, object?> { ["place"] = swap.Place + 1, ["x"] = swap.At.X, ["y"] = swap.At.Y };
+        if (finding.Verdict == EdgeSwapReview.Verdict.NothingSeen)
+        {
+          if (time.Elapsed > OneByOneTime)
+          {
+            unchecked_++;
+            continue;
+          }
+
+          Turn(new[] { swap }, false);
+          var same = EdgeSwapReview.Same(Rebuilt(), with);
+          Turn(new[] { swap }, true);
+          if (same)
+          {
+            nothing.Add(row);
+            continue;
+          }
+        }
+
+        if (finding.Verdict == EdgeSwapReview.Verdict.OtherEdge)
+        {
+          row["edgeThereNow"] = Text(finding.Edge!.Value);
+          other.Add(row);
+        }
+        else
+        {
+          works++;
+        }
+
+        // Only swaps later than the hide boundary escape it.
+        if (finding.Edge is { } edge && showing.Has(edge) && hides.Any(hide => hide.Place < swap.Place && EdgeSwapReview.Inside(hide.Ring, swap.At))) shows.Add(row);
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["surfaceName"] = surface.Name,
+        ["swaps"] = swaps.Count,
+        ["working"] = works,
+        ["noLongerApply"] = nothing,
+        ["swapAnotherEdge"] = other,
+        ["showInsideHideBoundary"] = shows.Count > 0 ? shows : null,
+        ["turnedOff"] = swaps.Count - on.Count,
+        ["notChecked"] = unchecked_ > 0 ? unchecked_ : null,
+        ["note"] = nothing.Count + other.Count + shows.Count == 0 && unchecked_ == 0
+          ? "Every swap that is on still does what it was made for. Nothing was changed."
+          : "Nothing was changed. place is the number in the surface's list of operations. "
+            + (nothing.Count > 0 ? "noLongerApply change nothing any more: the points around them have changed, or another swap undoes them. " : string.Empty)
+            + (other.Count > 0 ? "swapAnotherEdge flip an edge whose middle isn't where the swap was made: look at each. " : string.Empty)
+            + (shows.Count > 0 ? "showInsideHideBoundary show triangles inside a hidden area: edit_boundary position=last puts the hide boundary after them. " : string.Empty)
+            + (unchecked_ > 0 ? "notChecked seem to do nothing, but checking each takes a rebuild and time ran out." : string.Empty),
       };
     });
   }
@@ -231,9 +345,9 @@ public static class SurfaceEditCommands
       ? id : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No object with handle '{handle}'.");
 
   /// <summary>The edges of the triangles that show. Walking the triangles of a surface without any closes Civil 3D.</summary>
-  private static EdgeSwapMath Edges(TinSurface surface)
+  private static EdgeSwapMath Edges(TinSurface surface, bool hidden = false)
   {
-    var triangles = surface.GetTriangles(false);
+    var triangles = surface.GetTriangles(hidden);
     return new EdgeSwapMath(triangles.Count == 0 ? Array.Empty<(EdgeSwapMath.Spot, EdgeSwapMath.Spot, EdgeSwapMath.Spot)>()
       : triangles.Select(triangle => (Spot(triangle.Vertex1), Spot(triangle.Vertex2), Spot(triangle.Vertex3))).ToList());
   }

@@ -38,6 +38,8 @@ const canonicalSurveyInputShape = {
     "figure_get",
     "figure_create",
     "observation_list",
+    "network_check",
+    "landxml_points",
     "add_to_drawing",
   ]),
   name: z.string().optional(),
@@ -51,7 +53,14 @@ const canonicalSurveyInputShape = {
   easting: z.number().optional(),
   northing: z.number().optional(),
   elevation: z.number().optional(),
-  control: z.boolean().optional().describe("true for a control point (the default), false for a non-control point"),
+  control: z.boolean().optional().describe("true for a control point, false for a non-control point (point_add: default true; landxml_points: default false)"),
+  filePath: z.string().optional().describe("landxml_points: the LandXML file (.xml or .landxml)"),
+  ifNumberExists: z.enum(["refuse", "skip"]).optional().describe("landxml_points: when a point number is taken: refuse everything (default) or skip that point"),
+  dryRun: z.boolean().optional().describe("landxml_points: say what would be added, add nothing"),
+  angleSeconds: z.number().positive().optional().describe("network_check: expected error of an angle in seconds (default 5)"),
+  distanceMm: z.number().positive().optional().describe("network_check: expected fixed error of a distance in mm (default 5)"),
+  distancePpm: z.number().nonnegative().optional().describe("network_check: expected distance error per length, ppm (default 2)"),
+  centeringMm: z.number().nonnegative().optional().describe("network_check: expected centering error in mm (default 1.5)"),
   stationPoint: z.number().int().positive().optional(),
   backsightPoint: z.number().int().positive().optional(),
   instrumentHeight: z.number().nonnegative().optional().describe("setup_add: height of the instrument above the station point (database units); without it elevations from vertical angles leave it out"),
@@ -159,6 +168,28 @@ const SurveyObservationListArgsSchema = z.object({
   observationType: z.enum(["all", "angles", "distances", "directions", "gps"]).optional(),
 });
 
+/** `network_check`: a least-squares check worked out by the plugin; it changes nothing (CheckSurveyNetworkAsync). */
+const SurveyNetworkCheckArgsSchema = z.object({
+  action: z.literal("network_check"),
+  databaseName: z.string(),
+  networkName: z.string(),
+  angleSeconds: z.number().positive().optional(),
+  distanceMm: z.number().positive().optional(),
+  distancePpm: z.number().nonnegative().optional(),
+  centeringMm: z.number().nonnegative().optional(),
+});
+
+/** `landxml_points`: only the points of a LandXML file, into one network of a survey database. */
+const SurveyLandXmlPointsArgsSchema = z.object({
+  action: z.literal("landxml_points"),
+  filePath: z.string(),
+  databaseName: z.string(),
+  networkName: z.string(),
+  control: z.boolean().optional(),
+  ifNumberExists: z.enum(["refuse", "skip"]).optional(),
+  dryRun: z.boolean().optional(),
+});
+
 /**
  * `network_adjust` and `landxml_import`: reached only through the survey workflow. The plugin validates the required
  * fields (and the LandXML path against the import roots) and then refuses with CIVIL3D.API_ERROR; method, confidence
@@ -204,9 +235,9 @@ const SurveyLandXmlImportArgsSchema = z.object({
 export const SURVEY_DOMAIN_DEFINITION: DomainToolDefinition = {
   domain: "survey",
   // Action -> plugin method. Read-only: database_list (listSurveyDatabases), network_list (listSurveyNetworks),
-  // point_list (listSurveyPoints), figure_list (listSurveyFigures), figure_get (getSurveyFigure), observation_list
+  // point_list (listSurveyPoints), network_check (checkSurveyNetwork), figure_list (listSurveyFigures), figure_get (getSurveyFigure), observation_list
   // (listSurveyObservations). Writes needing approval: database_create (createSurveyDatabase), network_create
-  // (createSurveyNetwork), point_add (addSurveyPoint), setup_add (addSurveySetup), figure_create (createSurveyFigure),
+  // (createSurveyNetwork), point_add (addSurveyPoint), setup_add (addSurveySetup), landxml_points (addSurveyLandXmlPoints), figure_create (createSurveyFigure),
   // add_to_drawing (addSurveyToDrawing). Not exposed, always refused by the plugin: network_adjust
   // (adjustSurveyNetwork), landxml_import (importSurveyLandXml).
   actions: {
@@ -385,6 +416,44 @@ export const SURVEY_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    network_check: {
+      action: "network_check",
+      inputSchema: SurveyNetworkCheckArgsSchema,
+      responseSchema: GenericSurveyResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["checkSurveyNetwork"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("checkSurveyNetwork", {
+          databaseName: args.databaseName,
+          networkName: args.networkName,
+          angleSeconds: args.angleSeconds,
+          distanceMm: args.distanceMm,
+          distancePpm: args.distancePpm,
+          centeringMm: args.centeringMm,
+        }),
+      ),
+    },
+    landxml_points: {
+      action: "landxml_points",
+      inputSchema: SurveyLandXmlPointsArgsSchema,
+      responseSchema: GenericSurveyResponseSchema,
+      capabilities: ["create", "import"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["addSurveyLandXmlPoints"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("addSurveyLandXmlPoints", {
+          filePath: args.filePath,
+          databaseName: args.databaseName,
+          networkName: args.networkName,
+          control: args.control,
+          ifNumberExists: args.ifNumberExists,
+          dryRun: args.dryRun,
+        }),
+      ),
+    },
     network_adjust: {
       action: "network_adjust",
       inputSchema: SurveyNetworkAdjustArgsSchema,
@@ -449,7 +518,7 @@ export const SURVEY_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_survey",
       displayName: "Civil 3D Survey",
-      description: "Reads and builds Civil 3D survey databases: databases, networks, points, setups and observations, figures, and inserting a figure or network into the drawing. Only databases in the survey working folder are seen (database_list reports it). A database is on disk, not in the drawing, so only add_to_drawing can be undone. Network adjustment and LandXML import remain in the Survey tab.",
+      description: "Reads and builds Civil 3D survey databases: databases, networks, points, setups and observations, figures, and inserting a figure or network into the drawing. Only databases in the survey working folder are seen (database_list reports it). A database is on disk, not in the drawing, so only add_to_drawing can be undone. network_check works out a horizontal least-squares adjustment of a network as a check (shifts, expected errors, the worst measurements) and changes nothing; adjusting the database itself stays with a person in the Survey tab. landxml_points adds a LandXML file's points to a network (dryRun first; only when the user asks); its setups, observations and figures need Import Survey Data in the Survey tab.",
       inputShape: canonicalSurveyInputShape,
       supportedActions: [
         "database_list",
@@ -463,6 +532,8 @@ export const SURVEY_DOMAIN_DEFINITION: DomainToolDefinition = {
         "figure_get",
         "figure_create",
         "observation_list",
+        "network_check",
+        "landxml_points",
         "add_to_drawing",
       ],
       resolveAction: (rawArgs) => ({

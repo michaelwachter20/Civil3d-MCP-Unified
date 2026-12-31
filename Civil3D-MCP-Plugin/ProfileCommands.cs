@@ -341,6 +341,7 @@ public static class ProfileCommands
         profileId = Profile.CreateFromSurface(profileName, alignment.ObjectId, surface.ObjectId, layerId, styleId, labelSetId, offset ?? 0, from, to);
       }
       var profile = CivilObjectUtils.GetRequiredObject<Profile>(transaction, profileId, OpenMode.ForRead);
+      CivilObjectUtils.RequireAskedName(profile, profileName, "profile");
 
       return new Dictionary<string, object?>
       {
@@ -376,6 +377,7 @@ public static class ProfileCommands
       var labelSetId = LookupUtils.GetProfileLabelSetId(civilDoc, transaction, PluginRuntime.GetOptionalString(parameters, "labelSet"));
       var profileId = Profile.CreateByLayout(profileName, alignment.ObjectId, layerId, styleId, labelSetId);
       var profile = CivilObjectUtils.GetRequiredObject<Profile>(transaction, profileId, OpenMode.ForRead);
+      CivilObjectUtils.RequireAskedName(profile, profileName, "profile");
 
       return new Dictionary<string, object?>
       {

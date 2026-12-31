@@ -41,6 +41,8 @@ internal sealed class EdgeSwapMath
 
   public int Count => _across.Count;
 
+  public IEnumerable<Edge> Edges => _across.Keys;
+
   public bool Has(Edge edge) => _across.ContainsKey(edge);
 
   /// <summary>The edge a spot is on or beside, and how far from it; null without any edge.</summary>
@@ -94,7 +96,8 @@ internal sealed class EdgeSwapMath
     else _across[edge] = new List<Spot>(2) { across };
   }
 
-  private static double Distance(Edge edge, Spot spot)
+  /// <summary>How far a spot is from an edge.</summary>
+  public static double Distance(Edge edge, Spot spot)
   {
     var (dx, dy) = (edge.B.X - edge.A.X, edge.B.Y - edge.A.Y);
     var square = dx * dx + dy * dy;

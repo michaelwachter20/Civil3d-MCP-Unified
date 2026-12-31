@@ -574,10 +574,12 @@ public static class DataShortcutCommands
         AssociateWithCurrentProject();
 
         var handles = new List<string>();
+        var made = new List<string?>();
         foreach (ObjectId id in manager.CreateReference(found, database))
         {
           var created = transaction.GetObject(id, OpenMode.ForWrite);
           handles.Add(CivilObjectUtils.GetHandle(created));
+          made.Add(CivilObjectUtils.GetName(created));
           if (!string.IsNullOrWhiteSpace(layer) && created is Autodesk.AutoCAD.DatabaseServices.Entity entity)
           {
             entity.Layer = layer;
@@ -591,6 +593,8 @@ public static class DataShortcutCommands
           ["shortcutType"] = shortcutType,
           ["layer"] = layer,
           ["handles"] = handles,
+          ["created"] = made,
+          ["warning"] = OtherName(shortcutName, made),
           ["status"] = "referenced",
         };
       }
@@ -742,17 +746,26 @@ public static class DataShortcutCommands
         throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"No {objectType} '{objectName}' is published to project '{Projects().Current}': publish it from its drawing with data_shortcut_create first.");
       }
 
-      var made = Shortcuts.CreateReference(database, sourceFilePath, objectName, types[0]);
+      var made = Shortcuts.CreateReference(database, sourceFilePath, objectName, types[0]).Cast<ObjectId>()
+        .Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead))).ToList();
       return new Dictionary<string, object?>
       {
         ["status"] = "referenced",
         ["sourceFilePath"] = sourceFilePath,
         ["objectName"] = objectName,
         ["objectType"] = objectType,
-        ["created"] = made.Cast<ObjectId>().Select(id => CivilObjectUtils.GetName(transaction.GetObject(id, OpenMode.ForRead))).ToList(),
+        ["created"] = made,
+        ["warning"] = OtherName(objectName, made),
       };
     });
   }
+
+  /// <summary>A warning when none of the references made carries the shortcut's own name: Civil 3D numbers it ("EG (1)")
+  /// when the drawing already has an object of that name. Null when one does.</summary>
+  private static string? OtherName(string asked, IReadOnlyList<string?> made) =>
+    made.Count == 0 || made.Any(name => string.Equals(name?.Trim(), asked.Trim(), StringComparison.OrdinalIgnoreCase))
+      ? null
+      : $"The reference is named '{string.Join("', '", made)}' here, not '{asked}': the drawing already has something by that name. Use the new name from now on.";
 
   /// <summary>
   /// Makes a data reference in this drawing its own object, no longer updated from its source. promoteDataShortcut reads

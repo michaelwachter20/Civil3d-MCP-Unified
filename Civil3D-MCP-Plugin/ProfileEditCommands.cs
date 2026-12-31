@@ -575,6 +575,7 @@ public static class ProfileEditCommands
         civilDoc, database, transaction, PluginRuntime.GetOptionalString(parameters, "layer"), SettingsObjectLayerType.ProfileView);
       var pvId = ProfileView.Create(alignment.ObjectId, insertionPoint, profileViewName, bandSetId, styleId);
       var profileView = CivilObjectUtils.GetRequiredObject<ProfileView>(transaction, pvId, OpenMode.ForWrite);
+      CivilObjectUtils.RequireAskedName(profileView, profileViewName, "profile view");
       profileView.LayerId = layerId;
       var (bands, bandNote) = ProfileViewBands.Fill(transaction, profileView, bandSetId,
         PluginRuntime.GetOptionalString(parameters, "bandGroundProfile"), PluginRuntime.GetOptionalString(parameters, "bandDesignProfile"));

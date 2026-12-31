@@ -209,6 +209,9 @@ internal sealed class ScriptChangeList : IDisposable
       // Parts of other objects (block definitions, the graphics Civil 3D and AutoCAD keep for dimensions, tables and
       // pipe parts, polyline vertices, attributes), added, changed or erased with them: counted, not listed.
       ["inside"] = inside.Count > 0 ? inside : null,
+      // Civil 3D renames a new object without a word when its name is taken, and a script then goes on with the wrong one.
+      ["maybeRenamed"] = added.Renamed.Count == 0 ? null
+        : $"{string.Join(", ", added.Renamed.Select(name => $"'{name}'"))}: Civil 3D adds a number like this when the name asked for is taken. If the script didn't ask for it, an object of that name was already there: check that it worked on the right one, and undo it if not.",
       ["complete"] = complete,
       ["note"] = complete ? null : "The write touched more objects than are listed; the counts may be short.",
     };
@@ -257,6 +260,7 @@ internal sealed class ScriptChangeList : IDisposable
         ["layer"] = Guarded(() => (opened as AcEntity)?.Layer),
         ["name"] = Guarded(() => NameOf(opened)),
       });
+      if (isNew && opened is CivilEntity named && Guarded(() => named.Name) is { } name && NameHints.LooksRenamed(name)) group.Renamed.Add(name);
     }
     catch (Exception)
     {
@@ -406,6 +410,7 @@ internal sealed class ScriptChangeList : IDisposable
     private readonly SortedDictionary<string, int> _byType = new(StringComparer.Ordinal);
     private int _total;
     public List<Dictionary<string, object?>> Items { get; } = new();
+    public List<string> Renamed { get; } = new();
 
     public void Count(string type)
     {

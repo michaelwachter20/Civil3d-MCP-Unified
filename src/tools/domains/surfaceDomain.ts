@@ -281,6 +281,7 @@ const canonicalSurfaceInputShape = {
     "volume_to_elevation",
     "definition_get",
     "swap_edges",
+    "check_edge_swaps",
     "edit_boundary",
     "update_boundaries",
   ]),
@@ -385,6 +386,12 @@ const SurfaceSwapEdgesArgsSchema = z.object({
   action: z.literal("swap_edges"),
   name: z.string().min(1),
   points: z.array(Point2DSchema).min(1).max(500),
+});
+
+/** `check_edge_swaps`: which stored edge swaps still work; a trial that is rolled back. */
+const SurfaceCheckEdgeSwapsArgsSchema = z.object({
+  action: z.literal("check_edge_swaps"),
+  name: z.string().min(1),
 });
 
 /** `edit_boundary`: a boundary's type, place, name or shape (`handle`: a new outline, which it is then linked to). */
@@ -1076,6 +1083,18 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("surfaceSwapEdges", { name: args.name, points: args.points }),
       ),
     },
+    check_edge_swaps: {
+      action: "check_edge_swaps",
+      inputSchema: SurfaceCheckEdgeSwapsArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["surfaceCheckEdgeSwaps"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceCheckEdgeSwaps", { name: args.name }),
+      ),
+    },
     edit_boundary: {
       action: "edit_boundary",
       inputSchema: SurfaceEditBoundaryArgsSchema,
@@ -1335,7 +1354,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. swap_edges swaps the triangle edges that points are on (each point on its edge; all or nothing). edit_boundary changes a boundary's type, position, name or shape in place. add_boundary_from_object with link=true remembers the outline, and update_boundaries reads linked outlines again after they are edited. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. swap_edges swaps the triangle edges that points are on (each point on its edge; all or nothing). check_edge_swaps says which swaps in a surface no longer do anything, or flip another edge, since its points changed. edit_boundary changes a boundary's type, position, name or shape in place. add_boundary_from_object with link=true remembers the outline, and update_boundaries reads linked outlines again after they are edited. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "volume_to_elevation",
@@ -1345,6 +1364,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "add_contours_from_objects",
         "add_boundary_from_object",
         "swap_edges",
+        "check_edge_swaps",
         "edit_boundary",
         "update_boundaries",
         "paste",

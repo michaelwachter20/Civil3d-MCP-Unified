@@ -342,7 +342,7 @@ public static class PluginRuntime
       // name"). That is no fault of the plugin's, and asking differently can work.
       if (ThrownByCivil3D(ex))
       {
-        return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode("CIVIL3D.API_ERROR"), "CIVIL3D.API_ERROR", WithCivilWarnings($"Civil 3D refused this: {ex.Message}"));
+        return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode("CIVIL3D.API_ERROR"), "CIVIL3D.API_ERROR", WithCivilWarnings($"Civil 3D refused this: {ex.Message}{(ScriptEngine.ThrowingApiCall(ex.StackTrace) is { } call ? $" (refused when {call})" : string.Empty)}"));
       }
 
       // Loopback-only server: return the cause so callers can act on it; the stack trace is in the log.

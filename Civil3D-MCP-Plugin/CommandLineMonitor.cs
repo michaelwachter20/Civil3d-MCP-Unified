@@ -97,6 +97,31 @@ internal static class CommandLineMonitor
     }
   }
 
+  /// <summary>
+  /// The commands started since <paramref name="since"/>, in order, each with how it ended: "ended", "cancelled", "failed"
+  /// or "running". Without the plugin's own command-context wrapper. Safe on any thread.
+  /// </summary>
+  public static IReadOnlyList<(string Command, string Outcome)> OutcomesSince(DateTime since)
+  {
+    lock (Sync)
+    {
+      var outcomes = new List<(string Command, string Outcome)>();
+      foreach (var e in History.Where(e => e.Utc >= since && !e.Command.Equals("EXECUTEFUNCTION", StringComparison.OrdinalIgnoreCase)))
+      {
+        if (e.Event == "started")
+        {
+          outcomes.Add((e.Command, "running"));
+          continue;
+        }
+
+        var open = outcomes.FindLastIndex(one => one.Outcome == "running" && one.Command.Equals(e.Command, StringComparison.OrdinalIgnoreCase));
+        if (open >= 0) outcomes[open] = (outcomes[open].Command, e.Event);
+      }
+
+      return outcomes;
+    }
+  }
+
   /// <summary>Last command-line lines. Main thread only.</summary>
   public static IReadOnlyList<string> LastLines(int count)
   {
@@ -129,10 +154,10 @@ internal static class CommandLineMonitor
       note = "Civil 3D's main thread didn't respond within 3 s (a modal dialog may be open, or Civil 3D is busy). Showing command events only.";
     }
 
-    var dialog = WaitingDialog.Title();
+    var dialog = WaitingDialog.ModalBlocker() ?? (WaitingDialog.Title() is { } title ? $"the '{title}' window" : null);
     if (dialog != null)
     {
-      note = $"Civil 3D is waiting for someone to answer its '{dialog}' window.";
+      note = $"Civil 3D is waiting for someone to answer {dialog}.";
     }
 
     return new Dictionary<string, object?>
