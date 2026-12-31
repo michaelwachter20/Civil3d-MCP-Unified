@@ -108,6 +108,15 @@ internal static class ApprovedIdeasChecks
     Must(narrow is [(0, 2, _), (3, 5, _)] && Near(narrow[1].Box.MinX, 12), "a narrow window takes a column a sheet");
     Must(SectionSheetMath.Pages(views, 5, 5).Count == 6, "views bigger than the window each get a sheet");
     Must(SectionSheetMath.Pages([], 5, 5).Count == 0, "no views, no sheets");
+    // An 80 x 50 grid with 20 of labels all round at 40 scale: 10 of them on a 20-scale sheet, 25 on a 50-scale one.
+    var (grid, drawn) = (new FlatBox(20, 0, 100, 50), new FlatBox(0, -20, 120, 70));
+    Must(SectionSheetMath.Labelled(grid, drawn, 0.5) == new FlatBox(10, -10, 110, 60), "labels take half the room at twice the scale");
+    Must(SectionSheetMath.Labelled(grid, drawn, 1.25) == new FlatBox(-5, -25, 125, 75), "and more at a smaller one");
+    Must(SectionSheetMath.Labelled(grid, new FlatBox(30, 10, 90, 40), 1) == grid, "never less than the grid");
+    // Two columns whose labels share room: still one sheet each, since the grids are apart.
+    List<FlatBox> grids = [new(0, 60, 80, 110), new(0, 0, 80, 50), new(90, 60, 170, 110), new(90, 0, 170, 50)];
+    var labelled = grids.Select(item => new FlatBox(item.MinX - 8, item.MinY - 8, item.MaxX + 8, item.MaxY + 8)).ToList();
+    Must(SectionSheetMath.Pages(labelled, 100, 130, grids) is [(0, 1, _), (2, 3, _)], "labels of the next column don't split a page");
   }
 
   private static void Strip()
@@ -139,12 +148,18 @@ internal static class ApprovedIdeasChecks
     {
       var turn = degrees * Math.PI / 180;
       var (c, s) = (Math.Cos(turn), Math.Sin(turn));
-      var stations = Enumerable.Range(0, 100).Select(x => At(x, 0, 0, 1, left, right)).Append(At(100 - 1e-4, 0, 0, 1, left, right)).ToList();
-      stations.AddRange(Enumerable.Range(0, second + 1).Select(step => step == 0 ? 1e-4 : step).Select(along => At(100 + along * c, along * s, -s, c, left, right)));
+      var stations = Enumerable.Range(0, 100).Select(x => At(x, 0, 0, 1, left, right)).Append(At(100 - StationStrip.BesideAnglePoint, 0, 0, 1, left, right)).ToList();
+      stations.AddRange(Enumerable.Range(0, second + 1).Select(step => step == 0 ? StationStrip.BesideAnglePoint : step).Select(along => At(100 + along * c, along * s, -s, c, left, right)));
       return stations;
     }
 
-    foreach (var degrees in new[] { 5.0, 45, 90, -30 })
+    // The middle of a curve is a joint as well, and isn't an angle point.
+    var beside = StationStrip.BesideAnglePoint / 50 * 180 / Math.PI;
+    var (middle, wrong) = StationStrip.Outline(Enumerable.Range(0, 361).Select(step => step / 2.0).Where(item => item != 90)
+      .Concat([90 - beside, 90 + beside]).Order().Select(item => Round(item, 10, 10)).ToList());
+    Must(middle != null && Near(Math.Abs(Area(middle)), 1000 * Math.PI, 1), $"a curve with a joint in its middle is still a curve ({wrong})");
+
+    foreach (var degrees in new[] { 0.001, 0.02, 0.1, 5.0, 45, 90, -30 })
     {
       var bend = Math.Tan(Math.Abs(degrees) * Math.PI / 360);
       var expected = 3000 + (degrees > 0 ? 25 - 100 : 100 - 25) * bend;

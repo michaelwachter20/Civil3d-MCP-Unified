@@ -166,3 +166,23 @@ describe("the user's limits in the plugin", () => {
     expect(readdirSync(new URL("./PluginCompile/", import.meta.url)).every((name) => name.endsWith(".cs"))).toBe(true);
   });
 });
+
+describe("what the first live runs found", () => {
+  it("marks a corridor region for the rebuild after an override: Civil 3D doesn't count one as a change", () => {
+    const source = plugin("CorridorOverrideCommands.cs");
+    const marked = source.indexOf("region.NeedsProcessing = true;");
+    expect(source.indexOf("region.NeedsProcessing = false;")).toBeLessThan(marked);
+    expect(source.indexOf("corridor.Rebuild();")).toBeGreaterThan(marked);
+    expect(source).toContain('["shapeChanged"]');
+  });
+
+  it("sizes section sheets with titles and labels, which a dry run can only read in command context", () => {
+    const source = plugin("SectionSheetCommands.cs");
+    expect(source).toContain("SectionSheetMath.Labelled(");
+    expect(source).toContain("dryRun ? CivilExecution.MeasureAsync(Run)");
+  });
+
+  it("clears the unsaved mark after a save under a new name only once the file is there", () => {
+    expect(plugin("DrawingCommands.cs")).toMatch(/checks\.All\(check => check\.Verified\)[^;]*SameFile\(database\.Filename, targetPath\)\)\s*Autodesk\.AutoCAD\.Internal\.Utils\.SetDbmod\(0, database\);/);
+  });
+});

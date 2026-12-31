@@ -87,13 +87,20 @@ public static class CorridorOverrideCommands
       corridor.UpgradeOpen();
       var baseline = CorridorEditingCommands.GetBaseline(corridor, baselineIndex);
       var cleared = new List<double>();
+      var touched = new HashSet<int>();
+      var shapes = changes.Select(change => change.Station).Distinct().ToDictionary(station => station, station => Shape(baseline, station));
       foreach (var station in clearStations)
       {
         // Two regions can meet at a station and each have an override there: both go.
         var found = baseline.BaselineRegions.Cast<BaselineRegion>()
-          .SelectMany(region => region.GetOverriddenStations().Where(item => Same(item.Station, station)).Select(item => (Region: region, item.Station))).ToList();
+          .SelectMany((region, index) => region.GetOverriddenStations().Where(item => Same(item.Station, station)).Select(item => (Region: region, Index: index, item.Station))).ToList();
         if (found.Count == 0) throw Bad($"Station {station:0.###} has no override on baseline '{baseline.Name}'. Stations with one: {Stations(baseline)}. Nothing was changed.");
-        foreach (var item in found) item.Region.RemoveOverriddenStation(item.Station);
+        foreach (var item in found)
+        {
+          item.Region.RemoveOverriddenStation(item.Station);
+          touched.Add(item.Index);
+        }
+
         cleared.Add(found[0].Station);
       }
 
@@ -101,6 +108,7 @@ public static class CorridorOverrideCommands
       foreach (var change in changes)
       {
         var (parameter, regionIndex) = Find(transaction, baseline, change);
+        touched.Add(regionIndex);
         var before = Plain(parameter.ValueAsObject);
         if (change.Clear) parameter.ClearOverride();
         else SetValue(parameter, change);
@@ -116,6 +124,16 @@ public static class CorridorOverrideCommands
         });
       }
 
+      // Civil 3D keeps an override without counting it as a change, and Rebuild leaves a corridor that isn't out of date
+      // as it is: the value was stored and the section stayed the old shape (seen live 2026-12-31). Taking a region out of
+      // the rebuild and back in marks it, and changes nothing else.
+      foreach (var region in baseline.BaselineRegions.Cast<BaselineRegion>().Where((_, index) => touched.Contains(index)))
+      {
+        if (!region.NeedsProcessing) throw Bad($"Region '{region.Name}' is turned off in the corridor, so nothing in it is built. Turn it on in Corridor Properties first. Nothing was changed.");
+        region.NeedsProcessing = false;
+        region.NeedsProcessing = true;
+      }
+
       corridor.Rebuild();
 
       // Read back after the rebuild, which is what would drop an override.
@@ -125,6 +143,7 @@ public static class CorridorOverrideCommands
         var (parameter, _) = Find(transaction, baseline, change);
         done[index]["value"] = Plain(parameter.ValueAsObject);
         done[index]["overridden"] = parameter.IsOverriden;
+        done[index]["shapeChanged"] = Shape(baseline, change.Station) != shapes[change.Station];
         if (parameter.IsOverriden == change.Clear || (!change.Clear && !Matches(parameter.ValueAsObject, change.Value!)))
         {
           throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
@@ -149,7 +168,8 @@ public static class CorridorOverrideCommands
         ["changed"] = done,
         ["clearedStations"] = cleared,
         ["regions"] = Overridden(baseline),
-        ["note"] = "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
+        ["note"] = (done.Any(row => row["shapeChanged"] is false) ? "Where shapeChanged is false the section looks as it did before: the value may be the same, or not used there. " : "")
+          + "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
       };
     });
   }
@@ -178,6 +198,11 @@ public static class CorridorOverrideCommands
 
     return changes;
   }
+
+  /// <summary>Every point of the section(s) at a station, as text to compare: whether a change reached the shape.</summary>
+  private static string Shape(Baseline baseline, double station) => string.Join(";", SectionsAt(baseline, station)
+    .SelectMany(found => found.Section.Points.Cast<CalculatedPoint>())
+    .Select(point => point.StationOffsetElevationToBaseline).Select(at => FormattableString.Invariant($"{at.Y:0.####},{at.Z:0.####}")));
 
   /// <summary>The sections built at a station of the baseline, two where regions meet, each with its region's index; or a
   /// refusal naming the nearest stations.</summary>

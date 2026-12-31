@@ -45,7 +45,9 @@ public static class SectionSheetCommands
       var warnings = new List<string>();
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var lineGroup = SectionCommands.FindSampleLineGroup(alignment, transaction, lineGroupName);
-      var (views, noSize) = ViewsOf(transaction, lineGroup, viewGroupName);
+      var (views, noSize) = (new List<View>(), 0);
+      // Exploding gives a view's titles and labels only while the model is in front.
+      PlanProductionCommands.WithLayoutCurrent("Model", () => (views, noSize) = ViewsOf(transaction, lineGroup, viewGroupName));
       if (views.Count == 0) throw Invalid($"Sample line group '{lineGroup.Name}' has no section views to show{(noSize > 0 ? $" ({noSize} have no size yet: regenerate the drawing)" : string.Empty)}. Make them first: civil3d_section view_group_create.");
       if (noSize > 0) warnings.Add($"{noSize} section view(s) have no size yet and were left out: regenerate the drawing and make the sheets again.");
 
@@ -70,7 +72,11 @@ public static class SectionSheetCommands
       }
 
       var (roomWide, roomHigh) = (window.Width / customScale * (1 - Margin), window.Height / customScale * (1 - Margin));
-      var pages = SectionSheetMath.Pages(views.Select(view => view.Box).ToList(), roomWide, roomHigh);
+      // Civil 3D sizes a view's text for the scale it is shown at: the drawing's own in the model, the window's on a sheet.
+      var textRatio = database.Cannoscale is { Scale: > 0 } drawingScale ? drawingScale.Scale / customScale : 1;
+      if (views.Any(view => view.Drawn == null)) warnings.Add("The size of the titles and labels around some section views couldn't be read, so they can be cut off at the window's edge: check the sheets.");
+      var pages = SectionSheetMath.Pages(views.Select(view => SectionSheetMath.Labelled(view.Grid, view.Drawn ?? view.Grid, textRatio)).ToList(),
+        roomWide, roomHigh, views.Select(view => view.Grid).ToList());
       if (pages.Count > PlanSheetCommands.MostSheets) throw Invalid($"That would be {pages.Count} sheets; at most {PlanSheetCommands.MostSheets} are made in one go. Use a scale that shows more, or lay the section views out in columns first (a group plot style).");
       var baseName = (sheetName ?? PlanSheetCommands.PlainName($"{alignment.Name} sections")).Trim();
       if (baseName.Length == 0 || PlanSheetCommands.PlainName(baseName) != baseName) throw Invalid("sheetName can't be empty or hold any of < > / \\ \" : ; ? * | , = `");
@@ -133,10 +139,37 @@ public static class SectionSheetCommands
       };
     }
 
-    return dryRun ? CivilExecution.ReadAsync(Run) : CivilExecution.WriteAsync(Run);
+    // Not ReadAsync for a dry run: Civil 3D explodes a section view to nothing outside command context.
+    return dryRun ? CivilExecution.MeasureAsync(Run) : CivilExecution.WriteAsync(Run);
   }
 
-  private sealed record View(double Station, FlatBox Box);
+  /// <summary>A section view: the box of its grid, and with its title and labels (null when that can't be read).</summary>
+  private sealed record View(double Station, FlatBox Grid, FlatBox? Drawn);
+
+  private static FlatBox Flat(Extents3d box) => new(box.MinPoint.X, box.MinPoint.Y, box.MaxPoint.X, box.MaxPoint.Y);
+
+  /// <summary>The box around everything <paramref name="entity"/> is drawn with, down three levels of blocks: a section
+  /// view's own bounds are only its grid, without the title and the elevations beside it (seen live 2026-12-31).</summary>
+  private static FlatBox? DrawnBox(Autodesk.AutoCAD.DatabaseServices.Entity entity, int depth = 0)
+  {
+    var parts = new DBObjectCollection();
+    try { entity.Explode(parts); }
+    catch (Autodesk.AutoCAD.Runtime.Exception) { return depth > 0 && entity.Bounds is { } whole ? Flat(whole) : null; }
+
+    FlatBox? all = null;
+    foreach (Autodesk.AutoCAD.DatabaseServices.DBObject part in parts)
+    {
+      if (part is Autodesk.AutoCAD.DatabaseServices.Entity { Visible: true } drawn)
+      {
+        var box = drawn is BlockReference && depth < 3 ? DrawnBox(drawn, depth + 1) : drawn.Bounds is { } bounds ? Flat(bounds) : (FlatBox?)null;
+        if (box is { } one) all = all?.With(one) ?? one;
+      }
+
+      part.Dispose();
+    }
+
+    return all;
+  }
 
   /// <summary>The group's section views in station order with what they take up, and how many have no size yet.</summary>
   private static (List<View> Views, int NoSize) ViewsOf(Transaction transaction, SampleLineGroup lineGroup, string? viewGroupName)
@@ -158,7 +191,7 @@ public static class SectionSheetCommands
     {
       var line = CivilObjectUtils.GetRequiredObject<SampleLine>(transaction, view.SampleLineId, OpenMode.ForRead);
       if (view.Bounds is { } box && box.MaxPoint.X > box.MinPoint.X && box.MaxPoint.Y > box.MinPoint.Y)
-        views.Add(new View(line.Station, new FlatBox(box.MinPoint.X, box.MinPoint.Y, box.MaxPoint.X, box.MaxPoint.Y)));
+        views.Add(new View(line.Station, Flat(box), DrawnBox(view)));
       else
         noSize++;
     }

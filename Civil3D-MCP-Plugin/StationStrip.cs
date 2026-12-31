@@ -15,8 +15,10 @@ internal readonly record struct StripStation(double Station, (double X, double Y
 internal static class StationStrip
 {
   /// <summary>How far either side of an angle point the caller puts its two stations, in drawing units.</summary>
-  internal const double BesideAnglePoint = 1e-4;
+  internal const double BesideAnglePoint = 1e-5;
   private const double SamePlace = 1e-3;
+  /// <summary>Turning tighter than this radius between two stations at one place is an angle point, not a curve.</summary>
+  private const double SharpestCurve = 0.05;
 
   /// <summary>
   /// The closed outline (last corner not repeated) of the strip through <paramref name="stations"/>, in station order:
@@ -31,7 +33,7 @@ internal static class StationStrip
     if (stations.Count < 2) return (null, "it needs at least two stations");
     for (var i = 1; i < stations.Count; i++)
     {
-      if (IsAnglePoint(stations[i - 1], stations[i])) continue;
+      if (Distance(stations[i - 1].Center, stations[i].Center) <= SamePlace) continue; // a joint: Edge makes one place of it
       var (before, here) = (stations[i - 1], stations[i]);
       var (dx, dy) = (here.Center.X - before.Center.X, here.Center.Y - before.Center.Y);
       foreach (var (from, to, side) in new[] { (before.Left, here.Left, "left"), (before.Right, here.Right, "right") })
@@ -64,9 +66,11 @@ internal static class StationStrip
   /// <summary>Whether the alignment turns at once between two stations: they are at one place, and their edges aren't.</summary>
   private static bool IsAnglePoint(StripStation before, StripStation here)
   {
-    if (Distance(before.Center, here.Center) > SamePlace) return false;
+    var apart = Distance(before.Center, here.Center);
+    if (apart > SamePlace) return false;
     var (one, other) = (Across(before), Across(here));
-    return Math.Abs(one.X * other.Y - one.Y * other.X) > 1e-6 || one.X * other.X + one.Y * other.Y < 0;
+    // The middle of a curve is a geometry point too: there the turn is only what the curve does over that little way.
+    return Math.Abs(one.X * other.Y - one.Y * other.X) > Math.Max(apart / SharpestCurve, 1e-9) || one.X * other.X + one.Y * other.Y < 0;
   }
 
   /// <summary>The direction to the left at a station, one long.</summary>
@@ -86,6 +90,13 @@ internal static class StationStrip
     {
       var (before, here) = (stations[i - 1], stations[i]);
       var width = Distance(here.Center, side(here));
+      if (width > 0 && !IsAnglePoint(before, here) && Distance(before.Center, here.Center) <= SamePlace)
+      {
+        // One place on a curve or tangent, or a turn too small to matter: one point, so the edge can't step back.
+        line[^1] = side(here);
+        continue;
+      }
+
       if (width <= 0 || !IsAnglePoint(before, here))
       {
         line.Add(side(here));

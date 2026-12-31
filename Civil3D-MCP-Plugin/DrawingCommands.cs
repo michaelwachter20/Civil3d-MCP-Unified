@@ -443,10 +443,13 @@ public static class DrawingCommands
       {
         checks.Add(VerificationCheck.Text("drawing still on its own file", ownFile, database.Filename));
       }
-      else if (SheetSetCom.SameFile(ownFile, targetPath))
+      else
       {
-        // Not after a save under a new name: Civil 3D leaves its unsaved mark on then, though the file has everything (seen
-        // live 2026-12-29).
+        // After a save under a new name Civil 3D leaves its unsaved mark on, though the file has everything (seen live
+        // 2026-12-29), and publishing right after then warned of unsaved changes (2026-12-31). Its own Save As clears
+        // the mark, so this does too, once the file is there and the drawing is on it.
+        if (!SheetSetCom.SameFile(ownFile, targetPath) && checks.All(check => check.Verified) && SheetSetCom.SameFile(database.Filename, targetPath))
+          Autodesk.AutoCAD.Internal.Utils.SetDbmod(0, database);
         checks.Add(VerificationCheck.Fact("no unsaved changes after the save",
           !WriteSafety.HasUnsavedContent(), "Civil 3D still shows unsaved changes"));
       }
