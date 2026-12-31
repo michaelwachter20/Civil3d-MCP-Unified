@@ -54,6 +54,10 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\LandXmlPoints.cs" Link="LandXmlPoints.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\TextReplaceMath.cs" Link="TextReplaceMath.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\FieldMath.cs" Link="FieldMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\HiddenText.cs" Link="HiddenText.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\WorldFile.cs" Link="WorldFile.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\SectionSheetMath.cs" Link="SectionSheetMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\StationStrip.cs" Link="StationStrip.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -16,7 +16,9 @@ const method = (file: string, signature: string) => plugin(file).split(signature
 describe("Read only covers sheet set files", () => {
   it.each(["CreateSheetSetAsync(", "AddSheetAsync("])("%s asks before it starts and again when its turn comes", (name) => {
     const source = method("PlanProductionCommands.cs", `Task<object?> ${name}`);
-    expect(source).toMatch(/^[^\n]*\n {2}\{\n {4}AiPermissions\.RequireDrawingWrite\(\);/);
+    expect(source).toMatch(/^[^\n]*\n {2}\{\n {4}AiPermissions\.RequireEditLevel\(\);/);
+    // "Ask me first" comes once the arguments are known to be good, before the call waits its turn.
+    expect(source).toMatch(/await AiPermissions\.RequireDrawingWriteAsync\(\);\n {4}return await CivilExecution\.OnActiveDocumentAsync/);
     expect(source).toMatch(/OnActiveDocumentAsync<object\?>\(doc =>\n {4}\{\n {6}AiPermissions\.RequireDrawingWrite\(\);/);
   });
 

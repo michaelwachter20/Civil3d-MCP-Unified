@@ -26,6 +26,13 @@ public sealed record EarthworkRow(
   double Station, double CutArea, double FillArea, double CutVolume, double FillVolume,
   double CumulativeCut, double CumulativeFill, double MassOrdinate);
 
+/// <summary>A piece of a corridor link in its section, from left to right (offset, elevation).</summary>
+public sealed record SectionLink((double Offset, double Elevation) From, (double Offset, double Elevation) To);
+
+/// <summary>The areas between the ground and a section's links: the width the links span, the part of it the ground
+/// covers too, and the width where links lie over each other.</summary>
+public sealed record LinkSectionAreas(double Cut, double Fill, double LinkWidth, double CoveredWidth, double Overlap);
+
 /// <summary>One loop of the mass diagram: its stations, the largest ordinate in it and where, whether it closes at a
 /// balance point, the volume moved from cut to fill inside it, and what is left over (positive) or missing (negative)
 /// at its end, 0 when it closes.</summary>
@@ -78,6 +85,50 @@ public static class EarthworkMath
     }
 
     return new SectionAreas(cut, fill, from, to);
+  }
+
+  /// <summary>
+  /// The cut and fill area between <paramref name="ground"/> and the <paramref name="links"/> of a section, which need
+  /// not join up: a gap between them counts for nothing. Where links lie over each other the lower one is the design,
+  /// and that width is given back as <c>Overlap</c>.
+  /// </summary>
+  public static LinkSectionAreas LinkAreas(IReadOnlyList<(double Offset, double Elevation)> ground, IReadOnlyList<SectionLink> links)
+  {
+    static double On(SectionLink link, double offset) =>
+      link.From.Elevation + (link.To.Elevation - link.From.Elevation) * (offset - link.From.Offset) / (link.To.Offset - link.From.Offset);
+    var wide = links.Where(link => link.To.Offset - link.From.Offset > 1e-9).ToList();
+    var offsets = wide.SelectMany(link => new[] { link.From.Offset, link.To.Offset }).ToList();
+    // Where two links cross the lower one changes, so that is a break too.
+    for (var i = 0; i < wide.Count; i++)
+    {
+      for (var j = i + 1; j < wide.Count; j++)
+      {
+        var from = Math.Max(wide[i].From.Offset, wide[j].From.Offset);
+        var to = Math.Min(wide[i].To.Offset, wide[j].To.Offset);
+        if (to - from <= 1e-9) continue;
+        var (a, b) = (On(wide[i], from) - On(wide[j], from), On(wide[i], to) - On(wide[j], to));
+        if (a * b < 0) offsets.Add(from + (to - from) * a / (a - b));
+      }
+    }
+
+    offsets.Sort();
+    double cut = 0, fill = 0, linkWidth = 0, covered = 0, overlap = 0;
+    for (var i = 1; i < offsets.Count; i++)
+    {
+      var (left, right) = (offsets[i - 1], offsets[i]);
+      if (right - left <= 1e-9) continue;
+      var middle = (left + right) / 2;
+      var here = wide.Where(link => link.From.Offset < middle && link.To.Offset > middle).OrderBy(link => On(link, middle)).ToList();
+      if (here.Count == 0) continue;
+      linkWidth += right - left;
+      if (here.Count > 1 && On(here[^1], middle) - On(here[0], middle) > 1e-6) overlap += right - left;
+      var areas = Areas(ground, new[] { (left, On(here[0], left)), (right, On(here[0], right)) });
+      cut += areas.Cut;
+      fill += areas.Fill;
+      covered += areas.CoveredWidth;
+    }
+
+    return new LinkSectionAreas(cut, fill, linkWidth, covered, overlap);
   }
 
   /// <summary>

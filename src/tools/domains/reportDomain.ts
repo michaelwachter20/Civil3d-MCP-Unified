@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import type { DomainToolDefinition } from "../domainRuntime.js";
-import { getReportResource, listReportResources } from "../reportResourceStore.js";
+import { getReportResource, listReportResources, reportAge } from "../reportResourceStore.js";
 
 const GenericResponseSchema = z.object({}).passthrough();
 const MAX_PAGE = 1000;
@@ -72,6 +72,7 @@ export function pageReport(uri: string, path = "", offset = 0, limit = 100): Rec
     const next = offset + entries.length;
     return {
       uri: report.uri,
+      ...reportAge(report),
       path: path || "/",
       kind: "map",
       total,
@@ -85,6 +86,7 @@ export function pageReport(uri: string, path = "", offset = 0, limit = 100): Rec
   if (!Array.isArray(target)) {
     return {
       uri: report.uri,
+      ...reportAge(report),
       path: path || "/",
       kind: target && typeof target === "object" ? "object" : typeof target,
       keys: target && typeof target === "object" ? describeKeys(target) : undefined,
@@ -97,6 +99,7 @@ export function pageReport(uri: string, path = "", offset = 0, limit = 100): Rec
   const next = offset + items.length;
   return {
     uri: report.uri,
+    ...reportAge(report),
     path: path || "/",
     total: target.length,
     offset,
@@ -122,6 +125,7 @@ export const REPORT_DOMAIN_DEFINITION: DomainToolDefinition = {
           uri: report.uri,
           name: report.name,
           bytes: report.size,
+          ...reportAge(report),
           expiresAt: new Date(report.expiresAt).toISOString(),
         })),
       }),

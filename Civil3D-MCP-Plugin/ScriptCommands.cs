@@ -79,6 +79,8 @@ public static class ScriptCommands
     // Compile on the request thread so AutoCAD is not blocked by Roslyn.
     var mode = preview ? ScriptMode.Preview : write ? ScriptMode.Write : ScriptMode.Read;
     var compiled = await Task.Run(() => ScriptEngine.Compile(code, mode));
+    // After compiling: the user isn't asked about code that can't run.
+    if (write && !preview) await AiPermissions.RequireDrawingWriteAsync();
     var run = await ScriptEngine.RunFromRequestAsync(compiled, args, write, description, settings);
     return Describe(run, preview ? "preview" : write ? "execute" : "query", null);
   }
@@ -214,10 +216,14 @@ public static class ScriptCommands
       await FileWriteGate.RequireAsync(fileCommand, tokens);
     }
 
+    var looksOnly = AcadCommandGuard.OnlyChangesView(tokens);
+    if (!looksOnly) await AiPermissions.RequireDrawingWriteAsync();
+
     var result = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       // Again once it starts: the user may have lowered the level while it waited (for a window, or in the queue).
       AiPermissions.RequireCodeWrite("AutoCAD commands (acad_command)");
+      if (!looksOnly) AiPermissions.RequireDrawingWrite();
       var (document, _) = CivilExecution.GetVerifiedActiveDocuments();
       if (ScriptSandbox.HostProtectionEnabled)
       {
@@ -609,6 +615,7 @@ public static class ScriptCommands
     }
 
     var compiled = await Task.Run(() => ScriptEngine.Compile(script.Code, script.IsWrite));
+    if (script.IsWrite) await AiPermissions.RequireDrawingWriteAsync();
     var run = await ScriptEngine.RunFromRequestAsync(compiled, args, script.IsWrite, $"script:{script.Name}",
       settings with { Safety = settings.Safety is { } safety ? safety with { Description = $"Running saved script {script.Name}" } : null });
     return Describe(run, script.IsWrite ? "execute" : "query", script.Name);

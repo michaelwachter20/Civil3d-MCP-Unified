@@ -375,7 +375,7 @@ public static class DrawingCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "copy: true needs saveAs, the path of the copy.");
     }
 
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     return await CivilExecution.ExecuteInCommandContextAsync<object?>(() =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
@@ -548,10 +548,10 @@ public static class DrawingCommands
       templatePath = IsProgramTemplate(templatePath) ? Path.GetFullPath(templatePath) : FileBoundary.ResolveReferencePath(templatePath, ".dwt", ".dwg");
     }
 
-    AiPermissions.RequireDrawingWrite();
+    AiPermissions.RequireEditLevel();
     return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
-      AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
+      AiPermissions.RequireEditLevel(); // again: the user may have lowered the level while this waited
       var template = string.IsNullOrWhiteSpace(templatePath) ? DefaultTemplate() : templatePath;
       var createdDocument = WithProxyNoticeOff(() => App.DocumentManager.Add(template ?? string.Empty));
 
@@ -582,12 +582,12 @@ public static class DrawingCommands
     if (!readOnly)
     {
       // An editable open is the start of changing a drawing; read-only opens stay allowed.
-      AiPermissions.RequireDrawingWrite();
+      AiPermissions.RequireEditLevel();
     }
 
     return await CivilExecution.ExecuteDocumentOperationAsync<object?>(() =>
     {
-      if (!readOnly) AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
+      if (!readOnly) AiPermissions.RequireEditLevel(); // again: the user may have lowered the level while this waited
       var manager = App.DocumentManager;
       foreach (Document open in manager)
       {
@@ -782,13 +782,13 @@ public static class DrawingCommands
   /// change to a surface that was already there needs <c>undoSurfaceEdits</c> = true (Civil 3D's undo of one crashed
   /// 2025). The command is queued, so it runs just after this answer, outside the host queue.
   /// </summary>
-  public static Task<object?> UndoDrawingAsync(JsonObject? parameters)
+  public static async Task<object?> UndoDrawingAsync(JsonObject? parameters)
   {
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
     var force = parameters?["force"]?.GetValue<bool>() ?? false;
     var undoSurfaceEdits = PluginRuntime.GetOptionalBool(parameters, "undoSurfaceEdits") ?? false;
-    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    return await CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       if (force)
@@ -900,11 +900,11 @@ public static class DrawingCommands
   };
 
   /// <summary>Redoes <c>steps</c> (default 1) undone steps by queuing <c>MREDO n</c> on the command line, like undo: REDO itself takes no count.</summary>
-  public static Task<object?> RedoDrawingAsync(JsonObject? parameters)
+  public static async Task<object?> RedoDrawingAsync(JsonObject? parameters)
   {
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     var steps = PluginRuntime.GetOptionalInt(parameters, "steps") ?? 1;
-    return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
+    return await CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       doc.SendStringToExecute($"_.MREDO {steps} ", true, false, false);

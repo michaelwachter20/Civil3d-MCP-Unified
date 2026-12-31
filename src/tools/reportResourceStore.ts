@@ -30,6 +30,26 @@ export interface StoredReportResource {
 }
 
 const reports = new Map<string, StoredReportResource>();
+let lastDrawingChangeAt: number | undefined;
+
+/** domainRuntime.ts calls this after an action that can change the drawing, so older answers can say so. */
+export function noteDrawingChange(now = Date.now()): void {
+  lastDrawingChangeAt = now;
+}
+
+/**
+ * How old a kept answer is and, when an AI change came after it, a warning not to build on it (an hour-old quantity read
+ * back after three edits looked current). What the user changed by hand isn't seen from here.
+ */
+export function reportAge(report: StoredReportResource, now = Date.now()): { madeAt: string; minutesOld: number; outOfDate?: string } {
+  return {
+    madeAt: new Date(report.createdAt).toISOString(),
+    minutesOld: Math.round((now - report.createdAt) / 60_000),
+    ...(lastDrawingChangeAt !== undefined && lastDrawingChangeAt > report.createdAt
+      ? { outOfDate: "The drawing was changed after this answer was made, so it may no longer be right: run the call again before relying on it." }
+      : {}),
+  };
+}
 
 /** Forgets results past their hour; called before every read and store. */
 function removeExpired(now = Date.now()): void {
@@ -106,4 +126,5 @@ export function listReportResources(): StoredReportResource[] {
 /** For tests: forget every kept result. */
 export function clearReportResourcesForTesting(): void {
   reports.clear();
+  lastDrawingChangeAt = undefined;
 }

@@ -157,7 +157,8 @@ public static class ViewImageCommands
           {
             ["layout"] = layoutName,
             ["area"] = area,
-            ["window"] = window is Extents2d w ? new { minX = w.MinPoint.X, minY = w.MinPoint.Y, maxX = w.MaxPoint.X, maxY = w.MaxPoint.Y } : null,
+            ["window"] = PicturedWindow(document, database, area, window, layout.ModelType),
+            ["windowIn"] = layout.ModelType ? "drawing coordinates" : "sheet units",
             ["width"] = pixelWidth,
             ["height"] = pixelHeight,
             ["bytes"] = bytes.Length,
@@ -173,6 +174,33 @@ public static class ViewImageCommands
         markGuard.RestoreIfNothingKept();
       }
     });
+  }
+
+  /// <summary>
+  /// The part of the drawing the picture shows, so a place in it can be read back as coordinates: the window asked for, the
+  /// view on screen (a turned view gives the box around it), or the drawing's stored extents, which can be a little old.
+  /// Null when it can't be told.
+  /// </summary>
+  private static object? PicturedWindow(Autodesk.AutoCAD.ApplicationServices.Document document, Database database, string area, Extents2d? asked, bool model)
+  {
+    static object Box(Extents2d box) => new { minX = Math.Round(box.MinPoint.X, 4), minY = Math.Round(box.MinPoint.Y, 4), maxX = Math.Round(box.MaxPoint.X, 4), maxY = Math.Round(box.MaxPoint.Y, 4) };
+    if (asked is { } given) return Box(given);
+    try
+    {
+      if (area == "extents")
+      {
+        var (min, max) = model ? (database.Extmin, database.Extmax) : (database.Pextmin, database.Pextmax);
+        return max.X > min.X && max.Y > min.Y ? Box(new Extents2d(min.X, min.Y, max.X, max.Y)) : null;
+      }
+
+      using var view = document.Editor.GetCurrentView();
+      var shown = new Extents2d(view.CenterPoint.X - view.Width / 2, view.CenterPoint.Y - view.Height / 2, view.CenterPoint.X + view.Width / 2, view.CenterPoint.Y + view.Height / 2);
+      return Box(model ? DisplayBox(DisplayToWorld(view.ViewTwist, view.ViewDirection, view.Target), shown) : shown);
+    }
+    catch (Exception)
+    {
+      return null;
+    }
   }
 
   /// <summary>The window {minX, minY, maxX, maxY}: all four finite, max greater than min. CIVIL3D.INVALID_INPUT otherwise.</summary>

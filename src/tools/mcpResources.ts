@@ -9,7 +9,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { lookupFrameworkStandards } from "../standards/FrameworkStandardsService.js";
 import { MIGRATED_DOMAIN_DEFINITIONS, selectManifestExposures } from "./toolManifest.js";
 import { TOOL_CATALOG } from "./tool_catalog.js";
-import { getReportResource, listReportResources } from "./reportResourceStore.js";
+import { getReportResource, listReportResources, reportAge } from "./reportResourceStore.js";
 
 /** The text of `civil3d://docs/safety-and-approval`: the one path every drawing change takes. */
 const SAFETY_GUIDANCE = `# Civil 3D MCP safety and execution
@@ -115,12 +115,13 @@ export function registerMcpResources(server: McpServer): void {
       if (!report) {
         throw new Error(`Civil 3D report resource '${reportId}' was not found or has expired.`);
       }
+      const age = reportAge(report);
       return {
         contents: [{
           uri: uri.href,
           mimeType: "application/json",
           text: report.text,
-        }],
+        }, ...(age.outOfDate ? [{ uri: uri.href, mimeType: "text/plain", text: `Made ${age.madeAt}. ${age.outOfDate}` }] : [])],
       };
     },
   );

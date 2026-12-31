@@ -160,6 +160,23 @@ internal static class AcadCommandGuard
     .Any(word => word.TrimStart('_', '.', '-', '+', '\'').ToUpperInvariant() is "FILEDIA" or "CMDDIA");
 
   /// <summary>Whether an answer is coordinates ("0,0", "@10,5", "-3.5,2,0", "@10&lt;45").</summary>
+  private static readonly HashSet<string> ViewCommands = new(StringComparer.OrdinalIgnoreCase) { "ZOOM", "Z", "REGEN", "REGENALL", "REDRAW", "REDRAWALL" };
+
+  private static readonly HashSet<string> ViewAnswers = new(StringComparer.OrdinalIgnoreCase) { "", "E", "EXTENTS", "A", "ALL", "W", "WINDOW", "C", "CENTER", "P", "PREVIOUS", "S", "SCALE" };
+
+  /// <summary>
+  /// True for a zoom or redraw and nothing else, which "Ask me first" doesn't ask about. Every answer must be a zoom
+  /// option, a number or a point: an answer left over when the command ends runs as a command of its own, so any other
+  /// word makes it a change.
+  /// </summary>
+  public static bool OnlyChangesView(object[] tokens)
+  {
+    static string Bare(string word) => word.Trim().TrimStart('_', '.', '-', '\'');
+    if (tokens.Length == 0 || tokens[0] is not string command || !ViewCommands.Contains(Bare(command))) return false;
+    return tokens.Skip(1).All(token => token is not string answer || ViewAnswers.Contains(Bare(answer))
+      || answer.Any(char.IsDigit) && answer.All(letter => char.IsDigit(letter) || letter is '.' or ',' or '-' or '+' or 'x' or 'X' or 'p' or 'P'));
+  }
+
   private static bool LooksLikePoint(string text) =>
     System.Text.RegularExpressions.Regex.IsMatch(text, @"^[@#*]?[-+]?(\d+\.?\d*|\.\d+)([,<][-+]?(\d+\.?\d*|\.\d+)){1,2}$");
 

@@ -34,12 +34,18 @@ public static class SectionCommands
 {
   /// <summary>
   /// Lists the sample line groups of one alignment (<c>alignmentName</c>, required) with each group's name, handle,
-  /// sample line count and the stations of its sample lines. Read only.
+  /// sample line count and the stations of its sample lines. Read only. <c>includeSources</c> true also lists what each
+  /// group can sample (surfaces, corridors, pipe networks, xref ones included) and whether it does; Civil 3D gives that
+  /// only for a group opened for a change, so that call runs in a trial that is taken back (idea from the review of
+  /// hellojessieluo-svg/civil3dfactory).
   /// </summary>
   public static Task<object?> ListSampleLineGroupsAsync(JsonObject? parameters)
   {
     var alignmentName = PluginRuntime.GetRequiredString(parameters, "alignmentName");
-    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    var includeSources = PluginRuntime.GetOptionalBool(parameters, "includeSources") ?? false;
+    return includeSources ? CivilExecution.MeasureAsync<object?>(List) : CivilExecution.ReadAsync<object?>(List);
+
+    object? List(Autodesk.AutoCAD.ApplicationServices.Document doc, Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Database database, Transaction transaction)
     {
       var alignment = CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, alignmentName);
       var sampleLineGroups = new List<Dictionary<string, object?>>();
@@ -57,13 +63,28 @@ public static class SectionCommands
             stations.Add(sampleLine.Station);
           }
 
-          sampleLineGroups.Add(new Dictionary<string, object?>
+          var listed = new Dictionary<string, object?>
           {
             ["name"] = group.Name,
             ["handle"] = CivilObjectUtils.GetHandle(group),
             ["sampleLineCount"] = stations.Count,
             ["stations"] = stations,
-          });
+          };
+          if (includeSources)
+          {
+            CivilObjectUtils.RequireEditable(group, transaction);
+            group.UpgradeOpen();
+            listed["sources"] = group.GetSectionSources().Cast<SectionSource>().Select(source => new Dictionary<string, object?>
+            {
+              ["name"] = source.SourceName,
+              ["type"] = source.SourceType.ToString(),
+              ["sampled"] = source.IsSampled,
+              ["updateMode"] = source.IsSampled ? source.UpdateMode.ToString() : null,
+              ["fromXref"] = !source.SourceId.IsNull && source.SourceId.Database != database,
+            }).ToList();
+          }
+
+          sampleLineGroups.Add(listed);
         }
       }
 
@@ -71,7 +92,7 @@ public static class SectionCommands
       {
         ["sampleLineGroups"] = sampleLineGroups,
       };
-    });
+    }
   }
 
   /// <summary>
@@ -700,7 +721,7 @@ public static class SectionCommands
 
   /// <summary>The alignment's sample line group by name (case-insensitive), open for read; CIVIL3D.OBJECT_NOT_FOUND
   /// when the alignment has none or none has that name.</summary>
-  private static SampleLineGroup FindSampleLineGroup(Alignment alignment, Transaction transaction, string sampleLineGroupName)
+  internal static SampleLineGroup FindSampleLineGroup(Alignment alignment, Transaction transaction, string sampleLineGroupName)
   {
     var groupIds = alignment.GetSampleLineGroupIds();
     if (groupIds.Count == 0)
@@ -755,7 +776,7 @@ public static class SectionCommands
   }
 
   /// <summary>The views of one section view group, opened in <paramref name="openMode"/> (null ids skipped).</summary>
-  private static IEnumerable<SectionView> OpenSectionViews(SectionViewGroup group, Transaction transaction, OpenMode openMode)
+  internal static IEnumerable<SectionView> OpenSectionViews(SectionViewGroup group, Transaction transaction, OpenMode openMode)
   {
     foreach (ObjectId viewId in group.GetSectionViewIds())
     {

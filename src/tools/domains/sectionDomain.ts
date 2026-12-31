@@ -28,6 +28,14 @@ const SampleLineGroupSchema = z.object({
   handle: z.string(),
   sampleLineCount: z.number(),
   stations: z.array(z.number()),
+  /** With includeSources: what the group can sample, and whether it does. */
+  sources: z.array(z.object({
+    name: z.string().nullable(),
+    type: z.string(),
+    sampled: z.boolean(),
+    updateMode: z.string().nullish(),
+    fromXref: z.boolean().optional(),
+  })).optional(),
 });
 
 const SectionListSampleLinesResponseSchema = z.object({
@@ -57,6 +65,7 @@ const SectionDataResponseSchema = z.object({
 const SectionListSampleLinesArgsSchema = z.object({
   action: z.literal("list_sample_lines"),
   alignmentName: z.string(),
+  includeSources: z.boolean().optional(),
 });
 
 /** `station` must match an existing sample line's station (to 0.0001); it is not interpolated. */
@@ -195,6 +204,7 @@ const canonicalSectionInputShape = {
   ]),
   alignmentName: z.string().optional(),
   sampleLineGroupName: z.string().optional(),
+  includeSources: z.boolean().optional().describe("list_sample_lines: also list what each group can sample (surfaces, corridors, pipe networks) and whether it does; a trial that is taken back"),
   station: z.number().optional(),
   maxPoints: z.number().int().positive().optional(),
   groupName: z.string().optional(),
@@ -244,6 +254,7 @@ export const SECTION_DOMAIN_DEFINITION: DomainToolDefinition = {
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("listSampleLineGroups", {
           alignmentName: args.alignmentName,
+          includeSources: args.includeSources,
         }),
       ),
     },

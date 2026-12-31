@@ -518,11 +518,14 @@ public static class PipeNetworkCommands
   /// <summary>Every gravity parts list (or just optional <c>partsList</c>) with its part size names, the names partName
   /// takes, and every pressure parts list (<c>pressurePartsLists</c>: name, and the part descriptions add_pressure_pipe,
   /// add_pressure_fitting and add_pressure_appurtenance take, by kind). <c>pipeParts</c> are the pipe sizes alone
-  /// (size_network picks from them: from the whole list it could pick a manhole). Read only; an unknown <c>partsList</c> gives
+  /// (size_network picks from them: from the whole list it could pick a manhole). <c>includeSizes</c> true adds
+  /// <c>sizes</c>: each gravity part size's dimensions with the units its catalog keeps them in, which need not be the
+  /// drawing's (idea from the review of Jjo37/new-acad). Read only; an unknown <c>partsList</c> gives
   /// empty lists, not an error.</summary>
   public static Task<object?> ListPipePartsCatalogAsync(JsonObject? parameters)
   {
     var partsListName = PluginRuntime.GetOptionalString(parameters, "partsList");
+    var includeSizes = PluginRuntime.GetOptionalBool(parameters, "includeSizes") ?? false;
     bool Wanted(string? name) => string.IsNullOrWhiteSpace(partsListName) || string.Equals(name, partsListName, StringComparison.OrdinalIgnoreCase);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
@@ -536,6 +539,7 @@ public static class PipeNetworkCommands
           ["handle"] = partsList is AcDbObject dbObject ? CivilObjectUtils.GetHandle(dbObject) : null,
           ["parts"] = EnumeratePartNames(partsList, transaction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList(),
           ["pipeParts"] = EnumeratePartNames(partsList, transaction, DomainType.Pipe).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList(),
+          ["sizes"] = includeSizes ? CatalogSizes(partsList, transaction) : null,
         })
         .ToList();
 
@@ -568,6 +572,7 @@ public static class PipeNetworkCommands
       {
         ["partsLists"] = partsLists,
         ["pressurePartsLists"] = pressureLists,
+        ["drawingUnits"] = CivilObjectUtils.LinearUnits(database),
       };
     });
   }
@@ -961,6 +966,49 @@ public static class PipeNetworkCommands
         yield return CivilObjectUtils.GetRequiredObject<PartSize>(transaction, family[sizeIndex], OpenMode.ForRead).Name;
       }
     }
+  }
+
+  /// <summary>
+  /// Each part size of a gravity parts list with its family and its main dimensions as the catalog gives them: value and
+  /// units (inches or millimetres, whatever the drawing is in). A dimension a part hasn't got is left out.
+  /// </summary>
+  private static List<Dictionary<string, object?>> CatalogSizes(PartsList partsList, Transaction transaction)
+  {
+    var wanted = new (PartContextType Context, string Name)[]
+    {
+      (PartContextType.PipeInnerDiameter, "innerDiameter"), (PartContextType.PipeInnerWidth, "innerWidth"), (PartContextType.PipeInnerHeight, "innerHeight"),
+      (PartContextType.WallThickness, "wallThickness"), (PartContextType.StructDiameter, "structureDiameter"), (PartContextType.StructInnerDiameter, "structureInnerDiameter"),
+      (PartContextType.StructLength, "structureLength"), (PartContextType.StructWidth, "structureWidth"),
+    };
+    var sizes = new List<Dictionary<string, object?>>();
+    foreach (var domain in new[] { DomainType.Pipe, DomainType.Structure })
+    {
+      foreach (ObjectId familyId in partsList.GetPartFamilyIdsByDomain(domain))
+      {
+        var family = CivilObjectUtils.GetRequiredObject<PartFamily>(transaction, familyId, OpenMode.ForRead);
+        for (var index = 0; index < family.PartSizeCount; index++)
+        {
+          var size = CivilObjectUtils.GetRequiredObject<PartSize>(transaction, family[index], OpenMode.ForRead);
+          var dimensions = new Dictionary<string, object?>();
+          var fields = size.SizeDataRecord?.GetAllDataFields() ?? Array.Empty<PartDataField>();
+          foreach (var (context, name) in wanted)
+          {
+            if (fields.FirstOrDefault(field => field.Context == context) is not { } found) continue;
+            dimensions[name] = new Dictionary<string, object?> { ["value"] = found.Value is double number ? Math.Round(number, 6) : found.Value?.ToString(), ["units"] = found.Units };
+          }
+
+          sizes.Add(new Dictionary<string, object?>
+          {
+            ["name"] = size.Name,
+            ["family"] = family.Description,
+            ["kind"] = domain == DomainType.Pipe ? "pipe" : "structure",
+            ["dimensions"] = dimensions,
+          });
+        }
+      }
+    }
+
+    return sizes;
   }
 
   private readonly record struct NetworkPartIds(ObjectId FamilyId, ObjectId SizeId);

@@ -44,8 +44,8 @@ internal static class PdfPublisher
   public sealed record Result(long SizeBytes, List<Dictionary<string, object?>> Pages, List<string> Warnings, bool Finished, string? Note, int? PdfPageCount = null);
 
   /// <summary>One sheet to publish, read from its layout: the drawing file, the name as the drawing spells it, its paper
-  /// and size (mm) and its plot scale.</summary>
-  private sealed record Sheet(string Drawing, string Layout, string Paper, (double Width, double Height) SizeMm, PlotScale Scale);
+  /// and size (mm), its plot scale and its plot style file (empty for none).</summary>
+  private sealed record Sheet(string Drawing, string Layout, string Paper, (double Width, double Height) SizeMm, PlotScale Scale, string PlotStyle);
 
   /// <summary>Publishes layouts of the active drawing (see the overload below).</summary>
   public static Task<Result> PublishAsync(IReadOnlyList<string> layoutNames, string outputPath, string? paperSize, string? plotStyleTable) =>
@@ -105,7 +105,9 @@ internal static class PdfPublisher
         if (!(bool)com.Saved) unsaved.Add(open.Name);
       }
 
-      return (list, unsaved.Select(path => $"{Path.GetFileName(path)} has changes that aren't saved. Background publishing plots the file as last saved ({File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}), so they aren't in this PDF. To include them, save first (only with the user's OK), then publish again.").ToList());
+      var said = MissingPlotStyles(list);
+      said.AddRange(unsaved.Select(path => $"{Path.GetFileName(path)} has changes that aren't saved. Background publishing plots the file as last saved ({File.GetLastWriteTime(path):yyyy-MM-dd HH:mm}), so they aren't in this PDF. To include them, save first (only with the user's OK), then publish again."));
+      return (list, said);
     });
 
     // A PDF left from an earlier run would pass for this one: it goes first (the caller allowed overwriting it).
@@ -140,9 +142,21 @@ internal static class PdfPublisher
     }
   }
 
+  /// <summary>
+  /// A warning for each plot style file (.ctb, .stb) a sheet asks for that this PC doesn't have: AutoCAD plots such a sheet
+  /// without it and says nothing, so colours and line weights come out wrong.
+  /// </summary>
+  private static List<string> MissingPlotStyles(IEnumerable<Sheet> sheets)
+  {
+    var known = PlotSettingsValidator.Current.GetPlotStyleSheetList().Cast<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+    return sheets.Where(sheet => sheet.PlotStyle.Length > 0 && !known.Contains(Path.GetFileName(sheet.PlotStyle)))
+      .GroupBy(sheet => sheet.PlotStyle, StringComparer.OrdinalIgnoreCase)
+      .Select(missing => $"The plot style {missing.Key} isn't on this PC, so {string.Join(", ", missing.Select(sheet => $"'{sheet.Layout}'"))} plotted without it: colours and line weights won't be as meant. Put the file in AutoCAD's Plot Styles folder and publish again.").ToList();
+  }
+
   /// <summary>A layout as a sheet of the drawing at <paramref name="drawing"/>.</summary>
   private static Sheet Describe(string drawing, Layout layout) =>
-    new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout));
+    new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout), layout.CurrentStyleSheet ?? string.Empty);
 
   /// <summary>
   /// The named layouts of a drawing that isn't the active one, by the names asked for, read from its saved file (what is
@@ -349,7 +363,7 @@ internal static class PdfPublisher
     var pages = new List<Dictionary<string, object?>>();
     foreach (var sheet in sheets)
     {
-      pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text });
+      pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text, ["plotStyle"] = sheet.PlotStyle.Length > 0 ? sheet.PlotStyle : null });
       // The layout's own plot scale is used: a sheet set to Fit to paper, or one not at 1:1, isn't full size, so its
       // scale bars are off (2026-12-10).
       if (sheet.Scale.FitToPaper)
@@ -413,7 +427,7 @@ internal static class PdfPublisher
   internal sealed record PlotScale(bool FitToPaper, double? Ratio, string Text);
 
   /// <summary>The layout's plot scale: "fit to paper", or "1:1" / "1:2" / "2:1" with the paper units (inches or mm).</summary>
-  private static PlotScale ScaleOf(PlotSettings settings)
+  internal static PlotScale ScaleOf(PlotSettings settings)
   {
     if (settings.UseStandardScale && settings.StdScaleType == StdScaleType.ScaleToFit)
     {

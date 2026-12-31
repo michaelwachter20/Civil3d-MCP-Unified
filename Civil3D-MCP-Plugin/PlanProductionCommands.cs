@@ -103,9 +103,9 @@ public static class PlanProductionCommands
   /// Sheet Set Manager, CIVIL3D.PERMISSION_DENIED at Read only, and FileBoundary's errors (an existing file without
   /// overwrite included).
   /// </summary>
-  public static Task<object?> CreateSheetSetAsync(JsonObject? parameters)
+  public static async Task<object?> CreateSheetSetAsync(JsonObject? parameters)
   {
-    AiPermissions.RequireDrawingWrite(); // a sheet set is a project file: Read only covers it too
+    AiPermissions.RequireEditLevel(); // a sheet set is a project file: Read only covers it too
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var description = PluginRuntime.GetOptionalString(parameters, "description");
     var overwrite = PluginRuntime.GetOptionalBool(parameters, "overwrite") ?? false;
@@ -117,7 +117,8 @@ public static class PlanProductionCommands
       .Select(layout => layout!)
       .ToList() ?? [];
 
-    return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
+    await AiPermissions.RequireDrawingWriteAsync();
+    return await CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       RequireSheetLayouts(doc, layoutNames);
@@ -144,15 +145,16 @@ public static class PlanProductionCommands
   /// for writing (<see cref="SheetSetFileToChange"/>: export roots, must already exist), not the drawing. Same errors as
   /// createSheetSet, plus CIVIL3D.OBJECT_NOT_FOUND for a sheet set file that doesn't exist.
   /// </summary>
-  public static Task<object?> AddSheetAsync(JsonObject? parameters)
+  public static async Task<object?> AddSheetAsync(JsonObject? parameters)
   {
-    AiPermissions.RequireDrawingWrite(); // a sheet set is a project file: Read only covers it too
+    AiPermissions.RequireEditLevel(); // a sheet set is a project file: Read only covers it too
     var sheetSetPath = SheetSetFileToChange(PluginRuntime.GetRequiredString(parameters, "sheetSetName"));
     var sheetName = PluginRuntime.GetRequiredString(parameters, "sheetName");
     var sheetNumber = PluginRuntime.GetOptionalString(parameters, "sheetNumber");
     var layoutName = PluginRuntime.GetOptionalString(parameters, "layoutName") ?? sheetName;
 
-    return CivilExecution.OnActiveDocumentAsync<object?>(doc =>
+    await AiPermissions.RequireDrawingWriteAsync();
+    return await CivilExecution.OnActiveDocumentAsync<object?>(doc =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       RequireSheetLayouts(doc, [layoutName]);
@@ -768,7 +770,7 @@ public static class PlanProductionCommands
   /// on, and Civil 3D added a default viewport of its own; the answer still said the scale asked for, and undo couldn't
   /// take it back. Layout.Initialize makes the paper-space viewport without opening the layout or adding a default one.
   /// </summary>
-  private static void EnsureLayoutInitialized(Layout layout, BlockTableRecord layoutBlock)
+  internal static void EnsureLayoutInitialized(Layout layout, BlockTableRecord layoutBlock)
   {
     foreach (ObjectId id in layoutBlock)
     {

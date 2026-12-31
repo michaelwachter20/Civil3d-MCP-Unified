@@ -301,7 +301,7 @@ public static class CorridorFieldCommands
   private static double? Rounded(double? value) => value is { } number ? Math.Round(number, 4) : null;
 
   /// <summary>A corridor whose sections match its design, or CIVIL3D.CONFLICT asking for a rebuild.</summary>
-  private static Corridor BuiltCorridor(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string name)
+  internal static Corridor BuiltCorridor(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string name)
   {
     var corridor = CivilObjectUtils.FindCorridorByName(civilDoc, transaction, name, OpenMode.ForRead);
     if (corridor.IsOutOfDate)
@@ -326,7 +326,7 @@ public static class CorridorFieldCommands
     return notes;
   }
 
-  private static List<Baseline> Baselines(Corridor corridor, string? name)
+  internal static List<Baseline> Baselines(Corridor corridor, string? name)
   {
     var all = corridor.Baselines.Cast<Baseline>().ToList();
     if (string.IsNullOrWhiteSpace(name)) return all;

@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+What was left from the reviews of other Civil 3D and AutoCAD servers. The plugin changed, so install both parts.
+
+**New on the ribbon: AI Limits** (all off by default, enforced inside the plugin)
+
+- **Ask me first**: Civil 3D shows what the AI wants to change and waits for your Allow. No answer in 50 s counts as no.
+- **Only this drawing**: the AI may change one drawing and only read the others.
+- **Hide text and pictures**: no pictures of the view and no words out of texts, labels and block attributes; C# and
+  AutoCAD commands, which could read them, are refused.
+
+**New: drawing and sheets**
+
+- `civil3d_drawing` `attach_image` puts an aerial or scan where its world file says; `show_findings` opens a window with a
+  list you click through, zooming to each place.
+- `civil3d_plan_production` `layout_create` and `page_setup_edit` set up layouts by paper name ("ARCH D", "24x36", "A1");
+  `section_sheets_create` puts the section views of a sample line group on sheets made from a template's layout.
+- Publishing warns when a layout's plot style file isn't on this PC, and answers which one each page used.
+- Every picture says which window of the drawing it shows. Style lists can say whether a style is used.
+
+**New: surfaces, corridors and pipes**
+
+- Volumes for a station range: `civil3d_quantity_takeoff` `surface_volume` and `civil3d_corridor` `compute_volumes` take
+  stations and widths along an alignment. `surface_volume` also takes `cutFactor` and `fillFactor`.
+- `civil3d_corridor` `earthwork_by_code`: average-end-area cut and fill against one link code (such as Datum), with no
+  corridor surface needed. `overrides_get` and `overrides_set` read and change a subassembly's value at single stations.
+- A new corridor without stations now runs where its alignment and profile overlap, instead of past the profile's end.
+- `civil3d_surface` `deviation_check` reads shots from a text file (`pointsFile`) and counts passes for several
+  `tolerances` at once. `civil3d_section` lists what a sample line group samples (`includeSources`); the pipe catalog lists
+  part sizes with their units (`includeSizes`).
+
+**New for the AI**
+
+- A misspelled argument name comes back with the closest real one (`didYouMean`).
+- Long calls keep reporting what Civil 3D is doing, when the AI app shows progress.
+- A kept answer says how old it is and warns when the drawing was changed after it.
+
+**Fixed**
+
+- `civil3d_qc` standards fixes with `dryRun` no longer open the drawing for writing.
+- On Civil 3D 2027 without its updates, reading a catchment's flow path or curve number failed; it now reads what that
+  version has, and setting a curve number says the update is needed.
+
 ## v3.5.0 — 2026-12-31
 
 Fixes and additions from a second look at ten other Civil 3D servers and from our own list of ideas for Autodesk: things

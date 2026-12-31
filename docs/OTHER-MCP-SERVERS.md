@@ -68,8 +68,8 @@ approves, test, commit, then delete the clone.
   report (`GeoMath.cs`). Its API gotchas became general lessons in the user's knowledge base, each marked confirmed
   on 2027 or reported on 2025.
 - **Second pass, built 2026-12-31:** slope, contour, note and segment labels (`LabelMoreCommands.cs`), block attributes
-  (`TextCommands.cs`). **Not taken yet:** default corridor region from the alignment/profile overlap, style usage counts,
-  pipe catalog units, volume surfaces with factors.
+  (`TextCommands.cs`); a new corridor's stations default to where alignment and profile overlap, whether a style is used,
+  part sizes with their units (`includeSizes`), cut and fill factors on `surface_volume`.
 - **Not taken:** dry run before every write (declined in survey 2), named pipe, their undo_last (they disabled it),
   C# channel (ours richer), LandXML writer (lines/curves only; maybe later, carefully), geometric grading engine
   (later), editable COGO CSV (edits points), Revit terrain, ChatGPT tunnel.
@@ -175,8 +175,8 @@ approves, test, commit, then delete the clone.
   - **The point window** opened again at once when the AI retried after "Don't allow"; now a 30 s pause.
   - **An older plugin than the server** answered "not implemented yet"; health now compares the versions and the
     error says to install the matching plugin.
-- **Not taken yet:** pipe network topology check, cover sampled along the whole pipe, a progress heartbeat with the
-  plugin's stage, plan and profile sheets from a template layout. Doable case by case with `civil3d_query` until then.
+- **Taken since:** pipe network topology check, cover sampled along the whole pipe, plan and profile sheets from a
+  template layout, and a progress heartbeat with the plugin's stage (`progressHeartbeat.ts`, 2026-12-31).
 - **Not better:** the per-drawing grant (our permissions are finer), the batch edit model, 2024/2025 builds.
 - **Viewports on a layout that isn't the current tab** (their notes said changes can be lost), checked live: a
   scale set there came back as the old one when the layout was opened, and on a never-opened layout the viewport
@@ -199,8 +199,8 @@ approves, test, commit, then delete the clone.
     layout late in the list stopped it halfway, an unknown plot style gave a raw error), and `paperSize` takes the
     paper with the layout's orientation when part of a name matches several. Save As and new sheet sets refuse a
     missing folder too.
-- **Not taken yet:** layout creation and page setup with US papers (their LayoutService is a good base), image
-  attach placed from a world file (RasterImageService). Taken since: the command-line state after `acad_command`
+- **Taken 2026-12-31:** layout creation and page setup with US papers (`PageSetupCommands.cs`), an image placed from its
+  world file (`WorldFile.cs`, `ImageCommands.cs`). Taken before: the command-line state after `acad_command`
   (`completed: false`, `stillRunning`) and four more system variables the AI never changes (APPAUTOLOAD, DEMANDLOAD,
   SAVEFILEPATH, LOGFILEPATH).
 - **Not better:** Edit Guard, fire-and-forget command strings, AutoLISP, signed page cursors, screen-copy screenshots,
@@ -225,9 +225,9 @@ approves, test, commit, then delete the clone.
   - **UndoGuard** now holds the database whose events it counts, so the user-edit count behind approvals can't stop
     when the managed object is collected.
 - **Not taken:** Roslyn in its own load context (Civil 3D 2027 ships Roslyn 4.10, we load 5.0; scripts have compiled
-  all day on 2027.1.1, so only if that ever fails; their IsolatedScriptRuntime is a good base). For later: a findings
-  window with clickable objects (AcadEntityNavigator), a stale-report note, "did you mean" for argument names, the
-  drawing window of every view picture.
+  all day on 2027.1.1, so only if that ever fails; their IsolatedScriptRuntime is a good base). Taken
+  2026-12-31: a findings window with clickable objects (`FindingsWindow.cs`), a stale-report note, "did you mean" for
+  argument names (`argumentHints.ts`), the drawing window of every view picture.
 - **Not better:** target binding, signed cursors, disk spill of big answers, change history in SQLite, atomic batches,
   ToolBaker, toasts, older AutoCAD years, text translation, plain-AutoCAD tools.
 
@@ -266,8 +266,8 @@ approves, test, commit, then delete the clone.
   when a sheet isn't full size; a call that ends after the server
   stopped waiting is kept with how it ended (completed, error, cancelled) and shown by civil3d_health as
   `finishedAfterCallerLeft`, which the "outcome unknown" advice points to.
-- **Not taken yet:** a check that a published PDF draws something (their PLOT_RENDER_RULE is a good base, worth
-  adapting with the MIT notice); the layout's own plot style checked before plotting.
+- **Taken since:** a check that a published PDF draws something (our own); a warning when a layout's plot style isn't on
+  this PC (`PdfPublisher.cs`, 2026-12-31).
 - **Not better:** file IPC with claim/cancel folders and a pending fence (our serialized TCP queue already never runs
   late work and never retries), stopping after any failed request, expected old values on every edit (our approvals
   bind parameters and drawing), journals on disk, the AI clicking dialog buttons, launching its own AutoCAD
@@ -344,8 +344,8 @@ approves, test, commit, then delete the clone.
   reads MinimumCover / MaximumCover (`minimumCover`, `maximumCover`; `coverDepth` is the least). New
   `build_pressure_network`: a network and all its pipes in one call, every row checked first, one transaction (theirs
   commits partial results).
-- **Not taken yet:** a view frame and match line read with station ranges and gaps; joining pipes at shared points
-  in the builder.
+- **Taken since:** a view frame read with station ranges and gaps (`view_frames_list`); joining pipes at shared points in
+  the builder.
 - **Not better:** their pressure code (our older base, before our fixes), partial commits with an error file, sheet
   sets by reflection, the settings writer, an environment switch that turns approvals off, the OCR tools.
 
@@ -357,8 +357,8 @@ approves, test, commit, then delete the clone.
 - **Fixed in ours:** `deviation_check` compares two surfaces on a grid over where both are (`gridSpacing`, `inset`,
   `boundary`; points off either surface are left out and counted; DeviationMath.Grid, harness-tested); new
   civil3d_profile `compare`: an as-built profile against the design, station by station, with the same statistics.
-- **Not taken yet:** structural-layer quantities from the corridor's own shapes by average end area; check shots read
-  from a file; several tolerances and the 95th percentile in deviation answers.
+- **Taken since:** structural-layer quantities from the corridor's own shapes (`shape_quantities`), the 95th percentile;
+  2026-12-31: check shots read from a file and several tolerances at once in `deviation_check`.
 - **Not better:** COM from outside the process, retrying a whole tool (writes included) after a busy error, a confirm
   flag instead of approvals, launching Civil 3D, CSV written to any path.
 ### ADN-DevTech/acad-api-skill - done 2026-12-10
@@ -370,8 +370,10 @@ approves, test, commit, then delete the clone.
 - **Fixed in ours:** data shortcut references gave an empty source drawing and every object "not published" (property
   names 2027 doesn't have); the source now comes from `GetReferenceInfo().SourceDrawing`, published from the
   project's list; the surface list's `sourcePath` likewise.
-- **Not taken yet:** a developer script checking the plugin's late-bound property names against the 2027 DLLs;
-  compiling the plugin in CI from Autodesk's NuGet packages; drafted general API lessons for the skills library.
+- **Taken since:** a developer script checking the plugin's late-bound property names against the 2027 DLLs
+  (`npm run check:late-bound`); compiling the plugin in CI from Autodesk's NuGet packages (`Civil3DFromNuGet`,
+  2026-12-31; it found three calls that plain 2027 without updates doesn't have). **Not taken yet:** drafted general API
+  lessons for the skills library (the user approves each lesson).
 
 ### Ligorote72/civil3d-mcp - done 2026-12-10
 
@@ -379,8 +381,7 @@ approves, test, commit, then delete the clone.
   (2026-12-03). Nothing was copied. Python server, 64 tools, over unauthenticated HTTP to a thin plugin; writes
   outside command context, no undo grouping or approvals; a LiDAR DEM / contour / control-point check.
 - **Fixed in ours:** `extract_contours` drew every major contour twice and counted both.
-- **Not taken yet:** the slope at a point with `get_elevation`; a 95 % accuracy figure (1.96 x RMSE) in
-  `deviation_check`.
+- **Taken since:** the slope at a point; a 95 % accuracy figure (1.96 x RMSE) in `deviation_check`.
 - **Not better:** one build per Civil 3D version, its HTTP listener starting by itself, writes without approvals.
 
 ### hellojessieluo-svg/civil3dfactory - done 2026-12-10
@@ -389,8 +390,8 @@ approves, test, commit, then delete the clone.
   (2026-11-14). Nothing was copied. Not an MCP server: task JSON run through a C# engine in accoreconsole, about 200
   corridor, sample line, QTO, view and style operations, and exe tools for title blocks and batch plotting.
 - **Fixed in ours:** yes/no parameters of stock subassemblies (`ParamsBool`) were never listed or set.
-- **Not taken yet:** Compute Materials (a QTO material list from criteria, per-station volumes); checks for a
-  corridor that is built but empty; which sources a sample line group samples.
+- **Taken since:** Compute Materials (`compute_materials`); a check for a corridor that is built but empty; which sources
+  a sample line group samples (`includeSources`, 2026-12-31).
 - **Not better:** the headless accoreconsole runtime, its plotting.
 
 ### datatodecisions2026/civil3d-mcp - done 2026-12-10 (no license: ideas only)
@@ -398,8 +399,8 @@ approves, test, commit, then delete the clone.
 - <https://github.com/datatodecisions2026/civil3d-mcp>, no license, so ideas only. Reviewed at commit 71bc7b9
   (2026-11-05). A Node server over HTTP with a token to a .NET 10 plugin that reloads its tools DLL; 15 tools, almost
   all reads; a web viewer for cut/fill and mass curves.
-- **Not taken yet:** a read-only corridor design section at a station from the corridor's assembly; earthwork
-  against a corridor code with no corridor surface; a volume clipped to a station range.
+- **Taken since:** a read-only corridor design section at a station (`section_at`); 2026-12-31: earthwork against a
+  corridor code with no corridor surface (`earthwork_by_code`), a volume clipped to a station range (`StationStrip.cs`).
 - **Not better:** its threading, hot reload, the plan view as raw vertices, the web pages, a COGO point made without
   asking.
 
@@ -411,9 +412,9 @@ approves, test, commit, then delete the clone.
   beka-tchigladze/Civil3D-AI-CoPilot (no license; a proof of concept whose "clear model" erases every alignment and
   corridor), hebackus/c3d-api-plugin (no license; Civil 3D API reference skills for plugin writers). None is better
   than ours for driving a live drawing; nothing was copied.
-- **Not taken yet:** `volume_by_region` from Civil 3D's own bounded volumes (a temporary volume surface) instead of
-  sampled cells; child label styles found by name (to be checked live). Civil 3D 2027 also installs Autodesk's own
-  "AutoCAD MCP Server" bundle, which our docs don't mention.
+- **Taken since:** `volume_by_region` from Civil 3D's own bounded volumes (a temporary volume surface) instead of sampled
+  cells; child label styles found by name. Civil 3D 2027 also installs Autodesk's own "AutoCAD MCP Server" bundle: plain
+  AutoCAD, not Civil 3D objects; the README says how the two sit side by side.
 ### Andy-rba30/civil3d-mcp - done 2026-12-10 (no license: ideas only)
 
 - <https://github.com/Andy-rba30/civil3d-mcp>, no license (no LICENSE file), so ideas only, written fresh. Reviewed at
@@ -488,10 +489,9 @@ approves, test, commit, then delete the clone.
   ribbon. About 20 tools: reads, dry runs, and fixed drafting step types (no raw commands, no LISP). Every write waits for
   a Windows message box in AutoCAD (No is the default) that the AI can't answer; `preview_and_approve` draws the
   change, shows erased objects in red, zooms to it and asks Keep or Undo.
-- **Not taken yet:** a user-chosen "ask me on screen before each change" setting: a window in Civil 3D (like
-  PointCreationGate) for every AI write, or a Keep / Undo window after it, since our approval token is requested by
-  the AI itself; a privacy switch on the ribbon (no view pictures, text values hidden in answers); allowing the AI per
-  drawing (MCPALLOW binds one saved drawing by path and FINGERGUID, single use).
+- **Taken 2026-12-31,** as the ribbon's AI Limits: "Ask me first", a window in Civil 3D before every AI write
+  (`ChangeConsent.cs`), since our approval token is requested by the AI itself; "Hide text and pictures"
+  (`HiddenText.cs`); "Only this drawing". **Not taken:** a Keep / Undo window after each change (asking before does it).
 - **Not better:** COM from outside the process, session expiry and idle timeout, flag files as switches, a backup
   copy before every write (ours is `backup: true` on request), checking layer and extents of each object again before
   applying (our approval fingerprint counts the user's edits), its drafting step types.
@@ -524,7 +524,8 @@ approves, test, commit, then delete the clone.
   AutoCAD 2021-2026). Code may be reused with that copyright line and the MIT notice; nothing was copied. C# MCP
   server over a named pipe (current-user ACL plus a shared token) to a plugin; 125 typed tools for issue sets
   (inspect, fix, preflight, publish, verify), about 19 shown by default.
-- **Not taken yet:** checking an undo after it ran (Forge.Shared/UndoVerifier.cs: the AI's step records the handles it
+- **Checking an undo after it ran** and PROXYNOTICE are taken since; MCP elicitation isn't (the ribbon's "Ask me first"
+  asks in Civil 3D, whatever the chat app supports). What they had: checking an undo after it ran (Forge.Shared/UndoVerifier.cs: the AI's step records the handles it
   added, erased and changed and the system variables it touched; after U the added ones must be gone, the erased ones
   back and the variables as before, else MREDO and the step is marked dirty; ours queues UNDO and answers before it
   runs); MCP elicitation for a confirmation the user answers in the chat app (ForgeToolRunner.cs,
@@ -600,8 +601,9 @@ HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). S
 - **N12** Import an assembly or .pkt; per-station corridor overrides; LandXML of surfaces and pipes. medmonie, new-acad.
 
 N6 to N12 were built 2026-12-31 on the user's go-ahead (`PipeInvertCommands.cs`, `CorridorTransitionCommands.cs`,
-`TextCommands.cs`, `SurfaceBuildCommands.cs`, `CorridorFieldCommands.cs`, `AssemblyCreationCommands.cs`), except section
-sheet helpers and per-station corridor overrides; LandXML already wrote surfaces and gravity pipe networks.
+`TextCommands.cs`, `SurfaceBuildCommands.cs`, `CorridorFieldCommands.cs`, `AssemblyCreationCommands.cs`); section sheets
+(`SectionSheetCommands.cs`) and per-station corridor overrides (`CorridorOverrideCommands.cs`) followed the same day.
+LandXML already wrote surfaces and gravity pipe networks.
 
 **Not better, or not carried over:** holding garbage collection after every write (nezolder; F6 is the likelier cause),
 corridor targets surviving an undo (ours were put back on 2027), thanhvan's dry run and unit guards, COGO points made

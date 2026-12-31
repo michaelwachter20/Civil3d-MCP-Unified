@@ -1483,7 +1483,12 @@ public static class QcCommands
     var dryRun = PluginRuntime.GetOptionalBool(parameters, "dryRun") ?? false;
     var applyToAllLayers = PluginRuntime.GetOptionalBool(parameters, "applyToAllLayers") ?? false;
 
-    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    // A dry run is a read: it needs no edit permission and asks nobody.
+    return dryRun
+      ? CivilExecution.ReadAsync<object?>((_, _, database, transaction) => Fix(database, transaction))
+      : CivilExecution.WriteAsync<object?>((_, _, database, transaction) => Fix(database, transaction));
+
+    object? Fix(Database database, Transaction transaction)
     {
       try
       {
@@ -1587,7 +1592,7 @@ public static class QcCommands
           }
         }
 
-        if (dryRun || changes.All(change => change.ContainsKey("renameSkipped") && change.Count == 3)) CivilExecution.MarkRunKeptNothing();
+        if (changes.All(change => change.ContainsKey("renameSkipped") && change.Count == 3)) CivilExecution.MarkRunKeptNothing();
         return new Dictionary<string, object?>
         {
           ["layerPrefix"] = layerPrefix,
@@ -1605,7 +1610,7 @@ public static class QcCommands
       {
         throw new JsonRpcDispatchException("CIVIL3D.QC_ERROR", $"Error fixing drawing standards: {ex.Message}");
       }
-    });
+    }
   }
 
   // -------------------------------------------------------------------------

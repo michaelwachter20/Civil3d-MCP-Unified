@@ -4,7 +4,8 @@
 // PluginEntry calls Refresh after every change so the button and the light match PluginRuntime.GetStatus().
 // A second panel holds the optional connection password (SessionPassword): a text box (type, Enter: it is set and the
 // box empties), "Password: ****" with Show/Hide, and Clear. A third, AI Permissions (AiPermissions), sets what the
-// AI may do: Read only / Edit / Edit + C# (radio-style), and Pause AI. Every row is centred in its panel by an empty
+// AI may do: Read only / Edit / Edit + C# (radio-style), and Pause AI. A fourth, AI Limits, has Ask me first, Only this
+// drawing and Hide text and pictures. Every row is centred in its panel by an empty
 // label in front (the ribbon has no alignment setting); About opens AboutWindow (version, credits, MIT license).
 // The ribbon is optional: if it can't be built the commands still work, and a warning goes to PluginLog.
 // No drawing access; runs on the main (UI) thread only.
@@ -21,7 +22,7 @@ namespace Civil3DMcpPlugin;
 ///   [AI Connection: ON/OFF]   toggle that turns the connection on/off for this session
 ///   (green/red dot) Session n - port p / Off   status line, readable at a glance
 ///   [Details] [About]         queue/activity details on the command line; the About window (version, credits, MIT)
-/// then the Password and AI Permissions panels. The connection is off until the user turns it on.
+/// then the Password, AI Permissions and AI Limits panels. The connection is off until the user turns it on.
 /// </summary>
 internal static class McpRibbon
 {
@@ -41,6 +42,9 @@ internal static class McpRibbon
   private static RibbonToggleButton? _fullButton;
   private static RibbonToggleButton? _pauseButton;
   private static RibbonLabel? _permissionLabel;
+  private static RibbonToggleButton? _askFirstButton;
+  private static RibbonToggleButton? _onlyDrawingButton;
+  private static RibbonToggleButton? _hideTextButton;
   private static bool _passwordShown;
   private static bool _subscribed;
 
@@ -123,6 +127,15 @@ internal static class McpRibbon
       _permissionLabel.Image = paused || level == AiPermissionLevel.ReadOnly ? OffDot.Value : OnDot.Value;
     }
 
+    if (_askFirstButton != null && _onlyDrawingButton != null && _hideTextButton != null)
+    {
+      var only = AiPermissions.OnlyDrawing;
+      _askFirstButton.IsChecked = AiPermissions.AskFirst;
+      _hideTextButton.IsChecked = AiPermissions.HideText;
+      _onlyDrawingButton.IsChecked = only != null;
+      _onlyDrawingButton.Text = only == null ? "Only this drawing" : "Only: " + (only.Length > 24 ? only[..23] + "\u2026" : only);
+    }
+
     // The texts above may have changed length, so the rows are centred again.
     Center();
   }
@@ -202,6 +215,20 @@ internal static class McpRibbon
     PluginEntry.Say(AiPermissions.SetPaused(!AiPermissions.Paused));
     Refresh();
   }
+
+  private static RibbonToggleButton LimitButton(string text, string tip, Func<string> click) => new()
+  {
+    Text = text,
+    ShowText = true,
+    ShowImage = false,
+    Size = RibbonItemSize.Standard,
+    ToolTip = tip,
+    CommandHandler = new ActionCommand(() =>
+    {
+      PluginEntry.Say(click());
+      Refresh();
+    }),
+  };
 
   private static RibbonToggleButton LevelButton(string text, string tip, AiPermissionLevel level) => new()
   {
@@ -348,10 +375,28 @@ internal static class McpRibbon
       AddRow(permissionSource, permissionRows, _pauseButton);
       Panels.Add(permissionRows);
 
+      // Limits panel: [Ask me first] / [Only this drawing] / [Hide text and pictures]
+      var limitSource = new RibbonPanelSource { Title = "AI Limits" };
+      _askFirstButton = LimitButton("Ask me first",
+        "Before each change the AI makes, Civil 3D shows you what it is and waits for your Allow. No answer in 50 seconds means no. Reading and zooming don't ask.",
+        () => AiPermissions.SetAskFirst(!AiPermissions.AskFirst));
+      _onlyDrawingButton = LimitButton("Only this drawing",
+        "Let the AI change only the drawing that is in front now. It can still read other drawings. Lasts until you click it again or close Civil 3D.",
+        AiPermissions.ToggleOnlyDrawing);
+      _hideTextButton = LimitButton("Hide text and pictures",
+        "Keep the words in your drawings (text, title blocks, label text) and pictures of them from the AI. C# and AutoCAD commands are off meanwhile, as they could read anything. Names, layers, numbers and point codes still show.",
+        () => AiPermissions.SetHideText(!AiPermissions.HideText));
+      var limitRows = new List<(RibbonLabel Spacer, RibbonItem[] Items)>();
+      AddRow(limitSource, limitRows, _askFirstButton);
+      AddRow(limitSource, limitRows, _onlyDrawingButton);
+      AddRow(limitSource, limitRows, _hideTextButton);
+      Panels.Add(limitRows);
+
       var tab = new RibbonTab { Title = "Civil 3D MCP", Id = TabId };
       tab.Panels.Add(new RibbonPanel { Source = source });
       tab.Panels.Add(new RibbonPanel { Source = passwordSource });
       tab.Panels.Add(new RibbonPanel { Source = permissionSource });
+      tab.Panels.Add(new RibbonPanel { Source = limitSource });
       ribbon.Tabs.Add(tab);
       Refresh();
     }

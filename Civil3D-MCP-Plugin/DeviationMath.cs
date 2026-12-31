@@ -68,6 +68,15 @@ internal static class DeviationMath
       rmse is { } r ? 1.96 * r : null, Percentile95(deviations));
   }
 
+  /// <summary>How many paired samples pass one tolerance (|deviation| &lt;= it), how many fail, and the share that
+  /// passes in percent (null with no paired sample).</summary>
+  public static (double Tolerance, int Passed, int Failed, double? PercentPassed) Counts(IReadOnlyList<DeviationSample> samples, double tolerance)
+  {
+    var paired = samples.Where(sample => sample.Deviation.HasValue).ToList();
+    var passed = paired.Count(sample => Math.Abs(sample.Deviation!.Value) <= tolerance);
+    return (tolerance, passed, paired.Count - passed, paired.Count == 0 ? null : Math.Round(100.0 * passed / paired.Count, 1));
+  }
+
   /// <summary>
   /// The 95th percentile of |deviation|, nearest rank (the ceil(0.95 n)-th smallest): 95 % of the paired samples are
   /// within it, without assuming the errors are normal. Null with no samples. Its partner in the summary,

@@ -113,6 +113,8 @@ const CorridorVolumesResponseSchema = z.object({
   cutVolume: z.number(),
   fillVolume: z.number(),
   netVolume: z.number(),
+  /** The strip that was counted, when a station range was given. */
+  stationRange: z.record(z.string(), z.unknown()).nullish(),
   cutArea: z.number().nullable().optional(),
   fillArea: z.number().nullable().optional(),
   units: z.object({
@@ -228,6 +230,31 @@ const CorridorComputeVolumesArgsSchema = z.object({
   name: z.string(),
   corridorSurface: z.string(),
   referenceSurface: z.string(),
+  alignmentName: z.string().min(1).optional(),
+  startStation: z.number().finite().optional(),
+  endStation: z.number().finite().optional(),
+  leftWidth: z.number().nonnegative().optional(),
+  rightWidth: z.number().nonnegative().optional(),
+}).refine((value) => (value.leftWidth !== undefined && value.rightWidth !== undefined)
+  || [value.alignmentName, value.startStation, value.endStation, value.leftWidth, value.rightWidth].every((item) => item === undefined), {
+  message: "A station range needs leftWidth and rightWidth.", path: ["leftWidth"],
+});
+
+/**
+ * Cut and fill between the ground and the corridor's links of one code (Datum, Top...), with no corridor surface:
+ * average end area between the sections the corridor was built at.
+ */
+const CorridorEarthworkByCodeArgsSchema = z.object({
+  action: z.literal("earthwork_by_code"),
+  name: z.string(),
+  linkCode: z.string().min(1),
+  groundSurface: z.string().min(1),
+  baselineName: z.string().optional(),
+  startStation: z.number().finite().optional(),
+  endStation: z.number().finite().optional(),
+  cutFactor: z.number().positive().optional(),
+  fillFactor: z.number().positive().optional(),
+  includeStations: z.boolean().optional(),
 });
 
 const CorridorSummaryArgsSchema = z.object({
@@ -385,6 +412,31 @@ const CorridorTransitionsSetArgsSchema = z.object({
   allowMissingSubassemblyFiles,
 });
 
+const CorridorOverridesGetArgsSchema = z.object({
+  action: z.literal("overrides_get"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+  station: z.number().finite().optional(),
+});
+
+/** One subassembly parameter at one station: a value, or `clear` to put the design value back. */
+const CorridorOverrideSchema = z.object({
+  station: z.number().finite(),
+  subassembly: z.string().min(1),
+  parameter: z.string().min(1),
+  value: z.union([z.number(), z.boolean(), z.string()]).optional(),
+  clear: z.boolean().optional(),
+  comment: z.string().max(250).optional(),
+}).refine((value) => (value.value !== undefined) !== (value.clear === true), { message: "Give value, or clear=true (not both)." });
+const CorridorOverridesSetArgsSchema = z.object({
+  action: z.literal("overrides_set"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+  overrides: z.array(CorridorOverrideSchema).min(1).max(200).optional(),
+  clearStations: z.array(z.number().finite()).min(1).max(200).optional(),
+  allowMissingSubassemblyFiles,
+}).refine((value) => value.overrides !== undefined || value.clearStations !== undefined, { message: "Give overrides or clearStations." });
+
 /** Design points of chosen codes by station, for the field; reads only, except the CSV it can write. */
 const CorridorStakeoutArgsSchema = z.object({
   action: z.literal("stakeout_list"),
@@ -444,6 +496,9 @@ const canonicalCorridorInputShape = {
     "transitions_set",
     "stakeout_list",
     "edge_check",
+    "earthwork_by_code",
+    "overrides_get",
+    "overrides_set",
   ]),
   name: z.string().optional(),
   corridorSurface: z.string().optional(),
@@ -467,7 +522,7 @@ const canonicalCorridorInputShape = {
   linkCodes: z.array(z.string()).optional().describe("surface_add: link codes the surface is made from (Top for finished grade, Datum for subgrade)"),
   asBreaklines: z.boolean().optional().describe("surface_add: add the links as breaklines (default true)"),
   overhangCorrection: z.enum(["none", "top_links", "bottom_links"]).optional().describe("surface_add: overhang correction (default none)"),
-  station: z.number().optional().describe("section_at: the station (the nearest processed station is used, unless exactStation)"),
+  station: z.number().optional().describe("section_at: the station (the nearest processed station is used, unless exactStation); overrides_get: list this section's parameters too"),
   exactStation: z.boolean().optional().describe("section_at: work out the section at this very station in a trial rebuild that is rolled back; takes as long as a rebuild, changes nothing"),
   baselineName: z.string().optional().describe("section_at: the baseline (default: the first whose range holds the station); shape_quantities: only this baseline"),
   shapeCodes: z.array(z.string()).optional().describe("shape_quantities: only these shape codes (default all)"),
@@ -479,6 +534,15 @@ const canonicalCorridorInputShape = {
   setName: z.string().optional().describe("transitions_set: the set's name; one of the same name is replaced. Needed when the subassembly already has a set"),
   transitions: z.array(CorridorTransitionSchema).optional().describe("transitions_set: {parameter, startStation, endStation, startValue, endValue, type?}, values in the unit transitions_get shows"),
   remove: z.array(z.string()).optional().describe("transitions_set: names of sets to take out"),
+  linkCode: z.string().optional().describe("earthwork_by_code: the corridor link code used as the design (Datum for subgrade, Top for finished grade)"),
+  groundSurface: z.string().optional().describe("earthwork_by_code: the existing ground surface"),
+  cutFactor: z.number().positive().optional().describe("earthwork_by_code: factor on cut in the mass ordinate (default 1)"),
+  fillFactor: z.number().positive().optional().describe("earthwork_by_code: factor on fill in the mass ordinate (default 1)"),
+  includeStations: z.boolean().optional().describe("earthwork_by_code: return the per-station table (default true)"),
+  leftWidth: z.number().nonnegative().optional().describe("compute_volumes: with rightWidth, count only this strip along the alignment (startStation, endStation optional)"),
+  rightWidth: z.number().nonnegative().optional().describe("compute_volumes: the strip's width right of the alignment"),
+  overrides: z.array(CorridorOverrideSchema).optional().describe("overrides_set: {station, subassembly, parameter, value or clear, comment?}; overrides_get with a station lists the names and values"),
+  clearStations: z.array(z.number()).optional().describe("overrides_set: take away every override at these stations"),
   codes: z.array(z.string()).optional().describe("stakeout_list: point codes to list, * and ? allowed (section_at shows a corridor's codes)"),
   interval: z.number().positive().optional().describe("stakeout_list: only stations that are a multiple of this"),
   startNumber: z.number().int().positive().optional().describe("stakeout_list: the first point number in the list and file (default 1)"),
@@ -654,6 +718,33 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
           name: args.name,
           corridorSurface: args.corridorSurface,
           referenceSurface: args.referenceSurface,
+          alignmentName: args.alignmentName,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          leftWidth: args.leftWidth,
+          rightWidth: args.rightWidth,
+        }),
+      ),
+    },
+    earthwork_by_code: {
+      action: "earthwork_by_code",
+      inputSchema: CorridorEarthworkByCodeArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getCorridorEarthwork"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorEarthwork", {
+          corridorName: args.name,
+          linkCode: args.linkCode,
+          groundSurface: args.groundSurface,
+          baselineName: args.baselineName,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          cutFactor: args.cutFactor,
+          fillFactor: args.fillFactor,
+          includeStations: args.includeStations ?? true,
         }),
       ),
     },
@@ -851,6 +942,40 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    overrides_get: {
+      action: "overrides_get",
+      inputSchema: CorridorOverridesGetArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getCorridorOverrides"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorOverrides", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+          station: args.station,
+        }),
+      ),
+    },
+    overrides_set: {
+      action: "overrides_set",
+      inputSchema: CorridorOverridesSetArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setCorridorOverrides"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("setCorridorOverrides", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+          overrides: args.overrides,
+          clearStations: args.clearStations,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
+        }),
+      ),
+    },
     // Reads the drawing only. With outputPath it writes a file, so that call needs approval.
     stakeout_list: {
       action: "stakeout_list",
@@ -948,7 +1073,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed, or with exactStation=true at that very station (a trial rebuild, nothing kept). shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group. regions_add adds a table of regions with one rebuild (all or nothing). transitions_get lists the subassembly parameters that can change by station and the transitions there are; transitions_set makes one (a lane widening from station to station). stakeout_list gives northing, easting and elevation of the design points of chosen codes by station, and can write them as a CSV; it makes no points. edge_check compares survey shots (a point group, only read, or typed in) with a design line: how far off sideways and in height.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed, or with exactStation=true at that very station (a trial rebuild, nothing kept). shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group. regions_add adds a table of regions with one rebuild (all or nothing). transitions_get lists the subassembly parameters that can change by station and the transitions there are; transitions_set makes one (a lane widening from station to station). overrides_set changes a subassembly parameter at single stations (a driveway cut, one odd section) and overrides_get lists such changes; they don't follow the design, so prefer a transition for a length of road. earthwork_by_code is cut and fill between the ground and the corridor's own links of a code (Datum...) by average end area, with no corridor surface. compute_volumes takes leftWidth and rightWidth (and stations) to count only a strip along the alignment. stakeout_list gives northing, easting and elevation of the design points of chosen codes by station, and can write them as a CSV; it makes no points. edge_check compares survey shots (a point group, only read, or typed in) with a design line: how far off sideways and in height.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
@@ -972,6 +1097,9 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "transitions_set",
         "stakeout_list",
         "edge_check",
+        "earthwork_by_code",
+        "overrides_get",
+        "overrides_set",
       ],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),

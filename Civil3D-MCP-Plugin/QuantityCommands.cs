@@ -154,10 +154,13 @@ public static class QuantityCommands
   /// <summary>
   /// Exact cut, fill and net volume between <c>baseSurface</c> and <c>comparisonSurface</c> (both required), from a
   /// temporary TinVolumeSurface. With <c>region</c> ([{x, y}, ...], at least 3 corners, closed automatically) the
-  /// temporary surface gets that polygon as its outer boundary, so only the volume inside it is counted.
+  /// temporary surface gets that polygon as its outer boundary, so only the volume inside it is counted. Instead of
+  /// region, <c>alignmentName</c> with <c>leftWidth</c> and <c>rightWidth</c> and optional <c>startStation</c> /
+  /// <c>endStation</c> counts the strip along that alignment (<see cref="StationRegion"/>).
   /// <c>corridorName</c> is optional, echoed back and not used. Doesn't change the drawing (MeasureAsync: the
   /// temporary surface and its boundary are never committed). Returns the two names, <c>region</c> (the corner count
-  /// or null), <c>cutVolume</c>, <c>fillVolume</c>, <c>netVolume</c> (unadjusted), <c>net2dArea</c> (always null),
+  /// or null), <c>cutVolume</c>, <c>fillVolume</c>, <c>netVolume</c> (unadjusted), <c>adjusted</c> (the three with <c>cutFactor</c> and
+  /// <c>fillFactor</c>, Civil 3D's own factors of a volume surface, when either is given), <c>net2dArea</c> (always null),
   /// <c>units</c> and a <c>note</c>. Throws CIVIL3D.INVALID_INPUT for a missing name, a region that isn't at least
   /// three {x, y} numbers, or surfaces that are the same, empty or don't overlap, and CIVIL3D.OBJECT_NOT_FOUND for an
   /// unknown surface.
@@ -168,10 +171,18 @@ public static class QuantityCommands
     var comparisonSurfaceName = PluginRuntime.GetRequiredString(parameters, "comparisonSurface");
     var corridorName = PluginRuntime.GetOptionalString(parameters, "corridorName");
     var region = ParseRegion(PluginRuntime.GetParameter(parameters, "region") as JsonNode);
+    var strip = StationRange.Read(parameters, alignmentNeeded: true);
+    var cutFactor = PluginRuntime.GetOptionalDouble(parameters, "cutFactor");
+    var fillFactor = PluginRuntime.GetOptionalDouble(parameters, "fillFactor");
+    if (cutFactor is <= 0 || fillFactor is <= 0) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "cutFactor and fillFactor must be greater than 0.");
+    var factored = cutFactor != null || fillFactor != null;
+    if (strip != null && region != null) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "Give region or a station range, not both.");
 
     return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {
-      var volumeProperties = MeasureVolume(civilDoc, transaction, baseSurfaceName, comparisonSurfaceName, region, "MCP_TMP_VOLUME");
+      Dictionary<string, object?>? stations = null;
+      if (strip != null) (region, stations) = StationRegion(CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, strip.AlignmentName!), strip);
+      var volumeProperties = MeasureVolume(civilDoc, transaction, baseSurfaceName, comparisonSurfaceName, region, "MCP_TMP_VOLUME", factored ? (cutFactor ?? 1, fillFactor ?? 1) : null);
 
       return new Dictionary<string, object?>
       {
@@ -179,13 +190,22 @@ public static class QuantityCommands
         ["comparisonSurface"] = comparisonSurfaceName,
         ["corridorName"] = corridorName,
         ["region"] = region?.Count,
+        ["stationRange"] = stations,
         ["cutVolume"] = volumeProperties.UnadjustedCutVolume,
         ["fillVolume"] = volumeProperties.UnadjustedFillVolume,
         ["netVolume"] = volumeProperties.UnadjustedNetVolume,
+        ["adjusted"] = !factored ? null : new Dictionary<string, object?>
+        {
+          ["cutFactor"] = cutFactor ?? 1,
+          ["fillFactor"] = fillFactor ?? 1,
+          ["cutVolume"] = volumeProperties.AdjustedCutVolume,
+          ["fillVolume"] = volumeProperties.AdjustedFillVolume,
+          ["netVolume"] = volumeProperties.AdjustedNetVolume,
+        },
         ["net2dArea"] = null,
         ["units"] = CivilObjectUtils.VolumeUnits(database),
         ["note"] = "Volumes are exact Civil 3D TinVolumeSurface results. The managed volume-properties API does not expose a net 2D area."
-          + (region == null ? "" : " Only the part inside the region polygon is counted.")
+          + (region == null ? "" : stations == null ? " Only the part inside the region polygon is counted." : " Only the strip between those stations and widths is counted.")
           + (string.IsNullOrWhiteSpace(corridorName) ? "" : " corridorName is not used: this is the volume between the two surfaces."),
       };
     });
@@ -198,24 +218,95 @@ public static class QuantityCommands
   /// "Fail to create a surface"); CIVIL3D.OBJECT_NOT_FOUND for an unknown surface.
   /// </summary>
   private static VolumeSurfaceProperties MeasureVolume(CivilDocument civilDoc, Transaction transaction,
-    string baseSurfaceName, string comparisonSurfaceName, List<(double X, double Y)>? region, string namePrefix)
+    string baseSurfaceName, string comparisonSurfaceName, List<(double X, double Y)>? region, string namePrefix, (double Cut, double Fill)? factors = null)
   {
     var baseSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, baseSurfaceName, OpenMode.ForRead);
     var compSurface = CivilObjectUtils.FindSurfaceByName(civilDoc, transaction, comparisonSurfaceName, OpenMode.ForRead);
     CivilObjectUtils.RequireDifferentSurfaces(baseSurface, compSurface);
     var volumeSurfaceId = TinVolumeSurface.Create($"{namePrefix}_{Guid.NewGuid():N}", baseSurface.ObjectId, compSurface.ObjectId);
     var volumeSurface = CivilObjectUtils.GetRequiredObject<TinVolumeSurface>(transaction, volumeSurfaceId,
-      region == null ? OpenMode.ForRead : OpenMode.ForWrite);
-    if (region != null)
+      region == null && factors == null ? OpenMode.ForRead : OpenMode.ForWrite);
+    if (factors is { } factor) (volumeSurface.CutFactor, volumeSurface.FillFactor) = factor;
+    if (region != null) Clip(volumeSurface, region);
+    return volumeSurface.GetVolumeProperties();
+  }
+
+  /// <summary>Gives a temporary volume surface <paramref name="region"/> as its outer boundary (non-destructive, so the
+  /// edge is cut exactly) and rebuilds it.</summary>
+  internal static void Clip(TinVolumeSurface volumeSurface, List<(double X, double Y)> region)
+  {
+    var corners = new Point2dCollection();
+    foreach (var (x, y) in region) corners.Add(new Point2d(x, y));
+    if (!corners[0].IsEqualTo(corners[corners.Count - 1])) corners.Add(corners[0]);
+    volumeSurface.BoundariesDefinition.AddBoundaries(corners, 0.1, Autodesk.Civil.SurfaceBoundaryType.Outer, true);
+    volumeSurface.Rebuild();
+  }
+
+  /// <summary>A station range a volume is clipped to: <c>startStation</c> / <c>endStation</c> (default the alignment's
+  /// ends) and the widths each side.</summary>
+  internal sealed record StationRange(string? AlignmentName, double? From, double? To, double Left, double Right)
+  {
+    /// <summary>The range in <paramref name="parameters"/>, or null when none of its arguments is given.
+    /// CIVIL3D.INVALID_INPUT for half a range or bad widths.</summary>
+    internal static StationRange? Read(JsonObject? parameters, bool alignmentNeeded)
     {
-      var corners = new Autodesk.AutoCAD.Geometry.Point2dCollection();
-      foreach (var (x, y) in region) corners.Add(new Autodesk.AutoCAD.Geometry.Point2d(x, y));
-      if (!corners[0].IsEqualTo(corners[corners.Count - 1])) corners.Add(corners[0]);
-      volumeSurface.BoundariesDefinition.AddBoundaries(corners, 0.1, Autodesk.Civil.SurfaceBoundaryType.Outer, true);
-      volumeSurface.Rebuild();
+      var alignment = PluginRuntime.GetOptionalString(parameters, "alignmentName");
+      var from = PluginRuntime.GetOptionalDouble(parameters, "startStation");
+      var to = PluginRuntime.GetOptionalDouble(parameters, "endStation");
+      var left = PluginRuntime.GetOptionalDouble(parameters, "leftWidth");
+      var right = PluginRuntime.GetOptionalDouble(parameters, "rightWidth");
+      if (alignment == null && from == null && to == null && left == null && right == null) return null;
+      if ((alignmentNeeded && alignment == null) || left is not >= 0 || right is not >= 0 || left + right <= 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"A station range needs {(alignmentNeeded ? "alignmentName, " : "")}leftWidth and rightWidth (0 or more, not both 0, in drawing units); startStation and endStation default to the alignment's ends.");
+      }
+
+      return new StationRange(alignment, from, to, left.Value, right.Value);
+    }
+  }
+
+  /// <summary>
+  /// The outline of the strip <paramref name="range"/> along <paramref name="alignment"/> (StationStrip.cs), and what was
+  /// used, for the answer. The edges follow curves to about a hundredth of a unit where 4,000 stations allow it.
+  /// CIVIL3D.INVALID_INPUT for stations off the alignment, one with station equations, or a strip that folds or crosses.
+  /// </summary>
+  internal static (List<(double X, double Y)> Outline, Dictionary<string, object?> Used) StationRegion(Alignment alignment, StationRange range)
+  {
+    static JsonRpcDispatchException Bad(string message) => new("CIVIL3D.INVALID_INPUT", message);
+    if (alignment.StationEquations.Count > 0)
+    {
+      throw Bad($"Alignment '{alignment.Name}' has station equations, so a station range on it would be ambiguous. Give region (a polygon) instead.");
     }
 
-    return volumeSurface.GetVolumeProperties();
+    var (from, to) = (range.From ?? alignment.StartingStation, range.To ?? alignment.EndingStation);
+    if (from < alignment.StartingStation - 1e-6 || to > alignment.EndingStation + 1e-6 || !(to > from))
+    {
+      throw Bad($"Stations {from:0.###} to {to:0.###} must run forward within alignment '{alignment.Name}' ({alignment.StartingStation:0.###} to {alignment.EndingStation:0.###}).");
+    }
+
+    // Even steps, plus the points where tangents and curves meet so a corner isn't cut.
+    var steps = Math.Clamp((int)Math.Ceiling(to - from), 1, 4000);
+    var stations = Enumerable.Range(0, steps + 1).Select(step => step == steps ? to : from + (to - from) * step / steps)
+      .Concat(alignment.GetStationSet(StationTypes.GeometryPoint).Select(item => item.RawStation).Where(item => item > from && item < to))
+      .Distinct().OrderBy(item => item).ToList();
+    (double X, double Y) At(double station, double offset)
+    {
+      double x = 0, y = 0;
+      alignment.PointLocation(station, offset, ref x, ref y);
+      return (x, y);
+    }
+
+    var (outline, problem) = StationStrip.Outline(stations.Select(station => new StripStation(station, At(station, 0), At(station, -range.Left), At(station, range.Right))).ToList(), 0.01);
+    if (outline == null) throw Bad($"No strip along '{alignment.Name}' from {from:0.###} to {to:0.###}, {range.Left:0.###} left and {range.Right:0.###} right: {problem}.");
+    return (outline, new Dictionary<string, object?>
+    {
+      ["alignmentName"] = alignment.Name,
+      ["startStation"] = from,
+      ["endStation"] = to,
+      ["leftWidth"] = range.Left,
+      ["rightWidth"] = range.Right,
+    });
   }
 
   /// <summary>The <c>region</c> polygon ([{x, y}, ...]) as corners, or null when not given. CIVIL3D.INVALID_INPUT for
@@ -1187,7 +1278,7 @@ public static class QuantityCommands
   /// from the alignment, elevation): negative left. TIN and grid surfaces give a point at every edge they cross; any
   /// other kind (a volume surface) is refused.
   /// </summary>
-  private static List<(double Offset, double Elevation)> SectionLine(CivilSurface surface, Point3d left, Point3d right, double leftWidth)
+  internal static List<(double Offset, double Elevation)> SectionLine(CivilSurface surface, Point3d left, Point3d right, double leftWidth)
   {
     var points = surface switch
     {

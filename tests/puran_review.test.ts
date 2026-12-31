@@ -51,8 +51,8 @@ describe("PDF publishing says which paper each page went on", () => {
   // Since 3.4.1 AutoCAD's PUBLISH puts each sheet on its own Page Setup's paper; the plugin no longer chooses one.
   it("returns each layout's own paper and plot scale per page", () => {
     const publisher = read("Civil3D-MCP-Plugin", "PdfPublisher.cs");
-    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text });');
-    expect(publisher).toContain("new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout));");
+    expect(publisher).toContain('pages.Add(new Dictionary<string, object?> { ["layout"] = sheet.Layout, ["paper"] = sheet.Paper, ["plotScale"] = sheet.Scale.Text, ["plotStyle"] = sheet.PlotStyle.Length > 0 ? sheet.PlotStyle : null });');
+    expect(publisher).toContain("new(drawing, layout.LayoutName, layout.CanonicalMediaName ?? string.Empty, (layout.PlotPaperSize.X, layout.PlotPaperSize.Y), ScaleOf(layout), layout.CurrentStyleSheet ?? string.Empty);");
     const commands = read("Civil3D-MCP-Plugin", "PlanProductionCommands.cs");
     expect(commands.match(/\["pages"\] = pdf\.Pages,/g)).toHaveLength(2);
     expect(commands.match(/\["warnings"\] = pdf\.Warnings\.Count > 0 \? pdf\.Warnings : null,/g)).toHaveLength(2);

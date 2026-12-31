@@ -118,7 +118,9 @@ public static class PointCreationGate
     {
       // The caller may have hung up while Civil 3D was busy: don't ask for nobody.
       cancellation.ThrowIfCancellationRequested();
-      return Task.FromResult(Ask(what, details, action));
+      var yes = Ask(what, details, action);
+      if (yes) ChangeConsent.Note();
+      return Task.FromResult(yes);
     });
     if (!allowed)
     {

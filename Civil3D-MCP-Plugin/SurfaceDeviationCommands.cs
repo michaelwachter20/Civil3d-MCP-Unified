@@ -21,7 +21,9 @@ public static class SurfaceDeviationCommands
   /// side is exactly one of <c>builtSurface</c> with <c>points</c> [{x, y}] or with <c>gridSpacing</c> (a grid over where
   /// both surfaces are, optional <c>inset</c> from their extents' edges and <c>boundary</c> [{x, y}]; grid points off
   /// either surface are left out and counted, not reported missing), <c>pointGroup</c> (each COGO point's own
-  /// elevation), or <c>points</c> [{x, y, z}] (survey shots typed in). A sample outside a surface, or one Civil 3D
+  /// elevation), <c>pointsFile</c> with <c>pointsFormat</c> (a survey text file, only read: no COGO point is made), or
+  /// <c>points</c> [{x, y, z}] (survey shots typed in). <c>tolerances</c> also counts pass and fail against each of
+  /// several limits (<c>byTolerance</c>). A sample outside a surface, or one Civil 3D
   /// can't read, is counted as missing with the reason, never as 0. Returns the counts, min / max / mean, mean absolute
   /// error, RMSE, standard deviation, whether every sample passed (null when some couldn't be paired) and the
   /// <c>worstCount</c> (default 20) largest deviations. Throws CIVIL3D.INVALID_INPUT for a bad combination or more than
@@ -33,6 +35,8 @@ public static class SurfaceDeviationCommands
     var builtName = PluginRuntime.GetOptionalString(parameters, "builtSurface");
     var groupName = PluginRuntime.GetOptionalString(parameters, "pointGroup");
     var points = PluginRuntime.GetParameter(parameters, "points") as JsonArray;
+    var pointsFile = PluginRuntime.GetOptionalString(parameters, "pointsFile");
+    var pointsFormat = PluginRuntime.GetOptionalString(parameters, "pointsFormat");
     var tolerance = PluginRuntime.GetRequiredDouble(parameters, "tolerance");
     var worstCount = PluginRuntime.GetOptionalInt(parameters, "worstCount") ?? 20;
     var gridSpacing = PluginRuntime.GetOptionalDouble(parameters, "gridSpacing");
@@ -54,14 +58,20 @@ public static class SurfaceDeviationCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "tolerance must be a distance of 0 or more, in drawing units.");
     }
 
-    // Exactly one: builtSurface (+ points), pointGroup (alone), or points (shots, alone).
-    var valid = (builtName != null && groupName == null)
-      || (groupName != null && builtName == null && points == null)
-      || (builtName == null && groupName == null && points != null);
+    if (pointsFile == null != (pointsFormat == null))
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "pointsFile and pointsFormat go together: the format (pnezd, penz, xyzd or xyz) says which column is the northing.");
+    }
+
+    // Exactly one: builtSurface (+ points), pointGroup, pointsFile or points (shots), each alone.
+    var valid = (builtName != null && groupName == null && pointsFile == null)
+      || (groupName != null && builtName == null && points == null && pointsFile == null)
+      || (pointsFile != null && builtName == null && groupName == null && points == null)
+      || (builtName == null && groupName == null && pointsFile == null && points != null);
     if (!valid)
     {
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
-        "Give the built side one way: builtSurface with points [{x, y}], or pointGroup, or points [{x, y, z}] (survey shots).");
+        "Give the built side one way: builtSurface with points [{x, y}], or pointGroup, or pointsFile with pointsFormat, or points [{x, y, z}] (survey shots).");
     }
 
     if (builtName != null && points == null && gridSpacing == null)
@@ -74,7 +84,12 @@ public static class SurfaceDeviationCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "designSurface and builtSurface must be two different surfaces.");
     }
 
-    var typed = points == null ? new List<(string Label, double X, double Y, double? Z)>() : ReadPoints(points, needZ: builtName == null);
+    var limits = (PluginRuntime.GetParameter(parameters, "tolerances") as JsonArray)?
+      .Select((node, index) => node is JsonValue value && value.TryGetValue<double>(out var limit) && double.IsFinite(limit) && limit >= 0
+        ? limit : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"tolerances[{index}] must be a distance of 0 or more, in drawing units."))
+      .Distinct().OrderBy(limit => limit).ToList();
+    var typed = pointsFile != null ? ReadPointsFile(pointsFile, pointsFormat!)
+      : points == null ? new List<(string Label, double X, double Y, double? Z)>() : ReadPoints(points, needZ: builtName == null);
 
     return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -165,7 +180,7 @@ public static class SurfaceDeviationCommands
       return new Dictionary<string, object?>
       {
         ["designSurface"] = design.Name,
-        ["built"] = built != null ? $"surface {built.Name}" : groupName != null ? $"point group {groupName}" : "points given",
+        ["built"] = built != null ? $"surface {built.Name}" : groupName != null ? $"point group {groupName}" : pointsFile != null ? $"file {Path.GetFileName(pointsFile)} ({pointsFormat})" : "points given",
         ["grid"] = grid,
         ["convention"] = "deviation = built minus design (positive = above design); a sample passes when |deviation| <= tolerance",
         ["tolerance"] = tolerance,
@@ -175,6 +190,13 @@ public static class SurfaceDeviationCommands
         ["passed"] = summary.Passed,
         ["failed"] = summary.Failed,
         ["allWithinTolerance"] = summary.AllWithinTolerance,
+        ["byTolerance"] = limits?.Select(limit => DeviationMath.Counts(samples, limit)).Select(count => new Dictionary<string, object?>
+        {
+          ["tolerance"] = count.Tolerance,
+          ["passed"] = count.Passed,
+          ["failed"] = count.Failed,
+          ["percentPassed"] = count.PercentPassed,
+        }).ToList(),
         ["minimum"] = summary.Minimum,
         ["maximum"] = summary.Maximum,
         ["mean"] = summary.Mean,
@@ -214,6 +236,28 @@ public static class SurfaceDeviationCommands
     {
       return (null, $"outside {surface.Name}");
     }
+  }
+
+  /// <summary>
+  /// The shots of a text file, read with PointText.Parse (dot decimals); one heading line without any digit is skipped.
+  /// The file must be inside the import folders (FileBoundary). CIVIL3D.INVALID_INPUT names a line that doesn't fit.
+  /// Ideas for a file and several tolerances: the 2026-12-10 review of an as-built research server.
+  /// </summary>
+  private static List<(string Label, double X, double Y, double? Z)> ReadPointsFile(string file, string format)
+  {
+    var path = FileBoundary.ResolveImportPath(file, ".txt", ".csv", ".pnt", ".xyz", ".nez", ".prn", ".asc", ".dat");
+    if (new FileInfo(path).Length > 20_000_000)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{Path.GetFileName(path)} is over 20 MB, far more than the {MaxSamples} shots this check takes.");
+    }
+
+    var text = File.ReadAllText(path);
+    var firstLine = text.TrimStart().Split('\n')[0];
+    if (firstLine.Length > 0 && !firstLine.Any(char.IsAsciiDigit)) text = text.TrimStart()[firstLine.Length..];
+    var shots = PointText.Parse(text, format).Take(MaxSamples + 1)
+      .Select((point, index) => (point.Number?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), point.X, point.Y, (double?)point.Z))
+      .ToList();
+    return shots.Count > 0 ? shots : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{Path.GetFileName(path)} has no points in it.");
   }
 
   /// <summary>The points [{x, y[, z], label?}] as samples; z is required for survey shots. CIVIL3D.INVALID_INPUT names a bad point.</summary>

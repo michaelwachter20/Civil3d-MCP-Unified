@@ -146,6 +146,9 @@ public static class CorridorCommands
       return null;
     });
 
+    // Asked here, not from the background, where a no would only show in the job.
+    await AiPermissions.RequireDrawingWriteAsync();
+
     // Create the job up front so the caller gets a jobId immediately — they
     // poll civil3d_job(status, jobId) until the background rebuild finishes.
     var requestId = PluginRuntime.GetCurrentRequestId();
@@ -283,7 +286,8 @@ public static class CorridorCommands
   /// Cut, fill and net volume between one of corridor <c>name</c>'s surfaces (<c>corridorSurface</c>, which must be
   /// built) and a drawing surface (<c>referenceSurface</c>), in the drawing's volume units, from a temporary TIN
   /// volume surface (see <see cref="ComputeVolumeBetweenSurfaces"/>), with a <c>warning</c> when the corridor is out of
-  /// date. CIVIL3D.OBJECT_NOT_FOUND for an unknown
+  /// date. <c>leftWidth</c> and <c>rightWidth</c>, with optional <c>startStation</c>, <c>endStation</c> and
+  /// <c>alignmentName</c> (default the corridor's own), count only that strip. CIVIL3D.OBJECT_NOT_FOUND for an unknown
   /// corridor surface, CIVIL3D.API_ERROR for one that isn't built.
   /// </summary>
   public static Task<object?> ComputeCorridorVolumesAsync(JsonObject? parameters)
@@ -291,6 +295,7 @@ public static class CorridorCommands
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var corridorSurfaceName = PluginRuntime.GetRequiredString(parameters, "corridorSurface");
     var referenceSurfaceName = PluginRuntime.GetRequiredString(parameters, "referenceSurface");
+    var range = QuantityCommands.StationRange.Read(parameters, alignmentNeeded: false);
 
     return CivilExecution.MeasureAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -300,7 +305,20 @@ public static class CorridorCommands
       // The reference (existing ground) is the base and the corridor the comparison, so cut is ground above the
       // corridor, as surface volumes and earthwork_summary report it. The two were the other way round, which swapped
       // cut and fill (seen live: 13,569 cut / 121,740 fill where the ground is mostly cut).
-      var volumes = ComputeVolumeBetweenSurfaces(database, transaction, referenceSurface, corridorSurface);
+      List<(double X, double Y)>? region = null;
+      Dictionary<string, object?>? used = null;
+      if (range != null)
+      {
+        var alignment = range.AlignmentName != null
+          ? CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, range.AlignmentName)
+          : corridor.Baselines.Cast<Baseline>().Select(baseline => baseline.AlignmentId).Where(id => !id.IsNull && !id.IsErased).Distinct().ToList() is [var only]
+            ? CivilObjectUtils.GetRequiredObject<Alignment>(transaction, only, OpenMode.ForRead)
+            : throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"Corridor '{corridor.Name}' doesn't follow exactly one alignment: give alignmentName for the station range.");
+        (region, used) = QuantityCommands.StationRegion(alignment, range);
+      }
+
+      var volumes = ComputeVolumeBetweenSurfaces(database, transaction, referenceSurface, corridorSurface, region);
+      volumes["stationRange"] = used;
       volumes["warning"] = corridor.IsOutOfDate
         ? $"Corridor '{corridor.Name}' is out of date, so these volumes are of the design as last built: rebuild it (civil3d_corridor action=rebuild) and measure again."
         : null;
@@ -413,13 +431,15 @@ public static class CorridorCommands
   /// <summary>
   /// Unadjusted cut, fill and net volume of <paramref name="comparisonSurface"/> against
   /// <paramref name="baseSurface"/>, from a TIN volume surface with a throwaway name. It is created inside
-  /// CivilExecution.MeasureAsync's transaction, which is never committed, so the drawing keeps nothing.
+  /// CivilExecution.MeasureAsync's transaction, which is never committed, so the drawing keeps nothing. With
+  /// <paramref name="region"/> only the volume inside that outline is counted.
   /// </summary>
   private static Dictionary<string, object?> ComputeVolumeBetweenSurfaces(
     Database database,
     Transaction transaction,
     Autodesk.Civil.DatabaseServices.Surface baseSurface,
-    Autodesk.Civil.DatabaseServices.Surface comparisonSurface)
+    Autodesk.Civil.DatabaseServices.Surface comparisonSurface,
+    List<(double X, double Y)>? region)
   {
     CivilObjectUtils.RequireDifferentSurfaces(baseSurface, comparisonSurface);
     var temporaryName = $"MCP_TMP_CORRIDOR_VOLUME_{Guid.NewGuid():N}";
@@ -434,7 +454,8 @@ public static class CorridorCommands
         $"Civil 3D couldn't measure against '{baseSurface.Name}' ({exception.Message}). If the corridor changed since it was last built, rebuild it first.");
     }
 
-    var volumeSurface = CivilObjectUtils.GetRequiredObject<TinVolumeSurface>(transaction, volumeSurfaceId, OpenMode.ForRead);
+    var volumeSurface = CivilObjectUtils.GetRequiredObject<TinVolumeSurface>(transaction, volumeSurfaceId, region == null ? OpenMode.ForRead : OpenMode.ForWrite);
+    if (region != null) QuantityCommands.Clip(volumeSurface, region);
     var properties = volumeSurface.GetVolumeProperties();
     return new Dictionary<string, object?>
     {

@@ -19,7 +19,9 @@ import { approvalPolicy, getActiveDrawingFingerprint, hasApprovalRisk, type Appr
 import { captureToolHandler } from "./toolHandlerRegistry.js";
 import { adviseOnFailure } from "./failureAdvice.js";
 import { fitAnswer } from "./largeAnswer.js";
-import { maybeStoreReportResource } from "./reportResourceStore.js";
+import { argumentNames, suggestArguments } from "./argumentHints.js";
+import { withHeartbeat } from "./progressHeartbeat.js";
+import { maybeStoreReportResource, noteDrawingChange } from "./reportResourceStore.js";
 import { idempotencyStore } from "./idempotencyStore.js";
 import { createLogger } from "../utils/logger.js";
 import { createRequestId, runAside, runWithRequestId } from "../utils/requestContext.js";
@@ -230,13 +232,15 @@ export function droppedByExposure(exposure: DomainToolExposure, rawArgs: unknown
     && !listed.has(key) && !(key in reached));
 }
 
-/** An object answer with `ignoredArguments` added when any were ignored; other answers are returned unchanged. */
-export function withIgnoredArguments(result: unknown, ignored: string[]): unknown {
+/** An object answer with `ignoredArguments` added when any were ignored, with the names they were probably meant to
+ * be; other answers are returned unchanged. */
+export function withIgnoredArguments(result: unknown, ignored: string[], didYouMean?: Record<string, string>): unknown {
   if (ignored.length === 0 || !isRecord(result)) return result;
   return {
     ...result,
     ignoredArguments: {
       names: ignored,
+      ...(didYouMean ? { didYouMean } : {}),
       note: "These arguments are not used by this action and had no effect; check the action's inputs (civil3d_tools describe) for the right names.",
     },
   };
@@ -264,6 +268,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const DRAWING_CHANGING_CAPABILITIES = new Set<ToolCapability>([
   "create", "edit", "delete", "manage", "generate", "export", "import",
 ]);
+
+/** The ones among them that change what is in the drawing, so an answer kept from before may be out of date. */
+const CONTENT_CHANGING_CAPABILITIES = new Set<ToolCapability>(["create", "edit", "delete", "generate", "import"]);
 
 /**
  * The call's arguments as the approval token is hashed: through the tool's own input shape, as
@@ -389,7 +396,23 @@ async function executeExposure(
     throw new Error(`Action '${actionName}' is not defined for domain '${definition.domain}'.`);
   }
 
-  const parsedArgs = asInvalidInput(() => actionDefinition.inputSchema.parse(resolved.args));
+  // What the action takes by the names this tool uses; an alias that renames its arguments goes by its own list.
+  const known = exposure.inputShape.action
+    ? argumentNames(actionDefinition.inputSchema)
+    : Object.keys(exposure.inputShape);
+  const suggest = (names: string[]) => suggestArguments(names, known, Object.keys(rawArgs));
+  let parsedArgs: JsonObject;
+  try {
+    parsedArgs = asInvalidInput(() => actionDefinition.inputSchema.parse(resolved.args));
+  } catch (error) {
+    // A required argument is often missing because it was sent under another name.
+    const meant = suggest(Object.keys(rawArgs).filter((name) => !RUNTIME_ARGUMENTS.has(name) && !known.includes(name)));
+    if (meant && error instanceof Error) {
+      error.message += Object.entries(meant)
+        .map(([sent, right]) => `; '${sent}' isn't an argument of '${actionName}': did you mean '${right}'?`).join("");
+    }
+    throw error;
+  }
   const ignoredArguments = [...new Set([
     ...ignoredArgumentNames(resolved.args, parsedArgs),
     ...droppedByExposure(exposure, rawArgs, parsedArgs),
@@ -418,9 +441,16 @@ async function executeExposure(
     let response: unknown;
     let validatedResponse: unknown;
     try {
-      response = await actionDefinition.execute(parsedArgs);
+      const run = () => actionDefinition.execute(parsedArgs);
+      response = progressExtra?._meta?.progressToken === undefined
+        ? await run()
+        : await withHeartbeat(run, (progress, message) => emitProgress(progressExtra, progress, 100, `${exposure.displayName}: ${message}`));
     } catch (error) {
       throw markExecuteFailure(error, actionDefinition);
+    } finally {
+      // Answers kept from before this may no longer be true (reportResourceStore.ts); a failed change can have begun.
+      if (actionDefinition.requiresActiveDrawing && actionDefinition.readOnlyWhen?.(parsedArgs) !== true
+        && actionDefinition.capabilities.some((capability) => CONTENT_CHANGING_CAPABILITIES.has(capability))) noteDrawingChange();
     }
     try {
       validatedResponse = keepVerification(response, actionDefinition.responseSchema
@@ -432,7 +462,7 @@ async function executeExposure(
     }
     // Pictures (civil3d_drawing view_image) travel as MCP image blocks, never inside the JSON text.
     const { result: imageless, images } = takeImages(validatedResponse);
-    const textResponse = withIgnoredArguments(imageless, ignoredArguments);
+    const textResponse = withIgnoredArguments(imageless, ignoredArguments, suggest(ignoredArguments));
     const serializedResponse = JSON.stringify(textResponse, null, 2);
     const reportResource = maybeStoreReportResource(actionName, serializedResponse);
     const answer = fitAnswer(textResponse, serializedResponse, reportResource?.uri);

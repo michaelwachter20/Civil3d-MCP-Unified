@@ -45,8 +45,10 @@ internal static class FileWriteGate
       // The caller may have hung up while Civil 3D was busy: don't ask for nobody.
       cancellation.ThrowIfCancellationRequested();
       var drawing = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?.Name;
-      return Task.FromResult(ConsentWindow.Ask($"Civil 3D MCP: write a file with {command}?", "The AI (Civil 3D MCP) wants to run a command that writes a file:",
-        what, (string.IsNullOrWhiteSpace(drawing) ? "" : $"From drawing: {Path.GetFileName(drawing)}\n\n") + details, TimeoutSeconds, "FileWriteGate"));
+      var yes = ConsentWindow.Ask($"Civil 3D MCP: write a file with {command}?", "The AI (Civil 3D MCP) wants to run a command that writes a file:",
+        what, (string.IsNullOrWhiteSpace(drawing) ? "" : $"From drawing: {Path.GetFileName(drawing)}\n\n") + details, TimeoutSeconds, "FileWriteGate");
+      if (yes) ChangeConsent.Note();
+      return Task.FromResult(yes);
     });
     if (!allowed)
     {

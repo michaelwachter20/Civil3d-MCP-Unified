@@ -26,7 +26,7 @@ public static class PlanSheetCommands
   private const double EndMargin = 0.05;
   /// <summary>The part of a plan window's height the road itself may take up.</summary>
   private const double RoadHeight = 0.7;
-  private const int MostSheets = 40;
+  internal const int MostSheets = 40;
 
   private enum WindowKind { Plan, Profile }
 
@@ -106,8 +106,7 @@ public static class PlanSheetCommands
         customScale = windows[0].Scale;
         if (windows.Any(window => Math.Abs(window.Scale - customScale) > customScale * 1e-6))
           throw Invalid($"The windows of layout '{template.Name}' have different scales. Give the scale to use.");
-        if (Metric(source.Insunits) is { } metricTemplate && Metric(database.Insunits) is { } metricDrawing && metricTemplate != metricDrawing)
-          throw Invalid($"The template is in {source.Insunits} and the drawing in {database.Insunits}, so the template's scale doesn't fit. Give the scale, or use a template in the drawing's units.");
+        RequireSameUnits(source, database);
       }
 
       // How much road a window holds, by the smallest window, so plan and profile show the same stations.
@@ -208,7 +207,7 @@ public static class PlanSheetCommands
     /// the sheet open (a viewport changed while its sheet isn't open gets its old view back later).</summary>
     public Dictionary<string, object?> Make(int index, List<string> names, List<SheetSpan> spans, int perSheet)
     {
-      var (layout, copies) = CopyLayout(names[index]);
+      var (layout, copies) = CopyLayout(transaction, source, reading, template.LayoutId, names[index]);
       var own = spans.Skip(index * perSheet).Take(perSheet).ToList();
       var views = template.Profiles.Take(own.Count).Select((window, at) => ProfileViewFor(names[index], own[at], window)).ToList();
       var said = own.Select(span => Said(alignment, span)).ToList();
@@ -224,7 +223,7 @@ public static class PlanSheetCommands
           // Every sheet starts at its left margin, the short last one too.
           var spare = Math.Max(0, (longest - aim.Width) / 2);
           var (x, y) = (aim.CenterX + spare * Math.Cos(aim.Direction), aim.CenterY + spare * Math.Sin(aim.Direction));
-          Look(viewport, x, y, aim.Twist);
+          Look(database, viewport, x, y, aim.Twist, customScale, means);
           var plan = new PlanView(viewport.CenterPoint.X, viewport.CenterPoint.Y, viewport.Width, viewport.Height, 0, 0, x, y, aim.Twist, customScale);
           planViews.Add(plan);
           said[at]["planViewport"] = viewport.Handle.ToString();
@@ -239,7 +238,7 @@ public static class PlanSheetCommands
         {
           var viewport = (Viewport)transaction.GetObject(copies[template.Profiles[at].Id], OpenMode.ForWrite);
           if (at >= own.Count) { Drop(viewport, names[index]); continue; }
-          Look(viewport, views[at].X, views[at].Y, 0);
+          Look(database, viewport, views[at].X, views[at].Y, 0, customScale, means);
           said[at]["profileViewport"] = viewport.Handle.ToString();
           said[at]["profileView"] = views[at].Name;
         }
@@ -251,35 +250,6 @@ public static class PlanSheetCommands
       return new Dictionary<string, object?> { ["layoutName"] = names[index], ["windows"] = said };
     }
 
-    private (Layout Layout, Dictionary<ObjectId, ObjectId> Copies) CopyLayout(string name)
-    {
-      var layout = (Layout)transaction.GetObject(LayoutManager.Current.CreateLayout(name), OpenMode.ForWrite);
-      var from = (Layout)reading.GetObject(template.LayoutId, OpenMode.ForRead);
-      layout.CopyFrom(from);
-      var paper = (BlockTableRecord)reading.GetObject(from.BlockTableRecordId, OpenMode.ForRead);
-      var ids = new ObjectIdCollection(paper.Cast<ObjectId>().Where(id => !id.IsErased).ToArray());
-      var map = new IdMapping();
-      source.WblockCloneObjects(ids, layout.BlockTableRecordId, map, DuplicateRecordCloning.Ignore, false);
-      var copies = new Dictionary<ObjectId, ObjectId>();
-      foreach (IdPair pair in map)
-      {
-        if (pair.IsCloned && pair.IsPrimary) copies[pair.Key] = pair.Value;
-      }
-
-      return (layout, copies);
-    }
-
-    private void Look(Viewport viewport, double x, double y, double twist)
-    {
-      viewport.Locked = false;
-      viewport.ViewTarget = new Point3d(x, y, 0);
-      viewport.ViewDirection = Vector3d.ZAxis;
-      viewport.ViewCenter = Point2d.Origin;
-      viewport.TwistAngle = twist;
-      viewport.CustomScale = customScale;
-      if (means != null) PlanProductionCommands.SetAnnotationScale(database, viewport, customScale, means);
-      viewport.Locked = true;
-    }
 
     private void Drop(Viewport viewport, string sheet)
     {
@@ -377,8 +347,56 @@ public static class PlanSheetCommands
     }
   }
 
-  /// <summary>The layout to copy: the named one, or the template's only one. Its first viewport is the sheet itself.</summary>
-  private static SheetTemplate ReadTemplate(Database source, Transaction reading, string? wanted)
+  /// <summary>A new layout like the template's, with copies of all that is on it; <c>Copies</c> gives each original's
+  /// copy.</summary>
+  internal static (Layout Layout, Dictionary<ObjectId, ObjectId> Copies) CopyLayout(Transaction transaction, Database source, Transaction reading, ObjectId layoutId, string name)
+  {
+    var layout = (Layout)transaction.GetObject(LayoutManager.Current.CreateLayout(name), OpenMode.ForWrite);
+    var from = (Layout)reading.GetObject(layoutId, OpenMode.ForRead);
+    layout.CopyFrom(from);
+    var paper = (BlockTableRecord)reading.GetObject(from.BlockTableRecordId, OpenMode.ForRead);
+    var ids = new ObjectIdCollection(paper.Cast<ObjectId>().Where(id => !id.IsErased).ToArray());
+    var map = new IdMapping();
+    source.WblockCloneObjects(ids, layout.BlockTableRecordId, map, DuplicateRecordCloning.Ignore, false);
+    var copies = new Dictionary<ObjectId, ObjectId>();
+    foreach (IdPair pair in map)
+    {
+      if (pair.IsCloned && pair.IsPrimary) copies[pair.Key] = pair.Value;
+    }
+
+    return (layout, copies);
+  }
+
+  /// <summary>Aims a viewport at a point of the model from above, turned and scaled, and locks it. Its layout must be the
+  /// current one. <paramref name="means"/> names the annotation scale to set; null leaves the template's.</summary>
+  internal static void Look(Database database, Viewport viewport, double x, double y, double twist, double customScale, string? means)
+  {
+    viewport.Locked = false;
+    viewport.ViewTarget = new Point3d(x, y, 0);
+    viewport.ViewDirection = Vector3d.ZAxis;
+    viewport.ViewCenter = Point2d.Origin;
+    viewport.TwistAngle = twist;
+    viewport.CustomScale = customScale;
+    if (means != null) PlanProductionCommands.SetAnnotationScale(database, viewport, customScale, means);
+    viewport.Locked = true;
+  }
+
+  /// <summary>CIVIL3D.INVALID_INPUT when the template is metric and the drawing isn't, or the other way round, so its own
+  /// scale can't be used.</summary>
+  internal static void RequireSameUnits(Database source, Database database)
+  {
+    if (Metric(source.Insunits) is { } metricTemplate && Metric(database.Insunits) is { } metricDrawing && metricTemplate != metricDrawing)
+      throw Invalid($"The template is in {source.Insunits} and the drawing in {database.Insunits}, so the template's scale doesn't fit. Give the scale, or use a template in the drawing's units.");
+  }
+
+  /// <summary>The Viewport Type numbers Civil 3D's templates put on a viewport: its kind (1 plan, 2 profile, 3 section),
+  /// then its place; none on an ordinary one.</summary>
+  internal static int[] WindowMarks(Viewport viewport) =>
+    viewport.GetXDataForApplication(ViewportTypeApp)?.AsArray().Where(value => value.TypeCode == (int)DxfCode.ExtendedDataInteger16)
+      .Select(value => Convert.ToInt32(value.Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray() ?? [];
+
+  /// <summary>The layout to copy: the named one, or the template's only one.</summary>
+  internal static Layout ChooseLayout(Database source, Transaction reading, string? wanted)
   {
     var layouts = new List<Layout>();
     foreach (DBDictionaryEntry entry in (DBDictionary)reading.GetObject(source.LayoutDictionaryId, OpenMode.ForRead))
@@ -388,19 +406,23 @@ public static class PlanSheetCommands
 
     layouts.Sort((one, two) => one.TabOrder.CompareTo(two.TabOrder));
     var names = string.Join(", ", layouts.Select(layout => $"'{layout.LayoutName}'"));
-    var chosen = string.IsNullOrWhiteSpace(wanted)
+    return string.IsNullOrWhiteSpace(wanted)
       ? layouts.Count == 1 ? layouts[0] : throw Invalid($"Which layout of the template should the sheets copy? Give templateLayout: {names}.")
       : layouts.FirstOrDefault(layout => string.Equals(layout.LayoutName, wanted.Trim(), StringComparison.OrdinalIgnoreCase))
         ?? throw Invalid($"The template has no layout '{wanted}'. It has {names}.");
+  }
 
+  /// <summary>The chosen layout and its windows. Its first viewport is the sheet itself.</summary>
+  private static SheetTemplate ReadTemplate(Database source, Transaction reading, string? wanted)
+  {
+    var chosen = ChooseLayout(source, reading, wanted);
     var viewports = chosen.GetViewports();
     var sheet = viewports is { Count: > 0 } ? viewports[0] : ObjectId.Null;
     var found = new List<(Window Window, bool Known)>();
     foreach (ObjectId id in (BlockTableRecord)reading.GetObject(chosen.BlockTableRecordId, OpenMode.ForRead))
     {
       if (id == sheet || reading.GetObject(id, OpenMode.ForRead) is not Viewport viewport || viewport.CustomScale <= 0) continue;
-      var marks = viewport.GetXDataForApplication(ViewportTypeApp)?.AsArray().Where(value => value.TypeCode == (int)DxfCode.ExtendedDataInteger16)
-        .Select(value => Convert.ToInt32(value.Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray() ?? [];
+      var marks = WindowMarks(viewport);
       var known = marks.Length > 0 && marks[0] is 1 or 2;
       found.Add((new Window(id, marks.Length > 0 && marks[0] == 2 ? WindowKind.Profile : WindowKind.Plan, marks.Length > 1 ? marks[1] : 0,
         viewport.CenterPoint.X, viewport.CenterPoint.Y, viewport.Width, viewport.Height, viewport.CustomScale), known));
@@ -462,7 +484,7 @@ public static class PlanSheetCommands
   };
 
   /// <summary>The name with the characters a layout name can't have turned into dashes.</summary>
-  private static string PlainName(string name) => string.Concat(name.Select(letter => "<>/\\\":;?*|,=`".Contains(letter) ? '-' : letter));
+  internal static string PlainName(string name) => string.Concat(name.Select(letter => "<>/\\\":;?*|,=`".Contains(letter) ? '-' : letter));
 
   private static JsonRpcDispatchException Invalid(string message) => new("CIVIL3D.INVALID_INPUT", message);
 }

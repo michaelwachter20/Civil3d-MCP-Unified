@@ -24,7 +24,8 @@ public static class StyleCommands
   // -------------------------------------------------------------------------
 
   /// <summary><c>listStyles</c>: reads <c>objectType</c> (required: surface, alignment, profile, corridor, pipe,
-  /// structure, point, section, assembly). Returns each style's name, handle and isDefault. Read-only.
+  /// structure, point, section, assembly). Returns each style's name, handle, isDefault and isUsed (Civil 3D's own
+  /// answer: whether anything in the drawing, settings included, uses it), and how many are unused. Read-only.
   /// CIVIL3D.INVALID_INPUT for "label" or an unknown type.</summary>
   public static Task<object?> ListStylesAsync(JsonObject? parameters)
   {
@@ -42,6 +43,7 @@ public static class StyleCommands
           ["name"] = CivilObjectUtils.GetName(obj),
           ["handle"] = obj is DBObject dbo ? CivilObjectUtils.GetHandle(dbo) : null,
           ["isDefault"] = CivilObjectUtils.GetBoolProperty(obj, "IsDefault") ?? false,
+          ["isUsed"] = obj is Autodesk.Civil.DatabaseServices.DBObject style ? style.IsUsed : null,
         })
         .ToList();
 
@@ -49,6 +51,7 @@ public static class StyleCommands
       {
         ["objectType"] = objectType,
         ["styles"] = styleItems,
+        ["unusedCount"] = styleItems.Count(style => style["isUsed"] is false),
       };
     });
   }

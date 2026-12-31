@@ -462,6 +462,7 @@ SectionMathChecks.Run();
 
 // Pipe inverts, find and replace, shots by code, design lines and balance points (AdditionsChecks.cs).
 AdditionsChecks.Run();
+ApprovedIdeasChecks.Run();
   ScriptCrashChecks.Run();
 
   Console.WriteLine("P1 disconnect cancellation, P2 filesystem/JSON-RPC, P4 bounded-job, UTF-8 request, point text, pipe arithmetic, station and point creation checks passed.");

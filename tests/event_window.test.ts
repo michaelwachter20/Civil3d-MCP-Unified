@@ -55,7 +55,7 @@ describe("Civil 3D's event window during an AI change", () => {
   });
 
   it("puts what was logged on the answer, also past a strict response schema", () => {
-    expect(plugin("PluginRuntime.cs")).toContain("SerializeResult(id, WithCivilWarnings(result))");
+    expect(plugin("PluginRuntime.cs")).toMatch(/result = WithCivilWarnings\(result\);[\s\S]{0,600}SerializeResult\(id, result\)/);
     const civil3dWarnings = { events: [{ type: "Warning", text: "Too tall" }], more: null, note: "..." };
     expect(keepVerification({ added: true, extra: 1, civil3dWarnings }, { added: true })).toEqual({ added: true, civil3dWarnings });
   });

@@ -60,6 +60,7 @@ const StyleSummarySchema = z.object({
   name: z.string(),
   handle: z.string(),
   isDefault: z.boolean(),
+  isUsed: z.boolean().nullish(),
 });
 
 /**
@@ -321,6 +322,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
       responseSchema: z.object({
         objectType: z.string(),
         styles: z.array(StyleSummarySchema),
+        unusedCount: z.number().optional(),
       }),
       capabilities: ["query", "inspect"],
       requiresActiveDrawing: true,
@@ -426,7 +428,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_standards",
       displayName: "Civil 3D Standards",
-      description: "Inspects and manages Civil 3D styles, labels, standards guidance, and drawing-standard compliance through a single domain tool. label_add also labels surface slopes and contours, the tangents, curves and spirals of an alignment, any line, arc, polyline, feature line or lot line (objectType line with objectHandle; not a lot outline that is one closed line), and places notes (objectType note; then label_set_text for its words).",
+      description: "Inspects and manages Civil 3D styles, labels, standards guidance, and drawing-standard compliance through a single domain tool. label_add also labels surface slopes and contours, the tangents, curves and spirals of an alignment, any line, arc, polyline, feature line or lot line (objectType line with objectHandle; not a lot outline that is one closed line), and places notes (objectType note; then label_set_text for its words). style_list says which styles nothing in the drawing uses (isUsed).",
       inputShape: canonicalStandardsInputShape,
       supportedActions: [
         "label_list",
@@ -501,7 +503,7 @@ export const STANDARDS_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_style",
       displayName: "Civil 3D Style",
-      description: "Lists and inspects Civil 3D styles for supported object types.",
+      description: "Lists and inspects Civil 3D styles for supported object types; the list says which ones nothing in the drawing uses.",
       inputShape: {
         action: z.enum(["list", "get"]),
         objectType: StyleObjectTypeSchema,

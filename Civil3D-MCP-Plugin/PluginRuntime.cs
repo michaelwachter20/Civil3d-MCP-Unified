@@ -295,7 +295,8 @@ public static class PluginRuntime
       return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(refusal.Code), refusal.Code, refusal.Message);
     }
 
-    // The user's Pause on the ribbon (AiPermissions): only health and unlock answer.
+    // The user's Pause on the ribbon (AiPermissions): only health and unlock answer. With Hide text and pictures, what
+    // reads those doesn't either.
     if (AiPermissions.RequestRefusal(method) is { } paused)
     {
       return JsonRpcProtocol.SerializeError(id, JsonRpcProtocol.NumericErrorCode(paused.Code), paused.Code, paused.Message);
@@ -308,6 +309,7 @@ public static class PluginRuntime
     CurrentRequestId.Value = id?.ToJsonString();
     CurrentRequestCancellation.Value = cancellationToken;
     CurrentCivilWarnings.Value = new CivilWarnings();
+    ChangeConsent.Begin(method, parameters);
 
     var timer = System.Diagnostics.Stopwatch.StartNew();
     var ended = "completed";
@@ -318,7 +320,15 @@ public static class PluginRuntime
       PluginLog.Info("Dispatch", $"-> {method} [{CurrentRequestId.Value ?? "no-id"}]");
       var result = await CommandDispatcher.DispatchAsync(method, parameters, cancellationToken);
       PluginLog.Debug("Dispatch", $"<- {method} [{CurrentRequestId.Value ?? "no-id"}] ok durationMs={timer.ElapsedMilliseconds}");
-      return JsonRpcProtocol.SerializeResult(id, WithCivilWarnings(result));
+      result = WithCivilWarnings(result);
+      if (AiPermissions.HideText && HiddenText.Masks(method))
+      {
+        var answer = JsonRpcProtocol.ToNode(result);
+        HiddenText.Mask(method, answer);
+        result = answer;
+      }
+
+      return JsonRpcProtocol.SerializeResult(id, result);
     }
     catch (JsonRpcDispatchException ex)
     {

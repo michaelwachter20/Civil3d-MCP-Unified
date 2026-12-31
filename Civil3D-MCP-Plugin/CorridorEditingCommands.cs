@@ -40,7 +40,7 @@ public static class CorridorEditingCommands
   /// <summary>
   /// createCorridor: corridor <c>name</c> along alignment <c>alignmentName</c> and its profile <c>profileName</c>, with
   /// one region of assembly <c>assemblyName</c> (all required) from <c>startStation</c> to <c>endStation</c> (default
-  /// the alignment's ends) sampled every <c>frequency</c> (default 25) along tangents, curves and profile curves. With
+  /// where the alignment and the profile both run, with a <c>rangeNote</c> when that is less than the alignment) sampled every <c>frequency</c> (default 25) along tangents, curves and profile curves. With
   /// <c>targetSurface</c> every surface target (daylight) points at that surface; with <c>corridorSurface</c> a corridor
   /// surface of that name is added from the <c>surfaceLinkCode</c> links (default Top). Optional <c>layer</c>, else the
   /// drawing's corridor object layer when it exists. Two undo steps: the write that makes it, then the rebuild, which
@@ -87,8 +87,17 @@ public static class CorridorEditingCommands
         ? (ObjectId?)null
         : ResolveTargetObjectId(civilDoc, database, transaction, "surface", targetSurface)
           ?? throw LookupUtils.NotFound("Surface", targetSurface, LookupUtils.NamesOf(transaction, civilDoc.GetSurfaceIds()));
-      var from = startStation ?? alignment.StartingStation;
-      var to = endStation ?? alignment.EndingStation;
+      // Without stations the region goes where the alignment and its profile both are: a corridor past the profile's end
+      // has no elevations there (idea from the reviews of Jjo37/new-acad).
+      var from = startStation ?? Math.Max(alignment.StartingStation, profile.StartingStation);
+      var to = endStation ?? Math.Min(alignment.EndingStation, profile.EndingStation);
+      var profileShort = (startStation == null && from > alignment.StartingStation + 0.001) || (endStation == null && to < alignment.EndingStation - 0.001);
+      if (startStation == null && endStation == null && !(to > from))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"Profile '{profile.Name}' ({profile.StartingStation:0.###} to {profile.EndingStation:0.###}) covers no part of alignment '{alignment.Name}' ({alignment.StartingStation:0.###} to {alignment.EndingStation:0.###}).");
+      }
+
       AlignmentCommands.RequireStation(alignment, from);
       AlignmentCommands.RequireStation(alignment, to);
       if (!(to > from))
@@ -150,6 +159,7 @@ public static class CorridorEditingCommands
         ["assemblyName"] = assemblyName,
         ["startStation"] = from,
         ["endStation"] = to,
+        ["rangeNote"] = profileShort ? $"Profile '{profile.Name}' runs only from {profile.StartingStation:0.###} to {profile.EndingStation:0.###} of the alignment's {alignment.StartingStation:0.###} to {alignment.EndingStation:0.###}, so the region covers just that part. Give startStation and endStation for another range." : null,
         ["frequency"] = frequency,
         ["surfaceTargetsSet"] = surfaceTargets,
         ["surfaceTargetsNotSet"] = targets.Count(info => info.TargetType == SubassemblyLogicalNameType.Surface) - surfaceTargets,

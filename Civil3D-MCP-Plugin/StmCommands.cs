@@ -133,10 +133,10 @@ public static class StmCommands
   /// no other request running meanwhile. While the user has the dialog open, other requests wait (or are refused as
   /// busy after a minute, HostGuard). CIVIL3D.COMMAND_FAILED, starting with <paramref name="failure"/>, when it fails.
   /// </summary>
-  private static Task<object?> RunDialogCommandAsync(string commandName, string failure, Func<Dictionary<string, object?>> answer)
+  private static async Task<object?> RunDialogCommandAsync(string commandName, string failure, Func<Dictionary<string, object?>> answer)
   {
-    AiPermissions.RequireDrawingWrite();
-    return CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
+    await AiPermissions.RequireDrawingWriteAsync();
+    return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();

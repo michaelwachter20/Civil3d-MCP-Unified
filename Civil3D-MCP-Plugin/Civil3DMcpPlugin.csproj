@@ -4,10 +4,14 @@
     and is not binary compatible with 2025/2026 builds.
 
     Autodesk reference resolution (first match wins for each DLL):
-      1. /p:Civil3DReferencesPath=<folder containing all six managed DLLs>
+      1. /p:Civil3DReferencesPath=<folder containing all the managed DLLs>
       2. /p:Civil3DInstallPath=<AutoCAD install root>  (default below), searching
          the root, C3D\ and ACA\ subfolders where a standard install puts them.
       3. ..\C_References (untracked local copy; never commit Autodesk binaries).
+
+    /p:Civil3DFromNuGet=true compiles against Autodesk's public NuGet packages instead, with no Civil 3D on the
+    machine: a check that the source compiles (CI), never a plugin to install, since the sheet set library isn't in
+    them and tests\PluginCompile stands in for it.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -57,13 +61,22 @@
     <AeccPressurePipesMgdPath Condition="'$(AeccPressurePipesMgdPath)' == '' And Exists('$(Civil3DInstallPath)\C3D\AeccPressurePipesMgd.dll')">$(Civil3DInstallPath)\C3D\AeccPressurePipesMgd.dll</AeccPressurePipesMgdPath>
     <AeccPressurePipesMgdPath Condition="'$(AeccPressurePipesMgdPath)' == ''">$(Civil3DLocalReferencesPath)\AeccPressurePipesMgd.dll</AeccPressurePipesMgdPath>
 
+    <AeccDataShortcutMgdPath Condition="'$(Civil3DReferencesPath)' != '' And Exists('$(Civil3DReferencesPath)\AeccDataShortcutMgd.dll')">$(Civil3DReferencesPath)\AeccDataShortcutMgd.dll</AeccDataShortcutMgdPath>
+    <AeccDataShortcutMgdPath Condition="'$(AeccDataShortcutMgdPath)' == '' And Exists('$(Civil3DInstallPath)\C3D\AeccDataShortcutMgd.dll')">$(Civil3DInstallPath)\C3D\AeccDataShortcutMgd.dll</AeccDataShortcutMgdPath>
+    <AeccDataShortcutMgdPath Condition="'$(AeccDataShortcutMgdPath)' == ''">$(Civil3DLocalReferencesPath)\AeccDataShortcutMgd.dll</AeccDataShortcutMgdPath>
+
+    <!-- The sheet set COM library. -->
+    <AcSmComponentsPath Condition="'$(Civil3DReferencesPath)' != '' And Exists('$(Civil3DReferencesPath)\AcSmComponents.Interop.dll')">$(Civil3DReferencesPath)\AcSmComponents.Interop.dll</AcSmComponentsPath>
+    <AcSmComponentsPath Condition="'$(AcSmComponentsPath)' == '' And Exists('$(Civil3DInstallPath)\AcSmComponents.Interop.dll')">$(Civil3DInstallPath)\AcSmComponents.Interop.dll</AcSmComponentsPath>
+    <AcSmComponentsPath Condition="'$(AcSmComponentsPath)' == ''">$(Civil3DLocalReferencesPath)\AcSmComponents.Interop.dll</AcSmComponentsPath>
+
     <!-- Ribbon API (Autodesk.Windows) for the Civil 3D MCP ribbon tab. -->
     <AdWindowsPath Condition="'$(Civil3DReferencesPath)' != ''">$(Civil3DReferencesPath)\AdWindows.dll</AdWindowsPath>
     <AdWindowsPath Condition="'$(AdWindowsPath)' == '' And Exists('$(Civil3DInstallPath)\AdWindows.dll')">$(Civil3DInstallPath)\AdWindows.dll</AdWindowsPath>
     <AdWindowsPath Condition="'$(AdWindowsPath)' == ''">$(Civil3DLocalReferencesPath)\AdWindows.dll</AdWindowsPath>
   </PropertyGroup>
 
-  <Target Name="ValidateCivil3DReferences" BeforeTargets="PrepareForBuild">
+  <Target Name="ValidateCivil3DReferences" BeforeTargets="PrepareForBuild" Condition="'$(Civil3DFromNuGet)' != 'true'">
     <Error Condition="!Exists('$(AcCoreMgdPath)')" Text="accoremgd.dll not found (looked at '$(AcCoreMgdPath)'). Install Civil 3D 2027, pass /p:Civil3DInstallPath=&lt;AutoCAD 2027 folder&gt;, or /p:Civil3DReferencesPath=&lt;folder with the managed DLLs&gt;. Autodesk assemblies must not be committed." />
     <Error Condition="!Exists('$(AcDbMgdPath)')" Text="AcDbMgd.dll not found (looked at '$(AcDbMgdPath)'). See accoremgd.dll guidance." />
     <Error Condition="!Exists('$(AcMgdPath)')" Text="acmgd.dll not found (looked at '$(AcMgdPath)'). See accoremgd.dll guidance." />
@@ -71,6 +84,8 @@
     <Error Condition="!Exists('$(AeccDbMgdPath)')" Text="AeccDbMgd.dll not found (looked at '$(AeccDbMgdPath)'). It normally lives in the C3D subfolder of the AutoCAD 2027 install." />
     <Error Condition="!Exists('$(AeccPressurePipesMgdPath)')" Text="AeccPressurePipesMgd.dll not found (looked at '$(AeccPressurePipesMgdPath)'). It normally lives in the C3D subfolder of the AutoCAD 2027 install." />
     <Error Condition="!Exists('$(AdWindowsPath)')" Text="AdWindows.dll not found (looked at '$(AdWindowsPath)'). It normally lives in the AutoCAD 2027 install root." />
+    <Error Condition="!Exists('$(AeccDataShortcutMgdPath)')" Text="AeccDataShortcutMgd.dll not found (looked at '$(AeccDataShortcutMgdPath)'). It normally lives in the C3D subfolder of the AutoCAD 2027 install." />
+    <Error Condition="!Exists('$(AcSmComponentsPath)')" Text="AcSmComponents.Interop.dll not found (looked at '$(AcSmComponentsPath)'). It normally lives in the AutoCAD 2027 install root." />
     <Message Importance="high" Text="Civil 3D references: $(AcMgdPath); $(AeccDbMgdPath); $(AecBaseMgdPath); $(AdWindowsPath)" />
   </Target>
 
@@ -85,7 +100,16 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.0.0" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- Compile check without Civil 3D (see the top). Compile-time only: nothing of Autodesk's is copied to the output. -->
+  <ItemGroup Condition="'$(Civil3DFromNuGet)' == 'true'">
+    <PackageReference Include="AutoCAD.NET" Version="26.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="AutoCAD.NET.Core" Version="26.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="AutoCAD.NET.Model" Version="26.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Civil3D.NET" Version="13.9.628" ExcludeAssets="runtime" />
+    <Compile Include="..\tests\PluginCompile\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Civil3DFromNuGet)' != 'true'">
     <Reference Include="accoremgd">
       <HintPath>$(AcCoreMgdPath)</HintPath>
       <Private>False</Private>
@@ -115,13 +139,13 @@
       <Private>False</Private>
     </Reference>
     <Reference Include="AeccDataShortcutMgd">
-      <HintPath>$(Civil3DInstallPath)\C3D\AeccDataShortcutMgd.dll</HintPath>
+      <HintPath>$(AeccDataShortcutMgdPath)</HintPath>
       <Private>False</Private>
     </Reference>
     <!-- The sheet set library's interfaces aren't IDispatch, so they can't be reached late-bound. Embedded, so nothing
          extra ships. -->
     <Reference Include="AcSmComponents.Interop">
-      <HintPath>$(Civil3DInstallPath)\AcSmComponents.Interop.dll</HintPath>
+      <HintPath>$(AcSmComponentsPath)</HintPath>
       <Private>False</Private>
       <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>

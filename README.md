@@ -109,6 +109,7 @@ The **Civil 3D MCP** ribbon tab has:
 - **AI Connection: ON / OFF** with a status line under it: a green dot and the session (**Session 1 - port 8080**),
   or a red dot (**Off**). **Details** shows what it is doing.
 - **AI Permissions**: Read only, Edit, Edit + C#, and Pause (see [Staying in control](#staying-in-control)).
+- **AI Limits**: Ask me first, Only this drawing, Hide text and pictures (same section). All off by default.
 - **Password (optional)**: type a password and press Enter; **Show/Hide** and **Clear** next to it.
 - **About**: the version, the maintainer, what it is built on and the MIT licence, with clickable links.
 
@@ -241,6 +242,14 @@ Several independent layers decide what the AI may do. The first two are yours, o
   can't use the plugin's own internals. Pause and level changes apply to work already queued. Your own `MCPRUN`
   and the ribbon are never limited. The setting is kept per Windows user; a damaged settings file falls back to
   Read only.
+- **AI Limits** (ribbon), three switches on top of the level, also enforced inside the plugin:
+  - **Ask me first**: before each change Civil 3D shows a window with what the AI wants to run and with what values.
+    Only you can answer it; no answer in 50 s counts as no, and nothing changes. Moving the view isn't a change.
+  - **Only this drawing**: the AI may change the drawing that is active when you click it, and only read the others,
+    until you click it again or close Civil 3D.
+  - **Hide text and pictures**: the AI gets no pictures of the view and no words out of the drawing's texts, labels and
+    block attributes (they come back as `[hidden]`), and can't run C# or AutoCAD commands, which could read them. Names of
+    objects, layers and files, and numbers, are still sent.
 - **Optional password.** With a password set on the ribbon, an AI must unlock the session once
   (`civil3d_session action=unlock`, with the password you give it) before it can work; five wrong tries block
   unlocking for a minute. It is stored encrypted for your Windows user (DPAPI). A password typed into a chat stays in
@@ -330,7 +339,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 |------|-------------|
 | `civil3d_health` | Connection, plugin and queue status, AI permissions, what a running call is doing (`currentStage`) |
 | `civil3d_session` | Lists the Civil 3D sessions with the connection on, picks one (`use`), unlocks one with its password (`unlock`) |
-| `civil3d_drawing` | Drawing info, new, open, save, undo/redo and what is on those lists (`history`), settings, reading or setting the selection (`select`), open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget; find and replace text with a preview (`find_text`, `replace_text`), missing fonts (`check_fonts`), block attributes (`block_attributes`, `set_block_attributes`) |
+| `civil3d_drawing` | Drawing info, new, open, save, undo/redo and what is on those lists (`history`), settings, reading or setting the selection (`select`), open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget; find and replace text with a preview (`find_text`, `replace_text`), missing fonts (`check_fonts`), block attributes (`block_attributes`, `set_block_attributes`); an aerial or scan placed where its world file says (`attach_image`); a window listing findings you click to zoom to (`show_findings`) |
 | `civil3d_report` | Reads back answers too big to send whole: lists the kept answers and pages through one of their lists |
 | `civil3d_job` | Starts, checks or cancels a long-running job |
 | `get_drawing_info` | Basic information about the active drawing |
@@ -489,7 +498,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps, and which stored ones no longer do anything (`check_edge_swaps`); boundaries changed in place or linked to their outline; build options such as maximum triangle length (`build_options_set`); breaklines joined from survey shots by code (`breaklines_from_points`); as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps, and which stored ones no longer do anything (`check_edge_swaps`); boundaries changed in place or linked to their outline; build options such as maximum triangle length (`build_options_set`); breaklines joined from survey shots by code (`breaklines_from_points`); as-built deviation check (at points, on a grid or from a points file, for one or several tolerances, with 95 % accuracy figures); slope and downhill direction at a point |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -512,7 +521,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing, `regions_add` adds a table of them), transitions of a lane's width or slope (`transitions_set`), a stakeout list (`stakeout_list`), survey shots against a design line (`edge_check`), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`, with `exactStation` also between the stations the corridor was built at); shape quantities such as pavement and base (`shape_quantities`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing, `regions_add` adds a table of them), transitions of a lane's width or slope (`transitions_set`), a stakeout list (`stakeout_list`), survey shots against a design line (`edge_check`), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`, with `exactStation` also between the stations the corridor was built at); shape quantities such as pavement and base (`shape_quantities`); earthwork against one link code without a corridor surface (`earthwork_by_code`); volumes for a station range; a subassembly value changed at single stations (`overrides_get`, `overrides_set`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -538,7 +547,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_section` | Sample lines, section data, section views |
+| `civil3d_section` | Sample lines and what they sample (`includeSources`), section data, section views |
 | `civil3d_section_view_create` | Creates section views for a sample line group |
 | `civil3d_section_view_list` | Lists section views |
 | `civil3d_section_view_update_style` | Changes the style or band set of section views |
@@ -645,7 +654,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), sheets along a road from a template (`plan_profile_sheet_create`) |
+| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), sheets along a road from a template (`plan_profile_sheet_create`), sheets of section views (`section_sheets_create`), new layouts and page setups by paper name such as ARCH D (`layout_create`, `page_setup_edit`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |
@@ -708,7 +717,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_quantity_takeoff` | Earthwork (by sections with balance points), corridor volumes and materials (also Compute Materials for earthwork, `compute_materials`), pipe and alignment lengths, parcel areas, point counts, CSV export |
+| `civil3d_quantity_takeoff` | Earthwork (by sections with balance points), volume between two surfaces (whole, in a polygon or along stations, with cut and fill factors), corridor volumes and materials (also Compute Materials for earthwork, `compute_materials`), pipe and alignment lengths, parcel areas, point counts, CSV export |
 | `civil3d_qty_surface_volume` | Cut/fill between surfaces (with corridor or region scope) |
 | `civil3d_qty_earthwork_summary` | Whole-surface cut/fill (TIN volume) |
 | `civil3d_qty_earthwork_by_sections` | Average-end-area cut/fill between two surfaces along an alignment, with mass ordinates, no sample lines needed |
@@ -864,6 +873,9 @@ with no setup.
 | Civil 3D MCP alone | All its Civil 3D tools; project notes in the job's project database (created when you link a job); good practices; User Knowledge documents in text, Word, Excel and PowerPoint |
 | + Project Analyzer | Every job and User Knowledge document searchable and readable (PDFs and scans too), the people, timeline, checks and references it found, and `locate` for copied job folders |
 | + TBC MCP | Notes either tool adds are seen by the other; good practices are shared |
+
+Civil 3D 2027 also installs Autodesk's own **AutoCAD MCP Server**. It is a separate program for plain AutoCAD; Civil 3D
+MCP neither needs nor uses it. Connect your AI to one of the two while it changes a drawing, so it doesn't mix them up.
 
 ---
 
@@ -1048,7 +1060,8 @@ The plugin build finds `accoremgd.dll`, `AcDbMgd.dll`, `acmgd.dll`, `AecBaseMgd.
 (default `C:\Program Files\Autodesk\AutoCAD 2027`, with its `C3D` and `ACA` subfolders), else in an untracked
 `C_References` folder. Load the output with `NETLOAD`, keeping the whole `bin\Release\net10.0-windows` folder
 together (the Roslyn DLLs are needed). Civil 3D locks a loaded plugin until it closes: build into a new folder with
-`-o` and `NETLOAD` that copy in a fresh Civil 3D. Don't load a development copy and the installed bundle in the same
+`-o` and `NETLOAD` that copy in a fresh Civil 3D. Without Civil 3D, `/p:Civil3DFromNuGet=true` compiles against
+Autodesk's NuGet packages instead: a compile check only (CI runs it), not a build to install. Don't load a development copy and the installed bundle in the same
 Civil 3D.
 
 Register the source build with Claude Code: `npm run claude:add` (project scope; `claude:add:user` for every

@@ -91,6 +91,9 @@ const canonicalPlanProductionInputShape = {
     "sheet_set_export",
     "view_frames_list",
     "plan_profile_sheet_create",
+    "section_sheets_create",
+    "layout_create",
+    "page_setup_edit",
   ]),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -124,7 +127,14 @@ const canonicalPlanProductionInputShape = {
   outputPath: z.string().optional(),
   overwrite: z.boolean().optional(),
   plotStyleTable: z.string().optional(),
-  paperSize: z.string().optional(),
+  paperSize: z.string().optional().describe("layout_create, page_setup_edit: \"ARCH D\", \"ANSI B\", \"24x36\" (inches), \"A1\", \"841x594 mm\", or the plotter's own paper name; for the PDF actions, the plotter's own name"),
+  orientation: z.enum(["landscape", "portrait"]).optional().describe("layout_create, page_setup_edit: with paperSize (default landscape)"),
+  plotter: z.string().optional().describe("layout_create, page_setup_edit: a plotter of this PC (default DWG To PDF for a new layout)"),
+  plotStyle: z.string().optional().describe("layout_create, page_setup_edit: a .ctb or .stb file of this PC, or none"),
+  pageSetup: z.string().optional().describe("layout_create, page_setup_edit: copy this named Page Setup of the drawing first"),
+  copyFrom: z.string().optional().describe("layout_create: copy this layout's Page Setup (not what is on it)"),
+  sampleLineGroupName: z.string().optional().describe("section_sheets_create"),
+  sectionViewGroupName: z.string().optional().describe("section_sheets_create: needed when the sample line group has several"),
 };
 
 const SheetSetListArgsSchema = z.object({
@@ -247,6 +257,39 @@ const LayoutEditArgsSchema = z.object({
   newName: z.string().min(1).max(255).optional(),
   position: z.number().int().positive().optional(),
 }).refine((args) => args.newName !== undefined || args.position !== undefined, { message: "Give newName, position or both." });
+
+/** The Page Setup part of layout_create and page_setup_edit (PageSetupCommands.cs says what each does). */
+const pageSetupShape = {
+  layoutName: z.string().min(1).max(255),
+  paperSize: z.string().min(1).optional(),
+  orientation: z.enum(["landscape", "portrait"]).optional(),
+  plotter: z.string().min(1).optional(),
+  plotStyle: z.string().min(1).optional(),
+  pageSetup: z.string().min(1).optional(),
+};
+const LayoutCreateArgsSchema = z.object({
+  action: z.literal("layout_create"),
+  ...pageSetupShape,
+  copyFrom: z.string().min(1).optional(),
+}).refine((args) => args.paperSize !== undefined || args.copyFrom !== undefined || args.pageSetup !== undefined, { message: "Give paperSize, or copyFrom (a layout) or pageSetup (a named Page Setup) to copy." });
+const PageSetupEditArgsSchema = z.object({
+  action: z.literal("page_setup_edit"),
+  ...pageSetupShape,
+}).refine((args) => [args.paperSize, args.plotter, args.plotStyle, args.pageSetup].some((value) => value !== undefined), { message: "Give at least one of paperSize, plotter, plotStyle or pageSetup." });
+
+/** Sheets of the section views already in the drawing, each a copy of a template's layout (SectionSheetCommands.cs). */
+const SectionSheetsCreateArgsSchema = z.object({
+  action: z.literal("section_sheets_create"),
+  alignmentName: z.string(),
+  sampleLineGroupName: z.string(),
+  sectionViewGroupName: z.string().optional(),
+  templatePath: z.string(),
+  templateLayout: z.string().optional(),
+  scale: z.number().positive().optional(),
+  sheetName: z.string().optional(),
+  firstNumber: z.number().int().min(0).optional(),
+  dryRun: z.boolean().optional(),
+});
 
 const SheetPointsArgsSchema = z.object({
   action: z.literal("sheet_points"),
@@ -516,6 +559,69 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    // New layout tabs and their paper (PageSetupCommands.cs), and sheets of section views (SectionSheetCommands.cs).
+    layout_create: {
+      action: "layout_create",
+      inputSchema: LayoutCreateArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["create"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["createLayout"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("createLayout", {
+          layoutName: args.layoutName,
+          copyFrom: args.copyFrom,
+          pageSetup: args.pageSetup,
+          paperSize: args.paperSize,
+          orientation: args.orientation,
+          plotter: args.plotter,
+          plotStyle: args.plotStyle,
+        }),
+      ),
+    },
+    page_setup_edit: {
+      action: "page_setup_edit",
+      inputSchema: PageSetupEditArgsSchema,
+      responseSchema: z.object({}).passthrough(),
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["editPageSetup"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("editPageSetup", {
+          layoutName: args.layoutName,
+          pageSetup: args.pageSetup,
+          paperSize: args.paperSize,
+          orientation: args.orientation,
+          plotter: args.plotter,
+          plotStyle: args.plotStyle,
+        }),
+      ),
+    },
+    section_sheets_create: {
+      action: "section_sheets_create",
+      inputSchema: SectionSheetsCreateArgsSchema,
+      responseSchema: z.object({ sheetCount: z.number(), sheets: z.array(z.object({ layoutName: z.string() }).passthrough()) }).passthrough(),
+      capabilities: ["create", "generate"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["createSectionSheets"],
+      readOnlyWhen: (args) => args.dryRun === true,
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("createSectionSheets", {
+          alignmentName: args.alignmentName,
+          sampleLineGroupName: args.sampleLineGroupName,
+          sectionViewGroupName: args.sectionViewGroupName,
+          templatePath: args.templatePath,
+          templateLayout: args.templateLayout,
+          scale: args.scale,
+          sheetName: args.sheetName,
+          firstNumber: args.firstNumber,
+          dryRun: args.dryRun,
+        }),
+      ),
+    },
     layout_edit: {
       action: "layout_edit",
       inputSchema: LayoutEditArgsSchema,
@@ -595,7 +701,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it. sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it; layout_create makes a new empty one on the paper asked for; page_setup_edit changes a layout's paper, plotter or plot style (what is on the sheet doesn't move). section_sheets_create puts the section views already in the drawing on sheets, in station order, as many on each as fit (dryRun first). sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -612,6 +718,9 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "sheet_set_export",
         "view_frames_list",
         "plan_profile_sheet_create",
+        "section_sheets_create",
+        "layout_create",
+        "page_setup_edit",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

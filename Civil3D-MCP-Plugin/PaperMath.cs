@@ -128,6 +128,49 @@ internal static class PaperMath
       ?? sized.FirstOrDefault(item => Near(item.size!.Value.Width, sizeMm.Height) && Near(item.size.Value.Height, sizeMm.Width)).name;
   }
 
+  /// <summary>US and ISO papers by the name people use, in mm, the long side first.</summary>
+  private static readonly Dictionary<string, (double Long, double Short)> Papers = new(StringComparer.OrdinalIgnoreCase)
+  {
+    ["LETTER"] = (279.4, 215.9), ["LEGAL"] = (355.6, 215.9), ["TABLOID"] = (431.8, 279.4), ["LEDGER"] = (431.8, 279.4),
+    ["ANSIA"] = (279.4, 215.9), ["ANSIB"] = (431.8, 279.4), ["ANSIC"] = (558.8, 431.8), ["ANSID"] = (863.6, 558.8), ["ANSIE"] = (1117.6, 863.6),
+    ["ARCHA"] = (304.8, 228.6), ["ARCHB"] = (457.2, 304.8), ["ARCHC"] = (609.6, 457.2), ["ARCHD"] = (914.4, 609.6), ["ARCHE"] = (1219.2, 914.4), ["ARCHE1"] = (1066.8, 762),
+    ["A0"] = (1189, 841), ["A1"] = (841, 594), ["A2"] = (594, 420), ["A3"] = (420, 297), ["A4"] = (297, 210),
+  };
+
+  /// <summary>
+  /// The plotter's paper for what someone asked: its own name, a usual one ("ARCH D", "ANSI B", "A1", "Tabloid"), or a size
+  /// ("24x36" in inches, "841 x 594 mm"), the way round asked for. <c>Turned</c> when the plotter only has it the other way
+  /// round, so the plot must be turned. Of several, the one named for it, then a full bleed one (no margins). Null when
+  /// there is none.
+  /// </summary>
+  internal static (string Media, bool Turned)? ChoosePaper(IReadOnlyList<string> media, string asked, bool landscape)
+  {
+    var exact = media.FirstOrDefault(name => string.Equals(name, asked.Trim(), StringComparison.OrdinalIgnoreCase));
+    if (exact != null) return (exact, IsLandscape(exact) is { } wide && wide != landscape);
+    var plain = new string(asked.Where(char.IsLetterOrDigit).ToArray());
+    if (plain.StartsWith("ISO", StringComparison.OrdinalIgnoreCase)) plain = plain[3..];
+    if (!Papers.TryGetValue(plain, out var size))
+    {
+      var typed = System.Text.RegularExpressions.Regex.Match(asked.Trim(), @"^(\d+(?:\.\d+)?)\s*(?:""|in|inches|mm)?\s*[xX]\s*(\d+(?:\.\d+)?)\s*(""|in|inches|mm)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+      if (!typed.Success) return null;
+      var invariant = System.Globalization.CultureInfo.InvariantCulture;
+      var per = typed.Groups[3].Value.Equals("mm", StringComparison.OrdinalIgnoreCase) ? 1 : 25.4;
+      var (one, other) = (double.Parse(typed.Groups[1].Value, invariant) * per, double.Parse(typed.Groups[2].Value, invariant) * per);
+      size = (Math.Max(one, other), Math.Min(one, other));
+      plain = string.Empty;
+    }
+
+    var family = plain.StartsWith("ANSI", StringComparison.OrdinalIgnoreCase) ? "ANSI" : plain.StartsWith("ARCH", StringComparison.OrdinalIgnoreCase) ? "ARCH" : string.Empty;
+    string? Of((double Width, double Height) wanted) => media.Select((name, index) => (name, index, size: MediaSizeMm(name)))
+      .Where(item => item.size is { } own && Math.Abs(own.Width - wanted.Width) <= 1 && Math.Abs(own.Height - wanted.Height) <= 1)
+      .OrderBy(item => family.Length > 0 && item.name.StartsWith(family, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+      .ThenBy(item => item.name.Contains("full_bleed", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(item => item.index)
+      .Select(item => item.name).FirstOrDefault();
+    var upright = landscape ? size : (size.Short, size.Long);
+    if (Of(upright) is { } same) return (same, false);
+    return Of((upright.Item2, upright.Item1)) is { } turned ? (turned, true) : null;
+  }
+
   /// <summary>"1:1", "1:2" or "2:1" for paper units per drawing unit; "unknown" for none.</summary>
   internal static string ScaleText(double? ratio) => ratio switch
   {

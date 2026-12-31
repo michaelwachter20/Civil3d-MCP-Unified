@@ -6,6 +6,7 @@
 // Everything is typed: CivilDocument.GetCatchmentGroups, CatchmentGroup.GetAllCatchmentIds and the Catchment
 // properties are public in 2027 (they went late-bound through Civil3DCompatibility until 2026-12-11, for releases this
 // plugin no longer loads in). Properties Civil 3D can't answer come back as null rather than failing. No file access.
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -308,16 +309,8 @@ public static class CatchmentCommands
         points = flowPath.GetPath().Cast<Point3d>()
           .Select(point => new Dictionary<string, double> { ["x"] = point.X, ["y"] = point.Y, ["z"] = point.Z })
           .ToList();
-        segments = flowPath.GetFlowSegments()
-          .Select(segment => new Dictionary<string, object?>
-          {
-            ["index"] = segment.Index,
-            ["type"] = segment.GetType().Name,
-            ["length"] = segment.Length,
-            ["slope"] = segment.Slope,
-            ["travelTime"] = segment.IsTravelTimeCalculated ? segment.TravelTime : null,
-          })
-          .ToList();
+        try { segments = FlowSegments(flowPath); }
+        catch (MissingMethodException) { segments = OlderFlowSegments(flowPath); }
       }
       catch (Autodesk.Civil.CivilException)
       {
@@ -343,6 +336,36 @@ public static class CatchmentCommands
       };
     });
   }
+
+  // Civil 3D 2027 without its updates (Autodesk's 13.9.628 package) has no FlowPath.GetFlowSegments and no runoff data on
+  // a catchment. .NET looks a method's calls up when the method first runs, so each such call sits in a method of its own
+  // that is never folded into its caller, and the caller catches MissingMethodException (found 2026-12-31 by compiling
+  // against that package).
+
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  private static List<Dictionary<string, object?>> FlowSegments(FlowPath flowPath) => flowPath.GetFlowSegments()
+    .Select(segment => new Dictionary<string, object?>
+    {
+      ["index"] = segment.Index,
+      ["type"] = segment.GetType().Name,
+      ["length"] = segment.Length,
+      ["slope"] = segment.Slope,
+      ["travelTime"] = segment.IsTravelTimeCalculated ? segment.TravelTime : null,
+    })
+    .ToList();
+
+  /// <summary>The same segments through the member every 2027 has.</summary>
+  private static List<Dictionary<string, object?>> OlderFlowSegments(FlowPath flowPath) =>
+#pragma warning disable CS0618 // replaced by GetFlowSegments in the 2027 update, which this is the fallback for
+    Enumerable.Range(0, flowPath.FlowSegmentCount).Select(flowPath.GetFlowSegmentAt).Select(segment => new Dictionary<string, object?>
+    {
+      ["index"] = segment.Index,
+      ["type"] = segment.FlowType.ToString(),
+      ["length"] = segment.Length,
+      ["slope"] = segment.Slope,
+      ["travelTime"] = segment.IsTravelTimeCalculated ? segment.TravelTime : null,
+    }).ToList();
+#pragma warning restore CS0618
 
   // ──────────────────────────────────────────────
   //  Get Catchment Boundary
@@ -620,27 +643,31 @@ public static class CatchmentCommands
   /// </summary>
   private static double? CurveNumberOf(Catchment catchment)
   {
-    try
-    {
-      return catchment.RunoffMethod switch
-      {
-        RunoffMethod.SoilConservationService => catchment.SCSRunoffData?.CompositeCurveNumber,
-        RunoffMethod.SantaBarbaraUrbanHydrograph => catchment.SBUHRunoffData?.CompositeCurveNumber,
-        RunoffMethod.SWMM => catchment.SWMMRunoffData?.CurveNumberData?.CompositeCurveNumber,
-        _ => null,
-      };
-    }
-    catch (Exception)
-    {
-      return null;
-    }
+    try { return ReadCurveNumber(catchment); }
+    catch (Exception) { return null; }
   }
+
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  private static double? ReadCurveNumber(Catchment catchment) => catchment.RunoffMethod switch
+  {
+    RunoffMethod.SoilConservationService => catchment.SCSRunoffData?.CompositeCurveNumber,
+    RunoffMethod.SantaBarbaraUrbanHydrograph => catchment.SBUHRunoffData?.CompositeCurveNumber,
+    RunoffMethod.SWMM => catchment.SWMMRunoffData?.CurveNumberData?.CompositeCurveNumber,
+    _ => null,
+  };
 
   /// <summary>
   /// Sets the curve number of the catchment's runoff method and reads it back; null when it took, else why not. The
   /// runoff method is never changed here: a method without a curve number is refused with what to change first.
   /// </summary>
   private static string? SetCurveNumber(Catchment catchment, double value)
+  {
+    try { return WriteCurveNumber(catchment, value); }
+    catch (MissingMethodException) { return "this Civil 3D 2027 has no updates installed, and a catchment's curve number can be set only from the 2027.1 update on. Install the update, or set it in Civil 3D."; }
+  }
+
+  [MethodImpl(MethodImplOptions.NoInlining)]
+  private static string? WriteCurveNumber(Catchment catchment, double value)
   {
     var method = catchment.RunoffMethod;
     switch (method)

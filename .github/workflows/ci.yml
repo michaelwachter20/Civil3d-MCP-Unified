@@ -32,3 +32,14 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet run --project ./tests/FileBoundaryHarness/FileBoundaryHarness.csproj
+
+  # Does the plugin compile? Against Autodesk's public NuGet packages, so no Civil 3D is needed. The result is thrown
+  # away: the plugin people install is built against a real Civil 3D 2027 (npm run plugin:prebuild).
+  plugin-compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build ./Civil3D-MCP-Plugin/Civil3DMcpPlugin.csproj -c Release /p:Civil3DFromNuGet=true

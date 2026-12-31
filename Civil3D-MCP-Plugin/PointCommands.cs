@@ -132,7 +132,7 @@ public static class PointCommands
     }
 
     var first = pointsNode.OfType<JsonObject>().FirstOrDefault();
-    AiPermissions.RequireDrawingWrite(); // before the window: at Read only its answer couldn't matter
+    AiPermissions.RequireEditLevel(); // before the window: at Read only its answer couldn't matter
     await PointCreationGate.RequireAsync($"{pointsNode.Count} COGO point{(pointsNode.Count == 1 ? "" : "s")}"
       + (first != null ? $", the first at E {first["x"]}, N {first["y"]}, elevation {first["z"]}" : "")
       + " (civil3d_point create).",
@@ -212,7 +212,7 @@ public static class PointCommands
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "No points in 'data'.");
     }
 
-    AiPermissions.RequireDrawingWrite(); // before the window: at Read only its answer couldn't matter
+    AiPermissions.RequireEditLevel(); // before the window: at Read only its answer couldn't matter
     await PointCreationGate.RequireAsync($"{points.Count} COGO point{(points.Count == 1 ? "" : "s")} typed in by the AI "
       + $"({format}), the first at E {points[0].X}, N {points[0].Y}, elevation {points[0].Z}"
       + " (civil3d_point import with data, not a file).",

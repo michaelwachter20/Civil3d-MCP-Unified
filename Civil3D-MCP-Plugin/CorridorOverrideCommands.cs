@@ -1,0 +1,282 @@
+// CorridorOverrideCommands.cs - a subassembly parameter changed at single stations of a corridor (what the Corridor
+// Section Editor does by hand), for civil3d_corridor overrides_get and overrides_set
+// (src/tools/domains/corridorDomain.ts). JSON-RPC methods: getCorridorOverrides (read) and setCorridorOverrides (one
+// write, one rebuild). A change over a length of road is a transition (CorridorTransitionCommands.cs), which follows
+// the design; an override stays as it is when the design changes. The idea is from the reviews of medmonie's and
+// new-acad's servers; written fresh on AppliedSubassembly's parameters.
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.Civil.DatabaseServices;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>Reads and makes per-station parameter overrides of a corridor.</summary>
+public static class CorridorOverrideCommands
+{
+  /// <summary>
+  /// getCorridorOverrides (read only): the stations of baseline <c>baselineIndex</c> (default 0) of corridor
+  /// <c>corridorName</c> (required) that have an override, by region, and whether it is a parameter or the shape itself
+  /// (points or links moved by hand). With <c>station</c> also every subassembly of the section built there, with its
+  /// parameters: the value used, the design value, whether it is overridden and its comment. The station must be one
+  /// the corridor has a section at. CIVIL3D.CONFLICT for an out-of-date corridor.
+  /// </summary>
+  public static Task<object?> GetCorridorOverridesAsync(JsonObject? parameters)
+  {
+    var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
+    var baselineIndex = PluginRuntime.GetOptionalInt(parameters, "baselineIndex") ?? 0;
+    var station = PluginRuntime.GetOptionalDouble(parameters, "station");
+    return CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var corridor = CorridorFieldCommands.BuiltCorridor(civilDoc, transaction, corridorName);
+      var baseline = CorridorEditingCommands.GetBaseline(corridor, baselineIndex);
+      List<Dictionary<string, object?>>? section = null;
+      if (station is { } asked)
+      {
+        section = SectionAt(baseline, asked).Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>().Select(part => new Dictionary<string, object?>
+        {
+          ["subassembly"] = NameOf(transaction, part),
+          ["parameters"] = part.Parameters.Select(Describe).ToList(),
+        }).ToList();
+      }
+
+      return new Dictionary<string, object?>
+      {
+        ["corridorName"] = corridor.Name,
+        ["baselineIndex"] = baselineIndex,
+        ["baseline"] = baseline.Name,
+        ["regions"] = Overridden(baseline),
+        ["station"] = station,
+        ["subassemblies"] = section,
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["note"] = "An override keeps its value when the design changes, until it is cleared (overrides_set with clear, or clearStations).",
+      };
+    });
+  }
+
+  /// <summary>
+  /// setCorridorOverrides: parameters of corridor <c>corridorName</c> (required) changed at single stations of baseline
+  /// <c>baselineIndex</c> (default 0). <c>overrides</c> [{station, subassembly, parameter, value, comment}] sets a value,
+  /// or with <c>clear</c> true puts the design value back; <c>clearStations</c> takes away every override at those
+  /// stations, ones made by hand included. Each station must be one the corridor has a section at (region_edit
+  /// addStations adds one). The corridor is rebuilt once and every value is read back: when Civil 3D didn't keep one,
+  /// nothing is changed and the refusal names it. All or nothing, one undo step.
+  /// </summary>
+  public static Task<object?> SetCorridorOverridesAsync(JsonObject? parameters)
+  {
+    var corridorName = PluginRuntime.GetRequiredString(parameters, "corridorName");
+    var baselineIndex = PluginRuntime.GetOptionalInt(parameters, "baselineIndex") ?? 0;
+    var changes = ReadChanges(PluginRuntime.GetParameter(parameters, "overrides") as JsonArray);
+    var clearStations = (PluginRuntime.GetParameter(parameters, "clearStations") as JsonArray)?
+      .Select((node, index) => node is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number)
+        ? number : throw Bad($"clearStations[{index}] must be a station."))
+      .ToList() ?? new List<double>();
+    if (changes.Count == 0 && clearStations.Count == 0) throw Bad("Give overrides (what to change at which station) or clearStations (stations to put back to the design).");
+    if (changes.FirstOrDefault(change => clearStations.Any(item => Same(item, change.Station))) is { } both)
+    {
+      throw Bad($"Station {both.Station:0.###} is in overrides and in clearStations: clear it in a call of its own first.");
+    }
+
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var corridor = CorridorFieldCommands.BuiltCorridor(civilDoc, transaction, corridorName);
+      CivilObjectUtils.RequireOwnGeometry(corridor);
+      CivilObjectUtils.RequireEditable(corridor, transaction);
+      CorridorAssemblies.RequireFiles(transaction, corridor, CorridorEditingCommands.AllowMissingFiles(parameters));
+      corridor.UpgradeOpen();
+      var baseline = CorridorEditingCommands.GetBaseline(corridor, baselineIndex);
+      var cleared = new List<double>();
+      foreach (var station in clearStations)
+      {
+        var region = baseline.BaselineRegions.Cast<BaselineRegion>().FirstOrDefault(item => item.GetOverriddenStations().Any(found => Same(found.Station, station)))
+          ?? throw Bad($"Station {station:0.###} has no override on baseline '{baseline.Name}'. Stations with one: {Stations(baseline)}. Nothing was changed.");
+        var exact = region.GetOverriddenStations().First(found => Same(found.Station, station)).Station;
+        region.RemoveOverriddenStation(exact);
+        cleared.Add(exact);
+      }
+
+      var done = new List<Dictionary<string, object?>>();
+      foreach (var change in changes)
+      {
+        var parameter = Find(transaction, baseline, change);
+        var before = Plain(parameter.ValueAsObject);
+        if (change.Clear) parameter.ClearOverride();
+        else SetValue(parameter, change);
+        if (change.Comment != null && !change.Clear) parameter.Comment = change.Comment;
+        done.Add(new Dictionary<string, object?>
+        {
+          ["station"] = change.Station,
+          ["subassembly"] = change.Subassembly,
+          ["parameter"] = parameter.KeyName,
+          ["before"] = before,
+          ["designValue"] = Plain(parameter.DesignValueAsObject),
+        });
+      }
+
+      corridor.Rebuild();
+
+      // Read back after the rebuild, which is what would drop an override.
+      for (var index = 0; index < changes.Count; index++)
+      {
+        var change = changes[index];
+        var parameter = Find(transaction, baseline, change);
+        done[index]["value"] = Plain(parameter.ValueAsObject);
+        done[index]["overridden"] = parameter.IsOverriden;
+        if (parameter.IsOverriden == change.Clear || (!change.Clear && !Matches(parameter.ValueAsObject, change.Value!)))
+        {
+          throw new JsonRpcDispatchException("CIVIL3D.API_ERROR",
+            $"Civil 3D didn't keep {(change.Clear ? "the design value" : "the override")} of {parameter.KeyName} on '{change.Subassembly}' at station {change.Station:0.###} through the rebuild, so nothing was changed. "
+            + "The Corridor Section Editor may take it by hand; for a change over a length, use transitions_set.");
+        }
+      }
+
+      if (cleared.FirstOrDefault(station => baseline.BaselineRegions.Cast<BaselineRegion>().Any(region => region.GetOverriddenStations().Any(found => Same(found.Station, station))), double.NaN) is var still && !double.IsNaN(still))
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D still has an override at station {still:0.###} after clearing it, so nothing was changed.");
+      }
+
+      var expected = Overridden(baseline).Sum(region => ((List<Dictionary<string, object?>>)region["stations"]!).Count);
+      PostCommitVerification.ExpectFact<Corridor>(corridor.ObjectId, $"{expected} station(s) with an override",
+        saved => baselineIndex < saved.Baselines.Count
+          && saved.Baselines[baselineIndex].BaselineRegions.Cast<BaselineRegion>().Sum(region => region.GetOverriddenStations().Length) == expected);
+      return new Dictionary<string, object?>
+      {
+        ["corridorName"] = corridor.Name,
+        ["baseline"] = baseline.Name,
+        ["changed"] = done,
+        ["clearedStations"] = cleared,
+        ["regions"] = Overridden(baseline),
+        ["note"] = "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
+      };
+    });
+  }
+
+  /// <summary>One asked-for change: a value, or the design value back.</summary>
+  private sealed record Change(double Station, string Subassembly, string Parameter, JsonValue? Value, bool Clear, string? Comment);
+
+  private static JsonRpcDispatchException Bad(string message) => new("CIVIL3D.INVALID_INPUT", message);
+
+  /// <summary>Whether two stations are the same section (Civil 3D's processed stations carry rounding).</summary>
+  private static bool Same(double one, double other) => Math.Abs(one - other) <= 1e-3;
+
+  private static List<Change> ReadChanges(JsonArray? rows)
+  {
+    var changes = new List<Change>();
+    if (rows is { Count: > 200 }) throw Bad("overrides takes at most 200 rows in one call.");
+    for (var index = 0; index < (rows?.Count ?? 0); index++)
+    {
+      if (rows![index] is not JsonObject row) throw Bad($"overrides[{index}] must be an object.");
+      var clear = PluginRuntime.GetOptionalBool(row, "clear") ?? false;
+      var value = row["value"] as JsonValue;
+      if (clear == (value != null)) throw Bad($"overrides[{index}] needs a value, or clear=true to put the design value back (not both).");
+      changes.Add(new Change(PluginRuntime.GetRequiredDouble(row, "station"), PluginRuntime.GetRequiredString(row, "subassembly"),
+        PluginRuntime.GetRequiredString(row, "parameter"), value, clear, PluginRuntime.GetOptionalString(row, "comment")));
+    }
+
+    return changes;
+  }
+
+  /// <summary>The section built at a station of the baseline and its region, or a refusal naming the nearest ones.</summary>
+  private static (BaselineRegion Region, AppliedAssembly Section) SectionAt(Baseline baseline, double station)
+  {
+    var all = new List<double>();
+    foreach (BaselineRegion region in baseline.BaselineRegions)
+    {
+      foreach (var (built, section) in CorridorCommands.RegionSections(baseline, region))
+      {
+        if (Same(built, station)) return (region, section());
+        all.Add(built);
+      }
+    }
+
+    var near = all.Distinct().OrderBy(item => Math.Abs(item - station)).Take(4).OrderBy(item => item).Select(item => item.ToString("0.###", CultureInfo.InvariantCulture));
+    throw Bad($"The corridor has no section at station {station:0.###} on baseline '{baseline.Name}' (nearest: {string.Join(", ", near)}). Use one of those, or add the station with region_edit addStations.");
+  }
+
+  private static IAppliedSubassemblyParam Find(Transaction transaction, Baseline baseline, Change change)
+  {
+    var parts = SectionAt(baseline, change.Station).Section.GetAppliedSubassemblies().Cast<AppliedSubassembly>()
+      .Select(part => (Name: NameOf(transaction, part), Part: part)).ToList();
+    var named = parts.Where(part => string.Equals(part.Name, change.Subassembly, StringComparison.OrdinalIgnoreCase)).ToList();
+    if (named.Count == 0) throw LookupUtils.NotFound("Subassembly", change.Subassembly, parts.Select(part => part.Name), $"in the section at station {change.Station:0.###}");
+    if (named.Count > 1) throw Bad($"The section at station {change.Station:0.###} has {named.Count} subassemblies named '{change.Subassembly}': give them different names first.");
+    var known = named[0].Part.Parameters;
+    return known.FirstOrDefault(item => string.Equals(item.KeyName, change.Parameter, StringComparison.OrdinalIgnoreCase))
+      ?? known.FirstOrDefault(item => string.Equals(item.DisplayName, change.Parameter, StringComparison.OrdinalIgnoreCase))
+      ?? throw LookupUtils.NotFound("Parameter", change.Parameter, known.Select(item => item.KeyName), $"on subassembly '{named[0].Name}'");
+  }
+
+  private static string NameOf(Transaction transaction, AppliedSubassembly part) =>
+    part.SubassemblyId.IsNull || part.SubassemblyId.IsErased ? "(subassembly no longer in the drawing)"
+      : CivilObjectUtils.GetRequiredObject<Subassembly>(transaction, part.SubassemblyId, OpenMode.ForRead).Name;
+
+  /// <summary>Sets the value in the parameter's own type; CIVIL3D.INVALID_INPUT when the value isn't of that type.</summary>
+  private static void SetValue(IAppliedSubassemblyParam parameter, Change change)
+  {
+    switch (parameter)
+    {
+      case AppliedSubassemblyParam<double> number when change.Value!.TryGetValue<double>(out var value) && double.IsFinite(value): number.Value = value; break;
+      case AppliedSubassemblyParam<int> whole when change.Value!.TryGetValue<double>(out var value) && value == Math.Floor(value) && Math.Abs(value) < int.MaxValue: whole.Value = (int)value; break;
+      case AppliedSubassemblyParam<bool> yesNo when change.Value!.TryGetValue<bool>(out var value): yesNo.Value = value; break;
+      case AppliedSubassemblyParam<string> text when change.Value!.TryGetValue<string>(out var value): text.Value = value; break;
+      default:
+        throw Bad($"{parameter.KeyName} on '{change.Subassembly}' takes a {TypeName(parameter)}, not {change.Value!.ToJsonString()}. Nothing was changed.");
+    }
+  }
+
+  private static string TypeName(IAppliedSubassemblyParam parameter) => parameter.ValueType switch
+  {
+    var type when type == typeof(double) => "number",
+    var type when type == typeof(int) => "whole number",
+    var type when type == typeof(bool) => "true or false",
+    var type when type == typeof(string) => "text",
+    var type => type?.Name ?? "value of a kind this can't set",
+  };
+
+  private static bool Matches(object? kept, JsonValue asked) => kept switch
+  {
+    double number => asked.TryGetValue<double>(out var value) && Math.Abs(number - value) <= 1e-6 * Math.Max(1, Math.Abs(value)),
+    int whole => asked.TryGetValue<double>(out var value) && whole == value,
+    bool yesNo => asked.TryGetValue<bool>(out var value) && yesNo == value,
+    string text => asked.TryGetValue<string>(out var value) && text == value,
+    _ => false,
+  };
+
+  private static Dictionary<string, object?> Describe(IAppliedSubassemblyParam parameter) => new()
+  {
+    ["parameter"] = parameter.KeyName,
+    ["label"] = parameter.DisplayName,
+    ["value"] = Plain(parameter.ValueAsObject),
+    ["designValue"] = Plain(parameter.DesignValueAsObject),
+    ["overridden"] = parameter.IsOverriden,
+    ["comment"] = string.IsNullOrWhiteSpace(parameter.Comment) ? null : parameter.Comment,
+  };
+
+  private static object? Plain(object? value) => value switch
+  {
+    null => null,
+    double number => double.IsFinite(number) ? Math.Round(number, 6) : null,
+    int or bool or string => value,
+    _ => value.ToString(),
+  };
+
+  private static List<Dictionary<string, object?>> Overridden(Baseline baseline) =>
+    baseline.BaselineRegions.Cast<BaselineRegion>().Select((region, index) => new Dictionary<string, object?>
+    {
+      ["regionIndex"] = index,
+      ["name"] = region.Name,
+      ["stations"] = region.GetOverriddenStations().Select(item => new Dictionary<string, object?>
+      {
+        ["station"] = Math.Round(item.Station, 4),
+        ["parameter"] = item.IsParameterOverridden,
+        ["shape"] = item.IsGeometryOverridden,
+      }).ToList(),
+    }).ToList();
+
+  private static string Stations(Baseline baseline)
+  {
+    var stations = baseline.BaselineRegions.Cast<BaselineRegion>().SelectMany(region => region.GetOverriddenStations())
+      .Select(item => item.Station.ToString("0.###", CultureInfo.InvariantCulture)).Take(30).ToList();
+    return stations.Count == 0 ? "none" : string.Join(", ", stations);
+  }
+}

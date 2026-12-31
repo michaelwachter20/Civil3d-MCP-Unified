@@ -104,8 +104,8 @@ public static class CivilExecution
   /// </summary>
   public static async Task<T> ExecuteAsync<T>(Func<Document, CivilDocument, Database, Transaction, T> action, bool write, bool followView = true)
   {
-    // The user's limit on the ribbon (AiPermissions): Read only refuses every drawing change the AI asks for.
-    if (write) AiPermissions.RequireDrawingWrite();
+    // The user's limits on the ribbon (AiPermissions): refused here, or the user asked first, before it takes a turn.
+    if (write) await AiPermissions.RequireDrawingWriteAsync();
 
     Task<T> Run()
     {
@@ -688,9 +688,9 @@ public static class CivilExecution
   /// A write through COM, which opens objects itself and can find them already open in a transaction: under the
   /// document lock with none, so the action starts its own only where it needs one.
   /// </summary>
-  public static Task<T> WithDocumentLockAsync<T>(Func<Document, CivilDocument, T> action)
+  public static async Task<T> WithDocumentLockAsync<T>(Func<Document, CivilDocument, T> action)
   {
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     Task<T> Run()
     {
       // Again once the work starts, as in ExecuteAsync.
@@ -703,7 +703,7 @@ public static class CivilExecution
       return Task.FromResult(result);
     }
 
-    return ExecuteInCommandContextAsync(Run);
+    return await ExecuteInCommandContextAsync(Run);
   }
 
   /// <summary>

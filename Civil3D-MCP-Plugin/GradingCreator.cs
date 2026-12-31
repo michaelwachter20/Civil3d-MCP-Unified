@@ -74,7 +74,7 @@ internal static class GradingCreator
     if (request.Target == GradingTargetType.Surface == string.IsNullOrWhiteSpace(surfaceName))
       throw Invalid("Give surfaceName, the surface to grade to, with target=surface and only then.");
 
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     Document? inGroup = null; // the drawing whose undo group is open
     string? wrongSurface = null; // why the grading is taken back
     var gradingId = ObjectId.Null;

@@ -104,6 +104,7 @@ const canonicalPipeInputShape = {
   name: z.string().optional(),
   networkName: z.string().optional(),
   targetNetwork: z.string().optional().describe("connect_pressure_networks: the network that stays"),
+  includeSizes: z.boolean().optional().describe("catalog_list: also each part size's dimensions with the units the catalog keeps them in"),
   sourceNetwork: z.string().optional().describe("connect_pressure_networks: the network whose parts move into it; it is gone afterwards"),
   outputPath: z.string().optional().describe("export_storm_sewers: the .stm file to write"),
   networkNames: z.array(z.string()).optional().describe("export_storm_sewers: gravity networks to write (default all with pipes)"),
@@ -261,7 +262,7 @@ const PipeAddStructureArgsSchema = z.object({
   rimElevation: z.number().optional(),
   sumpDepth: z.number().optional().describe(STRUCTURE_DEPTH_NOTE),
 });
-const PipeCatalogListArgsSchema = z.object({ action: z.literal("catalog_list"), partsList: z.string().optional() });
+const PipeCatalogListArgsSchema = z.object({ action: z.literal("catalog_list"), partsList: z.string().optional(), includeSizes: z.boolean().optional() });
 const PipeCalculateHglArgsSchema = z.object({
   action: z.literal("calculate_hgl"),
   networkName: z.string(),
@@ -846,7 +847,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: true,
       pluginMethods: ["listPipePartsCatalog"],
-      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("listPipePartsCatalog", { partsList: args.partsList })),
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("listPipePartsCatalog", { partsList: args.partsList, includeSizes: args.includeSizes })),
     },
     calculate_hgl: {
       action: "calculate_hgl",

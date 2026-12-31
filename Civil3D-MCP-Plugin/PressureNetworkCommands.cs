@@ -387,7 +387,7 @@ public static class PressureNetworkCommands
       return (stays.ObjectId, goes.ObjectId, PartIds(goes), CivilObjectUtils.GetName(stays) ?? targetName, CivilObjectUtils.GetName(goes) ?? sourceName);
     });
 
-    AiPermissions.RequireDrawingWrite();
+    await AiPermissions.RequireDrawingWriteAsync();
     var missing = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
