@@ -124,7 +124,7 @@ public static class SurfaceBuildCommands
 
   /// <summary>
   /// surfaceBreaklinesFromPoints: joins COGO points into breaklines of TIN surface <c>name</c> by the first word of their
-  /// raw description: <c>codes</c> (required) such as EP takes EP, EP1, EP2, each its own line in point-number order.
+  /// raw description: <c>codes</c> (required) such as EP takes EP, EP1, EP2, each its own line in point-number order; EP1 takes only EP1.
   /// <c>pointGroup</c> narrows the points; <c>maxGap</c> starts a new line across a longer gap; <c>beginWord</c> and
   /// <c>endWord</c> are the field crew's words for starting and ending a line (EP1 BEG). <c>dryRun</c> lists the lines
   /// and adds nothing. Standard breaklines at the points' elevations; the points themselves are never changed, and a
@@ -151,7 +151,7 @@ public static class SurfaceBuildCommands
       var numbers = groupName == null ? null : PointCommands.GetPointNumbersForGroup(civilDoc, transaction, groupName);
       var shots = PointCommands.EnumeratePoints(civilDoc, transaction).Where(point => numbers == null || numbers.Contains(point.PointNumber))
         .Select(point => new FieldShot(point.PointNumber, point.RawDescription ?? "", point.Easting, point.Northing, point.Elevation)).ToList();
-      var noHeight = shots.Where(shot => !double.IsFinite(shot.Z) || shot.Z < -99_999).Select(shot => shot.Number).ToHashSet();
+      var noHeight = shots.Where(shot => (!double.IsFinite(shot.Z) || shot.Z <= -99_999) && FieldMath.HasCode(shot.Description, codes)).Select(shot => shot.Number).ToHashSet();
       var (strings, alone) = FieldMath.JoinByCode(shots.Where(shot => !noHeight.Contains(shot.Number)), codes, maxGap, beginWord, endWord);
       if (strings.Count == 0)
       {
@@ -161,13 +161,14 @@ public static class SurfaceBuildCommands
       }
 
       var warnings = new List<string>();
+      if (surface.BoundariesDefinition.Count > 0)
+      {
+        warnings.Add("The surface already has a boundary: these breaklines come after it, so one that runs outside an outer boundary can grow the surface past it.");
+      }
+
+      if (noHeight.Count > 0) warnings.Add($"{noHeight.Count} shot(s) with these codes have no elevation and were left out: a line runs straight from the shot before to the one after.");
       if (write)
       {
-        if (surface.BoundariesDefinition.Count > 0)
-        {
-          warnings.Add("The surface already has a boundary: these breaklines come after it, so one that runs outside an outer boundary can grow the surface past it.");
-        }
-
         var expected = surface.BreaklinesDefinition.Count + strings.Count;
         foreach (var item in strings)
         {
@@ -193,7 +194,9 @@ public static class SurfaceBuildCommands
           ["longestGap"] = Math.Round(item.Shots.Zip(item.Shots.Skip(1), (a, b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y))).Max(), 3),
         }).ToList(),
         ["shotsAlone"] = alone.Take(100).Select(shot => shot.Number).ToList(),
-        ["shotsWithoutElevation"] = noHeight.Count,
+        ["shotsAloneCount"] = alone.Count,
+        ["shotsWithoutElevation"] = noHeight.Order().Take(100).ToList(),
+        ["shotsWithoutElevationCount"] = noHeight.Count,
         ["warnings"] = warnings,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = write

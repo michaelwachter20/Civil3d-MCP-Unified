@@ -89,8 +89,15 @@ public static class FieldMath
 
   private static string[] Words(string description) => (description ?? "").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
 
+  /// <summary>Whether a shot's first word is <paramref name="code"/>: EP takes EP, EP1 and EP12; EP1 takes only EP1, not
+  /// EP10.</summary>
   private static bool IsCode(string word, string code) =>
-    word.StartsWith(code, StringComparison.OrdinalIgnoreCase) && word.Skip(code.Length).All(char.IsDigit);
+    word.StartsWith(code, StringComparison.OrdinalIgnoreCase)
+    && (word.Length == code.Length || !char.IsDigit(code[^1]) && word.Skip(code.Length).All(char.IsDigit));
+
+  /// <summary>Whether the first word of a raw description is one of <paramref name="codes"/>, with or without a line number.</summary>
+  public static bool HasCode(string description, IReadOnlyList<string> codes) =>
+    Words(description) is { Length: > 0 } words && codes.Any(code => IsCode(words[0], code));
 
   private static bool Has(string[] words, string? word) =>
     !string.IsNullOrWhiteSpace(word) && words.Skip(1).Any(item => string.Equals(item, word.Trim(), StringComparison.OrdinalIgnoreCase));

@@ -476,7 +476,7 @@ const canonicalCorridorInputShape = {
   clearAddedStations: z.boolean().optional().describe("region_edit: first remove the sections added by hand"),
   regions: z.array(CorridorRegionRowSchema).optional().describe("regions_add: the table, a row per region (1-200)"),
   subassemblyName: z.string().optional().describe("transitions_set: whose parameters change (transitions_get lists them)"),
-  setName: z.string().optional().describe("transitions_set: the set's name; one of the same name is replaced"),
+  setName: z.string().optional().describe("transitions_set: the set's name; one of the same name is replaced. Needed when the subassembly already has a set"),
   transitions: z.array(CorridorTransitionSchema).optional().describe("transitions_set: {parameter, startStation, endStation, startValue, endValue, type?}, values in the unit transitions_get shows"),
   remove: z.array(z.string()).optional().describe("transitions_set: names of sets to take out"),
   codes: z.array(z.string()).optional().describe("stakeout_list: point codes to list, * and ? allowed (section_at shows a corridor's codes)"),

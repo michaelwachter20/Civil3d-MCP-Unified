@@ -55,8 +55,8 @@ public static class CorridorTransitionCommands
   /// setCorridorTransitions: one transition set for subassembly <c>subassemblyName</c> of corridor <c>corridorName</c>
   /// (both required): <c>transitions</c> [{parameter, startStation, endStation, startValue, endValue, type}], where type
   /// is linear (default), bay_taper, cubic_in, cubic_out, parabolic_in, parabolic_out or reverse_parabolic. The set is
-  /// called <c>setName</c> (default the subassembly's name with " transition") and replaces one of the same name; every
-  /// other set stays. <c>remove</c> [names] takes sets out (with no transitions, that is all it does). Values are in the
+  /// called <c>setName</c> and replaces one of the same name; without setName it is the subassembly's name with
+  /// " transition", which never replaces a set that is there. Every other set stays. <c>remove</c> [names] takes sets out (with no transitions, that is all it does). Values are in the
   /// parameter's own unit, as transitions_get shows it now. Each transition must lie in one region that has the
   /// subassembly. Rebuilds the corridor once. CIVIL3D.INVALID_INPUT names what is wrong before anything changes.
   /// </summary>
@@ -69,7 +69,8 @@ public static class CorridorTransitionCommands
     var remove = (PluginRuntime.GetParameter(parameters, "remove") as JsonArray)?.Select(node => node?.GetValue<string>() ?? "").Where(name => name.Length > 0).ToList() ?? new List<string>();
     if (rows.Count == 0 && remove.Count == 0) throw Bad("Give transitions (what changes where), or remove (names of sets to take out).");
     if (rows.Count > 0 && string.IsNullOrWhiteSpace(subassemblyName)) throw Bad("subassemblyName is required with transitions.");
-    var setName = PluginRuntime.GetOptionalString(parameters, "setName") ?? subassemblyName + " transition";
+    var givenName = PluginRuntime.GetOptionalString(parameters, "setName");
+    var setName = givenName ?? subassemblyName + " transition";
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -85,6 +86,14 @@ public static class CorridorTransitionCommands
         if (sets.All(set => !Same(set.Name, name))) throw LookupUtils.NotFound("Transition set", name, sets.Select(set => set.Name), $"on baseline '{baseline.Name}'");
       }
 
+      var old = rows.Count > 0 ? sets.FirstOrDefault(set => Same(set.Name, setName) && !remove.Any(name => Same(set.Name, name))) : null;
+      if (old != null && givenName == null)
+      {
+        var there = string.Join("; ", Enumerable.Range(0, old.TransitionCount).Select(old.GetTransitionAt).Select(item => item.HasStartStation && item.HasEndStation ? $"{item.ParameterName} from {item.StartStation:0.##} to {item.EndStation:0.##}" : item.ParameterName));
+        throw Bad($"The baseline already has a transition set '{old.Name}' ({there}). To add another, give setName a new name; to replace that one, give setName '{old.Name}' with every transition it should have. Nothing was changed.");
+      }
+
+      var replaced = old == null ? null : Describe(old);
       var kept = sets.Where(set => !remove.Any(name => Same(set.Name, name)) && !(rows.Count > 0 && Same(set.Name, setName))).ToList();
       Dictionary<string, object?>? made = null;
       if (rows.Count > 0)
@@ -120,10 +129,11 @@ public static class CorridorTransitionCommands
         ["corridorName"] = corridor.Name,
         ["baseline"] = baseline.Name,
         ["set"] = made,
-        ["replaced"] = rows.Count > 0 && sets.Any(item => Same(item.Name, setName)),
+        ["replaced"] = replaced != null,
+        ["replacedSet"] = replaced,
         ["removed"] = remove,
         ["transitionSets"] = baseline.getTransitions().Select(Describe).ToList(),
-        ["note"] = "The corridor was rebuilt. Check a section inside the transition with section_at (exactStation=true).",
+        ["note"] = (replaced == null ? "" : $"The set '{setName}' that was there is gone (replacedSet shows it). ") + "The corridor was rebuilt. Check a section inside the transition with section_at (exactStation=true).",
       };
     });
   }

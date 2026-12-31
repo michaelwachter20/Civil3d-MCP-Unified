@@ -76,6 +76,16 @@ internal static class AdditionsChecks
     Must(path == "SEE C:\\\\Plans \\{A\\}\\PB" && TextReplaceMath.PlainText(path) == "SEE C:\\Plans {A}\nB", "a path as a replacement");
     Must(TextReplaceMath.PlainText("90\\U+00B0 \\S1/2;\\~x") == "90\u00B0 1/2 x", "symbols, stacks and hard spaces");
     Must(TextReplaceMath.InlineFonts("{\\fArial Narrow|b0;a}\\Fromans.shx;b").SequenceEqual(new[] { "Arial Narrow", "romans.shx" }), "fonts written into the text");
+    // Symbol codes: %%c, %%d, %%u and \U+ aren't words.
+    Must(TextReplaceMath.Replace("%%uSTORM PROFILE", "STORM", "SEWER", false, true) is ("%%uSEWER PROFILE", 1), "a word after an underline code");
+    Must(TextReplaceMath.Replace("8%%cPVC", "CP", "CTRL PT", false, false) is ("8%%cPVC", 0), "a code's letter isn't the start of a word");
+    Must(TextReplaceMath.Replace("8%%cPVC", "PVC", "DIP", false, true) is ("8%%cDIP", 1), "a word after a diameter sign");
+    Must(TextReplaceMath.Replace("AB%%uCD", "CD", "X", false, true).Count == 0 && TextReplaceMath.Replace("AB%%uCD", "ABCD", "X", false, false).Count == 0, "a word that goes on across an underline code");
+    Must(TextReplaceMath.Replace("8%%c PVC", "%%C", " DIA", false, false) is ("8 DIA PVC", 1), "a code asked for by name");
+    Must(TextReplaceMath.Replace("90\\U+00B0 B", "B", "X", false, false) is ("90\\U+00B0 X", 1), "a Unicode code's letters");
+    Must(TextReplaceMath.Replace("50%% D", "D", "X", false, false) is ("50%% X", 1), "two percent signs and a space are no code");
+    Must(TextReplaceMath.PlainLine("%%u8%%c 90%%d %%p1 5%%% %%065%%u") == "8\u2300 90\u00B0 \u00B11 5% A", "single-line symbols as read");
+    Must(TextReplaceMath.ReplaceInMText("8%%c\\H1x;PVC %%d", "PVC", "DIP", false, true) is ("8%%c\\H1x;DIP %%d", 1) && TextReplaceMath.PlainText("8%%c\\~x") == "8\u2300 x", "symbols in multiline text");
     Must(TextReplaceMath.ReplaceInMText("tail\\", "tail", "x", true, false).Contents == "x\\", "a lone backslash at the end");
   }
 
@@ -95,6 +105,10 @@ internal static class AdditionsChecks
     Must(FieldMath.JoinByCode(shots, new[] { "EP" }, null, null, null).Strings[0].Shots.Count == 5, "no gap limit joins them all");
 
     var words = new[] { Shot(1, "TC BEG", 0), Shot(2, "TC", 5), Shot(3, "TC END", 10), Shot(4, "TC", 15), Shot(5, "TC BEG", 20), Shot(6, "TC", 25) };
+    var numbered = new[] { "EP1", "EP10", "EP1", "ep10", "EP", "EP1 X" }.Select((text, index) => Shot((uint)index + 1, text, index * 10)).ToList();
+    var (only, _) = FieldMath.JoinByCode(numbered, new[] { "EP1" }, null, null, null);
+    Must(only.Count == 1 && only[0].Shots.Select(shot => shot.Number).SequenceEqual(new uint[] { 1, 3, 6 }), "EP1 takes EP1 only, not EP10");
+    Must(FieldMath.HasCode("ep12 beg", new[] { "EP" }) && !FieldMath.HasCode("EPX", new[] { "EP" }) && !FieldMath.HasCode("", new[] { "EP" }), "which shots have a code");
     var (parts, single) = FieldMath.JoinByCode(words, new[] { "TC" }, null, "beg", "end");
     Must(parts.Count == 2 && parts[0].Shots.Count == 3 && parts[1].Shots.Count == 2 && single.Single().Number == 4, "begin and end words cut the line");
   }
@@ -127,6 +141,11 @@ internal static class AdditionsChecks
     Must(points.Count == 1 && Near(points[0], 150), "the crossing is halfway");
     Must(loops.Count == 2 && loops[0] is { Balanced: true, From: 0, Peak: 1000, PeakStation: 100 } && Near(loops[0].To, 150)
       && loops[1] is { Balanced: false, To: 200, Peak: -1000 }, "one loop up-station, one open loop short of material");
+    Must(loops[0] is { Moved: 1000, LeftOver: 0 } && loops[1] is { Moved: 0, LeftOver: -1000 }, "a loop that only fills moves nothing: it is short");
+    static List<EarthworkRow> Ordinates(params double[] values) => values.Select((value, index) => new EarthworkRow(index * 100, 0, 0, 0, 0, 0, 0, value)).ToList();
+    Must(EarthworkMath.Balance(Ordinates(0, 1000, 300, 900, 0)).Loops is [{ Balanced: true, Moved: 1600, Peak: 1000, LeftOver: 0 }], "two humps: 1,000 and 600 moved");
+    Must(EarthworkMath.Balance(Ordinates(0, 2000, 5000)).Loops is [{ Balanced: false, Moved: 0, LeftOver: 5000 }], "all cut: nothing is moved, all is left over");
+    Must(EarthworkMath.Balance(Ordinates(0, -800, -300)).Loops is [{ Balanced: false, Moved: 500, LeftOver: -300, Peak: -800 }], "part of the fill is met from later cut");
     Must(EarthworkMath.Balance(Rows((0, 0, 0), (50, 0, 0), (100, 0, 0))) is { BalancePoints.Count: 0, Loops.Count: 0 }, "no earth, no balance points");
   }
 }

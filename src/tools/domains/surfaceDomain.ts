@@ -376,7 +376,7 @@ const canonicalSurfaceInputShape = {
   maximumElevation: z.number().optional().describe("build_options_set: points above this are left out"),
   crossingBreaklines: CrossingBreaklinesSchema.optional().describe("build_options_set: whose elevation counts where breaklines cross"),
   turnOff: z.array(BuildLimitSchema).optional().describe("build_options_set: limits to switch off"),
-  codes: z.array(z.string()).optional().describe("breaklines_from_points: field codes to join, the first word of the raw description (EP takes EP, EP1, EP2, each its own line)"),
+  codes: z.array(z.string()).optional().describe("breaklines_from_points: field codes to join, the first word of the raw description (EP takes EP, EP1, EP2, each its own line; EP1 takes only EP1)"),
   maxGap: z.number().positive().optional().describe("breaklines_from_points: a longer gap between shots starts a new line"),
   beginWord: z.string().optional().describe("breaklines_from_points: the crew's word that starts a line (EP1 BEG)"),
   endWord: z.string().optional().describe("breaklines_from_points: the crew's word that ends a line"),

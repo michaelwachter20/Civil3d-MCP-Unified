@@ -26,9 +26,10 @@ public sealed record EarthworkRow(
   double Station, double CutArea, double FillArea, double CutVolume, double FillVolume,
   double CumulativeCut, double CumulativeFill, double MassOrdinate);
 
-/// <summary>One loop of the mass diagram: its stations, the largest ordinate in it (the volume moved) and where, and
-/// whether it closes at a balance point.</summary>
-public sealed record HaulLoop(double From, double To, double Peak, double PeakStation, bool Balanced);
+/// <summary>One loop of the mass diagram: its stations, the largest ordinate in it and where, whether it closes at a
+/// balance point, the volume moved from cut to fill inside it, and what is left over (positive) or missing (negative)
+/// at its end, 0 when it closes.</summary>
+public sealed record HaulLoop(double From, double To, double Peak, double PeakStation, bool Balanced, double Moved, double LeftOver);
 
 /// <summary>Section areas and average-end-area volumes, in the drawing's units (areas in square units, volumes cubed).</summary>
 public static class EarthworkMath
@@ -112,7 +113,9 @@ public static class EarthworkMath
   /// <summary>
   /// The mass-haul reading of <paramref name="rows"/>: where the mass ordinate comes back to zero (balance points: cut
   /// and fill, with their factors, are equal from the start to there), and the loops between them. In a loop above zero
-  /// the material moves up-station (cut before fill), below it down-station; its peak is the volume moved. A crossing
+  /// the material moves up-station (cut before fill), below it down-station. The volume moved is every
+  /// stretch of the ordinate away from zero added up (the peak alone is only right for one hump), less what the loop ends
+  /// with. A crossing
   /// between two sections is placed on the straight line between their ordinates. The last loop is open when the
   /// ordinate doesn't end at zero: that much is left over (positive) or missing.
   /// Idea from the 2026-12-29 reviews (medmonie, ideas only; new-acad); written fresh.
@@ -125,13 +128,13 @@ public static class EarthworkMath
     // Rounding noise of large volumes isn't a balance point.
     var zero = Math.Max(1e-9, rows.Max(row => Math.Abs(row.MassOrdinate)) * 1e-9);
     var from = rows[0].Station;
-    double peak = 0, peakStation = from;
+    double peak = 0, peakStation = from, away = 0, before = 0;
     void Close(double station, bool balanced)
     {
-      if (Math.Abs(peak) > zero) loops.Add(new HaulLoop(from, station, peak, peakStation, balanced));
+      if (Math.Abs(peak) > zero) loops.Add(new HaulLoop(from, station, peak, peakStation, balanced, balanced ? away : Math.Max(0, away - Math.Abs(before)), balanced ? 0 : before));
       if (balanced) points.Add(station);
       from = station;
-      peak = 0;
+      peak = away = before = 0;
       peakStation = station;
     }
 
@@ -150,6 +153,8 @@ public static class EarthworkMath
         Close(rows[index - 1].Station + (rows[index].Station - rows[index - 1].Station) * last / (last - now), true);
       }
 
+      away += Math.Max(0, Math.Abs(now) - Math.Abs(before));
+      before = now;
       if (Math.Abs(now) > Math.Abs(peak))
       {
         peak = now;

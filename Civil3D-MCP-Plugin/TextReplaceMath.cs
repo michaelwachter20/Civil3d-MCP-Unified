@@ -3,6 +3,8 @@
 // (\fArial|b1; \H2.5x; \P {...}) mixed in with the words, so a plain string replace of "f" or "H2" would break the
 // format, and a word whose letters are split by a code can't be replaced without losing that code. Words are therefore
 // changed only between codes, and the caller is told how many matches a code splits.
+// Both kinds of text also have symbol codes (%%c a diameter, %%d a degree, %%u underline on and off, \U+00B0): their letters
+// aren't words either, unless the words looked for have a %% code themselves.
 // Idea of a drawing-wide find and replace with a preview: Jjo37/new-acad (MIT; review of 2026-12-29); written fresh.
 using System.Text;
 
@@ -27,6 +29,8 @@ public static class TextReplaceMath
   {
     if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(find)) return (text ?? "", 0);
     var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+    var marks = Marks(text);
+    var wantsCodes = find.Contains("%%", StringComparison.Ordinal) || find.Contains("\\U+", StringComparison.Ordinal);
     var result = new StringBuilder(text.Length);
     var count = 0;
     var from = 0;
@@ -34,7 +38,8 @@ public static class TextReplaceMath
     {
       var at = text.IndexOf(find, from, comparison);
       if (at < 0) break;
-      if (wholeWord && !StandsAlone(before + text + after, before.Length + at, find.Length))
+      var inCode = !wantsCodes && Array.FindIndex(marks, at, find.Length, mark => mark != Mark.Word) >= 0;
+      if (inCode || wholeWord && !StandsAlone(text, marks, at, find.Length, before, after))
       {
         result.Append(text, from, at - from + 1);
         from = at + 1;
@@ -100,14 +105,78 @@ public static class TextReplaceMath
         continue;
       }
 
-      for (var index = 0; index < text.Length; index++)
-      {
-        if (text[index] == '\\' && index + 1 < text.Length) index++;
-        result.Append(text[index]);
-      }
+      result.Append(Symbols(text, escaped: true));
     }
 
     return result.ToString();
+  }
+
+  /// <summary>Single-line text as a reader sees it: %%c a diameter sign, %%d a degree sign, %%u and the like gone.</summary>
+  public static string PlainLine(string text) => Symbols(text, escaped: false);
+
+  private static string Symbols(string text, bool escaped)
+  {
+    var marks = Marks(text);
+    var result = new StringBuilder(text.Length);
+    for (var index = 0; index < text.Length; index++)
+    {
+      if (marks[index] == Mark.Word)
+      {
+        if (escaped && text[index] == '\\' && index + 1 < text.Length) index++;
+        result.Append(text[index]);
+        continue;
+      }
+
+      var length = CodeLength(text, index);
+      if (marks[index] == Mark.Symbol)
+      {
+        result.Append(char.ToLowerInvariant(text[index + 2]) switch
+        {
+          _ when text[index] == '\\' => (char)int.Parse(text.AsSpan(index + 3, 4), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture),
+          'c' => '\u2300',
+          'd' => '\u00B0',
+          'p' => '\u00B1',
+          '%' => '%',
+          _ => (char)int.Parse(text.AsSpan(index + 2, 3), System.Globalization.CultureInfo.InvariantCulture),
+        });
+      }
+
+      index += length - 1;
+    }
+
+    return result.ToString();
+  }
+
+  /// <summary>What a letter of the text is part of: a word, a code that draws a symbol, or one that only switches
+  /// underline, overline or strikethrough on or off.</summary>
+  private enum Mark : byte { Word, Symbol, Switch }
+
+  private static Mark[] Marks(string text)
+  {
+    var marks = new Mark[text.Length];
+    for (var index = 0; index < text.Length; index++)
+    {
+      var length = CodeLength(text, index);
+      if (length == 0) continue;
+      Array.Fill(marks, text[index] == '%' && "uokUOK".Contains(text[index + 2]) ? Mark.Switch : Mark.Symbol, index, length);
+      index += length - 1;
+    }
+
+    return marks;
+  }
+
+  /// <summary>How long the symbol code starting at <paramref name="at"/> is, or 0 when none does.</summary>
+  private static int CodeLength(string text, int at)
+  {
+    if (text[at] == '\\')
+    {
+      return at + 6 < text.Length && text[at + 1] == 'U' && text[at + 2] == '+' && (at == 0 || text[at - 1] != '\\')
+        && text.AsSpan(at + 3, 4).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0 ? 7 : 0;
+    }
+
+    if (text[at] != '%' || at + 2 >= text.Length || text[at + 1] != '%') return 0;
+    if ("cdpuokCDPUOK%".Contains(text[at + 2])) return 3;
+    return at + 4 < text.Length && char.IsAsciiDigit(text[at + 2]) && char.IsAsciiDigit(text[at + 3]) && char.IsAsciiDigit(text[at + 4]) ? 5 : 0;
   }
 
   /// <summary>The font names written into multiline text itself (\fArial|b0|i0; and \Fromans.shx;), which a text style's
@@ -195,7 +264,16 @@ public static class TextReplaceMath
     for (var at = index + step; at >= 0 && at < runs.Count; at += step)
     {
       var (text, isCode) = runs[at];
-      if (!isCode) return step > 0 ? text[..1] : text[^1..];
+      if (!isCode)
+      {
+        // The run's own letter at that end; a symbol there is no letter, and a run of switches only is looked past.
+        var marks = Marks(text);
+        var spot = step > 0 ? 0 : text.Length - 1;
+        while (spot >= 0 && spot < text.Length && marks[spot] == Mark.Switch) spot += step;
+        if (spot < 0 || spot >= text.Length) continue;
+        return marks[spot] == Mark.Symbol ? "" : text[spot].ToString();
+      }
+
       if (text is "\\P" or "\\N" or "\\X" or "\\~" || text.StartsWith("\\S", StringComparison.Ordinal) || text.StartsWith("\\U", StringComparison.Ordinal)) return "";
     }
 
@@ -209,10 +287,18 @@ public static class TextReplaceMath
     .Replace("\\", "\\\\").Replace("{", "\\{").Replace("}", "\\}")
     .Replace("\r\n", "\\P").Replace("\n", "\\P");
 
-  private static bool StandsAlone(string text, int at, int length)
+  /// <summary>Whether the match touches no letter, digit or underscore. A switch (%%u) isn't seen, so the letter past it
+  /// counts; a symbol is no letter.</summary>
+  private static bool StandsAlone(string text, Mark[] marks, int at, int length, string before, string after)
   {
     static bool Part(char letter) => char.IsLetterOrDigit(letter) || letter == '_';
-    return (at == 0 || !Part(text[at - 1]) || !Part(text[at]))
-      && (at + length >= text.Length || !Part(text[at + length]) || !Part(text[at + length - 1]));
+    bool Touches(int spot, int step, string beyond)
+    {
+      while (spot >= 0 && spot < text.Length && marks[spot] == Mark.Switch) spot += step;
+      if (spot < 0 || spot >= text.Length) return beyond.Length > 0 && Part(beyond[0]);
+      return marks[spot] == Mark.Word && Part(text[spot]);
+    }
+
+    return (!Part(text[at]) || !Touches(at - 1, -1, before)) && (!Part(text[at + length - 1]) || !Touches(at + length, 1, after));
   }
 }

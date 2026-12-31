@@ -62,6 +62,7 @@ public static class TextCommands
   {
     var rows = new List<Dictionary<string, object?>>();
     var skipped = new List<Dictionary<string, object?>>();
+    var blocksChanged = new HashSet<ObjectId>();
     int found = 0, texts = 0, changed = 0, split = 0, listed = 0;
     foreach (var spot in Spots(database, transaction, search))
     {
@@ -69,7 +70,8 @@ public static class TextCommands
         ? TextReplaceMath.ReplaceInMText(spot.Raw, search.Find, search.Replacement ?? search.Find, search.MatchCase, search.WholeWord)
         : TextReplaceMath.Replace(spot.Raw, search.Find, search.Replacement ?? search.Find, search.MatchCase, search.WholeWord);
       var shown = spot.IsMText ? TextReplaceMath.PlainText(spot.Raw) : spot.Raw;
-      var visible = spot.IsMText ? Math.Max(count, TextReplaceMath.Replace(shown, search.Find, "", search.MatchCase, search.WholeWord).Count) : count;
+      var asRead = spot.IsMText ? shown : TextReplaceMath.PlainLine(spot.Raw);
+      var visible = Math.Max(count, TextReplaceMath.Replace(asRead, search.Find, "", search.MatchCase, search.WholeWord).Count);
       if (visible == 0) continue;
       found += visible;
       texts++;
@@ -84,7 +86,7 @@ public static class TextCommands
         ["text"] = Short(shown),
         ["matches"] = visible,
       };
-      var reason = spot.Locked ?? (broken > 0 ? $"{broken} match(es) are split by a format code inside the text (a colour or font change part way through the words), so they can't be changed safely" : null);
+      var reason = spot.Locked ?? (broken > 0 ? $"{broken} match(es) are split by a format code inside the text (a colour, font or underline change part way through the words), or are a symbol written as one, so they can't be changed safely" : null);
       if (search.Replacement != null)
       {
         if (reason != null)
@@ -93,11 +95,12 @@ public static class TextCommands
         }
 
         if (spot.Locked != null || count == 0 || after == spot.Raw) continue;
-        row["after"] = Short(spot.IsMText ? TextReplaceMath.PlainText(after) : after);
+        row["after"] = after.Length == 0 && spot.Owner is Dimension ? "(the measured value: the override is gone)" : Short(spot.IsMText ? TextReplaceMath.PlainText(after) : after);
         if (write)
         {
           spot.Write(after);
           changed++;
+          blocksChanged.Add(spot.Owner.BlockId);
           var expected = after;
           var reread = spot.Reread;
           if (changed <= 2000)
@@ -119,6 +122,14 @@ public static class TextCommands
         : $"'{search.Find}' was found {found} time(s), but none of it can be changed: {string.Join("; ", skipped.Select(item => (string)item["reason"]!).Distinct().Take(5))}. Nothing was changed.");
     }
 
+    // An insert of a dynamic block that isn't in its first state draws a copy of the definition (*U), which only this redraws.
+    foreach (var blockId in blocksChanged)
+    {
+      if (CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockId, OpenMode.ForRead) is not { IsDynamicBlock: true } block) continue;
+      block.UpgradeOpen();
+      block.UpdateAnonymousBlocks();
+    }
+
     return new Dictionary<string, object?>
     {
       ["find"] = search.Find,
@@ -131,7 +142,7 @@ public static class TextCommands
       ["skipped"] = skipped.Take(search.Limit).ToList(),
       ["skippedCount"] = skipped.Count,
       ["note"] = (write ? "Changed in one undo step. " : search.Replacement == null ? "" : "A preview: nothing was changed; replace_text does it. ")
-        + "Not looked at: Civil 3D labels and points, and xrefs"
+        + "Not looked at: Civil 3D labels and points, xrefs, bubbles (multileaders that hold a block), blocks inside table cells, and constant attributes"
         + (search.IncludeBlocks ? "." : "; text drawn inside blocks (not attributes) only with includeBlocks=true.")
         + (split > 0 ? $" {split} match(es) are split by a format code and stay as they are." : ""),
     };
@@ -184,7 +195,7 @@ public static class TextCommands
     var locked = LockedLayer(transaction, entity);
     switch (entity)
     {
-      // An attribute definition's words are the block's default, not what any sheet shows.
+      // An attribute definition's words are the block's default, not what a sheet shows (a constant one's are: the note says so).
       case AttributeDefinition:
         break;
       case DBText text:
@@ -203,13 +214,13 @@ public static class TextCommands
         }, saved => ((MText)saved).Contents);
         break;
       case MLeader { ContentType: ContentType.MTextContent } leader:
-        yield return new TextSpot(entity, "multileader", where, leader.MText.Contents, true, locked ?? FieldReason(leader), after =>
+        yield return new TextSpot(entity, "multileader", where, LeaderText(leader), true, locked ?? FieldReason(leader), after =>
         {
           leader.UpgradeOpen();
           using var words = leader.MText;
           words.Contents = after;
           leader.MText = words;
-        }, saved => ((MLeader)saved).MText.Contents);
+        }, saved => LeaderText((MLeader)saved));
         break;
       case Dimension dimension when !string.IsNullOrEmpty(dimension.DimensionText):
         yield return new TextSpot(entity, "dimension text override", where, dimension.DimensionText, true, locked ?? FieldReason(dimension), after =>
@@ -232,6 +243,14 @@ public static class TextCommands
 
         break;
     }
+  }
+
+  /// <summary>MLeader.MText hands out a copy each time: left to the garbage collector, thousands of them can take
+  /// Civil 3D down, so it is let go here.</summary>
+  private static string LeaderText(MLeader leader)
+  {
+    using var words = leader.MText;
+    return words.Contents;
   }
 
   private static IEnumerable<TextSpot> TableSpots(Table table, string where, string? locked)
@@ -319,28 +338,63 @@ public static class TextCommands
       var perStyle = new Dictionary<ObjectId, int>();
       var inline = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
       var blocks = CivilObjectUtils.GetRequiredObject<BlockTable>(transaction, database.BlockTableId, OpenMode.ForRead);
-      var textClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
-      var mtextClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+      void Used(ObjectId styleId, string? contents)
+      {
+        if (!styleId.IsNull) perStyle[styleId] = perStyle.GetValueOrDefault(styleId) + 1;
+        if (contents == null) return;
+        foreach (var name in TextReplaceMath.InlineFonts(contents).Distinct(StringComparer.OrdinalIgnoreCase)) inline[name] = inline.GetValueOrDefault(name) + 1;
+      }
+
+      var classes = new[] { typeof(DBText), typeof(MText), typeof(MLeader), typeof(Table), typeof(Dimension), typeof(BlockReference) }
+        .Select(type => Autodesk.AutoCAD.Runtime.RXObject.GetClass(type)).ToArray();
       foreach (var blockId in blocks)
       {
         foreach (var id in CivilObjectUtils.GetRequiredObject<BlockTableRecord>(transaction, blockId, OpenMode.ForRead))
         {
-          if (id.IsErased || !(id.ObjectClass.IsDerivedFrom(textClass) || id.ObjectClass.IsDerivedFrom(mtextClass))) continue;
+          if (id.IsErased || !classes.Any(id.ObjectClass.IsDerivedFrom)) continue;
           switch (transaction.GetObject(id, OpenMode.ForRead))
           {
             case DBText text:
-              perStyle[text.TextStyleId] = perStyle.GetValueOrDefault(text.TextStyleId) + 1;
+              Used(text.TextStyleId, null);
               break;
             case MText mtext:
-              perStyle[mtext.TextStyleId] = perStyle.GetValueOrDefault(mtext.TextStyleId) + 1;
-              foreach (var name in TextReplaceMath.InlineFonts(mtext.Contents).Distinct(StringComparer.OrdinalIgnoreCase)) inline[name] = inline.GetValueOrDefault(name) + 1;
+              Used(mtext.TextStyleId, mtext.Contents);
+              break;
+            case MLeader { ContentType: ContentType.MTextContent } leader:
+              using (var words = leader.MText) Used(words.TextStyleId, words.Contents);
+              break;
+            case Dimension dimension:
+              Used(dimension.TextStyleId, dimension.DimensionText);
+              break;
+            // A table is a block reference too, so it comes first.
+            case Table table:
+              for (var row = 0; row < table.Rows.Count; row++)
+              {
+                for (var column = 0; column < table.Columns.Count; column++)
+                {
+                  var cell = table.Cells[row, column];
+                  var words = cell.GetTextString(FormatOption.FormatOptionNone);
+                  if (!string.IsNullOrEmpty(words)) Used(cell.TextStyleId ?? ObjectId.Null, words);
+                }
+              }
+
+              break;
+            case BlockReference reference:
+              foreach (ObjectId attributeId in reference.AttributeCollection)
+              {
+                if (attributeId.IsErased || transaction.GetObject(attributeId, OpenMode.ForRead) is not AttributeReference attribute) continue;
+                Used(attribute.TextStyleId, attribute.IsMTextAttribute ? AttributeRaw(attribute) : null);
+              }
+
               break;
           }
         }
       }
 
+      // WPF files Arial Narrow and the like under their parent family, so the plain Windows list is asked as well.
       var installed = System.Windows.Media.Fonts.SystemFontFamilies
         .SelectMany(family => family.FamilyNames.Values.Append(family.Source)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+      using (var windows = new System.Drawing.Text.InstalledFontCollection()) installed.UnionWith(windows.Families.Select(family => family.Name));
       var fonts = new SortedDictionary<string, (string Kind, bool Found, List<string> Styles, int Texts)>(StringComparer.OrdinalIgnoreCase);
       void Note(string font, string kind, bool found, string user, int texts)
       {

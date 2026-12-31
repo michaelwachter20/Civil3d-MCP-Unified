@@ -1150,9 +1150,11 @@ public static class QuantityCommands
         {
           ["fromStation"] = Math.Round(loop.From, 3),
           ["toStation"] = Math.Round(loop.To, 3),
-          ["volumeMoved"] = Math.Round(Math.Abs(loop.Peak), 3),
+          ["volumeMoved"] = Math.Round(loop.Moved, 3),
+          ["leftOver"] = Math.Round(loop.LeftOver, 3),
+          ["peakOrdinate"] = Math.Round(loop.Peak, 3),
           ["peakStation"] = Math.Round(loop.PeakStation, 3),
-          ["direction"] = loop.Peak > 0 ? "up-station" : "down-station",
+          ["direction"] = loop.Moved < 5e-4 ? null : loop.Peak > 0 ? "up-station" : "down-station",
           ["balanced"] = loop.Balanced,
         }).ToList(),
         ["volumeUnits"] = CivilObjectUtils.VolumeUnits(database),
@@ -1161,6 +1163,7 @@ public static class QuantityCommands
         ["note"] = (partial.Count > 0
           ? $"{partial.Count} section(s) aren't covered by both surfaces across the whole width; only the covered part is counted. "
           : string.Empty)
+          + (haulLoops.Any(loop => !loop.Balanced) ? "In massHaul, leftOver is cut with no fill to go to (positive) or fill with no cut to take (negative) by the end of the range. " : string.Empty)
           + "Average end area between sections, no curvature correction; a TIN volume (earthwork_summary) of the same ground differs by the method and the swath.",
         ["stations"] = includeStations
           ? rows.Select(row => new Dictionary<string, object?>

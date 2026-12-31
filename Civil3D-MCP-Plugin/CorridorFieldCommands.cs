@@ -50,6 +50,7 @@ public static class CorridorFieldCommands
       var seen = new HashSet<(long, long, long, string)>();
       var missing = new List<string>();
       var notPlaced = 0;
+      var stationNotes = StationNotes(transaction, Baselines(corridor, baselineName));
       foreach (var baseline in Baselines(corridor, baselineName))
       {
         var built = baseline.SortedStations();
@@ -99,6 +100,7 @@ public static class CorridorFieldCommands
 
       if (rows.Count == 0)
       {
+        if (notPlaced > 0) throw Bad($"The {notPlaced} point(s) with code {string.Join(" or ", codes)} belong to an offset assembly on its own alignment, which this list can't place. section_at shows them.");
         throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", seenCodes.Count == 0
           ? $"Corridor '{corridor.Name}' has no built section in that range{(interval != null ? " at a multiple of interval" : "")}."
           : $"No point there has code {string.Join(" or ", codes)}. The point codes it has: {string.Join(", ", seenCodes)}.");
@@ -113,7 +115,7 @@ public static class CorridorFieldCommands
         {
           var row = rows[index];
           text.Append(CultureInfo.InvariantCulture,
-            $"{startNumber + index},{row.Place.Y:0.0000},{row.Place.X:0.0000},{row.Place.Z:0.0000},{Csv($"{row.Code} STA {row.Station.ToString("0.##", CultureInfo.InvariantCulture)} OFF {row.Offset.ToString("0.##", CultureInfo.InvariantCulture)}")}\r\n");
+            $"{startNumber + index},{row.Place.Y:0.0000},{row.Place.X:0.0000},{row.Place.Z:0.0000},{Csv($"{row.Code} {(stationNotes.ContainsKey(row.Baseline) ? "RAW STA" : "STA")} {row.Station.ToString("0.##", CultureInfo.InvariantCulture)} OFF {row.Offset.ToString("0.##", CultureInfo.InvariantCulture)}")}\r\n");
         }
 
         file = FileBoundary.WriteAllTextAtomic(outputPath, text.ToString(), new UTF8Encoding(false), overwrite, ".csv", ".txt");
@@ -140,7 +142,8 @@ public static class CorridorFieldCommands
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = "Design points at the stations the corridor was built at; no COGO point was made."
           + (missing.Count > 0 ? $" {missing.Count} station(s) at that interval have no section (add them with region_edit addStations)." : "")
-          + (notPlaced > 0 ? $" {notPlaced} point(s) of an offset assembly on its own alignment were left out." : ""),
+          + (notPlaced > 0 ? $" {notPlaced} point(s) of an offset assembly on its own alignment were left out." : "")
+          + string.Concat(stationNotes.Values.Distinct().Select(note => " " + note)) + (stationNotes.Count > 0 && file != null ? " The file says RAW STA for them." : ""),
       };
     });
   }
@@ -214,7 +217,8 @@ public static class CorridorFieldCommands
       foreach (var (label, x, y, z) in shots)
       {
         var spot = FieldMath.Nearest(lines, x, y)!;
-        var why = spot.PastEnd ? "past the end of the design line"
+        var why = !double.IsFinite(z) || z <= -99_999 ? "the shot has no elevation"
+          : spot.PastEnd ? "past the end of the design line"
           : maxDistance is { } most && spot.Distance > most ? $"{spot.Distance:0.###} from the design line, over maxDistance" : null;
         if (why != null)
         {
@@ -276,7 +280,8 @@ public static class CorridorFieldCommands
         ["notComparedCount"] = left.Count,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = "up = built minus design height at the nearest spot on the design line; across = distance from it in plan, positive when the shot is farther from the baseline than designed. "
-          + "Compared with the corridor as it was last built; between its sections the design line is straight. The points were only read.",
+          + "Compared with the corridor as it was last built; between its sections the design line is straight. The points were only read."
+          + string.Concat(StationNotes(transaction, Baselines(corridor, baselineName)).Values.Distinct().Select(note => " " + note)),
       };
     });
   }
@@ -285,6 +290,8 @@ public static class CorridorFieldCommands
   /// direction runs up-station, so its right side is outward on the right of the baseline and inward on the left.</summary>
   private static double OutsideSign(IReadOnlyList<(double X, double Y, double Z)> line, NearestSpot spot, double x, double y, double designOffset)
   {
+    // A line on the baseline itself (a crown): either side is farther from it.
+    if (Math.Abs(designOffset) < 1e-6) return 1;
     var (ax, ay, _) = line[spot.Segment];
     var (bx, by, _) = line[spot.Segment + 1];
     var right = (bx - ax) * (y - ay) - (by - ay) * (x - ax) < 0;
@@ -303,6 +310,20 @@ public static class CorridorFieldCommands
     }
 
     return corridor;
+  }
+
+  /// <summary>For each baseline whose alignment has station equations, the note that stations here are raw ones: a list
+  /// taken to the field must not pass for the stations on the plans.</summary>
+  private static Dictionary<string, string> StationNotes(Transaction transaction, IEnumerable<Baseline> baselines)
+  {
+    var notes = new Dictionary<string, string>();
+    foreach (var baseline in baselines)
+    {
+      if (baseline.AlignmentId.IsNull || transaction.GetObject(baseline.AlignmentId, OpenMode.ForRead) is not Alignment alignment) continue;
+      if (AlignmentCommands.RawStationNote(alignment) is { } note) notes[baseline.Name] = note;
+    }
+
+    return notes;
   }
 
   private static List<Baseline> Baselines(Corridor corridor, string? name)
