@@ -289,16 +289,14 @@ internal static class GradingCreator
     return await CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var grading = Find(database, transaction, handle);
-      var before = GradingObjects(database, transaction);
       var was = Describe(grading);
       CivilObjectUtils.RequireEditable((Entity)grading, transaction);
       ((Entity)transaction.GetObject(grading.ObjectId, OpenMode.ForWrite)).Erase();
       return new Dictionary<string, object?>
       {
         ["deleted"] = was,
-        ["linesRemoved"] = before.Count(id => id.IsErased) - 1,
         ["units"] = CivilObjectUtils.LinearUnits(database),
-        ["note"] = "The feature line the grading was made from is still there. A surface made from its grading group updates by itself only when that is on.",
+        ["note"] = "The lines Civil 3D had made for it are gone too; the feature line it was made from is still there. A surface made from its grading group updates by itself only when that is on.",
       };
     });
   }

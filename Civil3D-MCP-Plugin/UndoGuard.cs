@@ -31,6 +31,8 @@ internal static class UndoGuard
     public required string Method { get; init; }
     public bool Edit { get; set; }
     public bool RanCommands { get; set; }
+    /// <summary>The run only closed the undo group of the run before it, which adds nothing to Civil 3D's undo list.</summary>
+    public bool OnlyClosed { get; set; }
     /// <summary>Why a step kept nothing: a measurement (MeasureAsync, never committed) or a failure.</summary>
     public string? KeptNothingBecause { get; set; }
     /// <summary>Objects the run added and erased (up to <see cref="TrackedPerStep"/> each), so an undo of it can be
@@ -385,15 +387,24 @@ internal static class UndoGuard
   /// <summary>
   /// The AI's newest change ran its commands inside an undo group that is closed now, so undoing it takes back exactly that
   /// change, as for any other. Call it once the group's UNDO End worked and nothing was taken back: in the run itself, or in
-  /// the step after it (GradingCreator). Checked live 2026-12-31: one UNDO took back a grading, the next its empty last step.
+  /// the step after it (GradingCreator), which Civil 3D doesn't count as a step of its own: counted as one, undoing a grading
+  /// took the change before it back too (seen live 2026-12-31).
   /// </summary>
   public static void MadeOneStep(Document document)
   {
     try
     {
       var state = For(document);
-      if (state.Running is { RanCommands: true } running) running.RanCommands = false;
-      else if (state.Steps.Count > 0 && state.Steps[^1].Method == state.Running?.Method) state.Steps[^1].RanCommands = false;
+      if (state.Running is not { } running) return;
+      if (running.RanCommands)
+      {
+        running.RanCommands = false;
+      }
+      else if (state.Steps.Count > 0 && state.Steps[^1].Method == running.Method)
+      {
+        state.Steps[^1].RanCommands = false;
+        running.OnlyClosed = true;
+      }
     }
     catch (Exception)
     {
@@ -412,7 +423,7 @@ internal static class UndoGuard
       var step = state.Running;
       state.Running = null;
       state.LastAiEndUtc = DateTime.UtcNow;
-      if (step == null) return;
+      if (step == null || step.OnlyClosed) return;
       step.Edit = succeeded && !keptNothing;
       if (!step.Edit) step.KeptNothingBecause = succeeded ? "a measurement, nothing kept"
         : step.RanCommands ? "stopped by an error; what its commands had already done stays" : "failed, nothing kept";

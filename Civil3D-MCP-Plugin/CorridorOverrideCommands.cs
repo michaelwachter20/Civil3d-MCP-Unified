@@ -18,7 +18,8 @@ public static class CorridorOverrideCommands
   /// getCorridorOverrides (read only): the stations of baseline <c>baselineIndex</c> (default 0) of corridor
   /// <c>corridorName</c> (required) that have an override, by region, and whether it is a parameter or the shape itself
   /// (points or links moved by hand). With <c>station</c> also every subassembly of the section built there, with its
-  /// parameters: the value used, the design value, whether it is overridden and its comment. The station must be one
+  /// parameters: the value used, the design value (null while it is overridden: Civil 3D doesn't give it then), whether it
+  /// is overridden and its comment. The station must be one
   /// the corridor has a section at. CIVIL3D.CONFLICT for an out-of-date corridor.
   /// </summary>
   public static Task<object?> GetCorridorOverridesAsync(JsonObject? parameters)
@@ -108,6 +109,7 @@ public static class CorridorOverrideCommands
 
       var done = new List<Dictionary<string, object?>>();
       var values = changes.Select(change => Plain(Find(transaction, baseline, change).Parameter.ValueAsObject)).ToList();
+      var overridden = changes.Select(change => Find(transaction, baseline, change).Parameter.IsOverriden).ToList();
       StartAgain(transaction, baseline, changes);
       foreach (var change in changes)
       {
@@ -124,7 +126,7 @@ public static class CorridorOverrideCommands
           ["subassembly"] = change.Subassembly,
           ["parameter"] = parameter.KeyName,
           ["before"] = before,
-          ["designValue"] = Plain(parameter.DesignValueAsObject),
+          ["designValue"] = overridden[done.Count] ? null : Plain(parameter.DesignValueAsObject),
         });
       }
 
@@ -399,7 +401,8 @@ public static class CorridorOverrideCommands
     ["parameter"] = parameter.KeyName,
     ["label"] = parameter.DisplayName,
     ["value"] = Plain(parameter.ValueAsObject),
-    ["designValue"] = Plain(parameter.DesignValueAsObject),
+    // Once a value is overridden, Civil 3D gives the override here too (seen live 2026-12-31).
+    ["designValue"] = parameter.IsOverriden ? null : Plain(parameter.DesignValueAsObject),
     ["overridden"] = parameter.IsOverriden,
     ["comment"] = string.IsNullOrWhiteSpace(parameter.Comment) ? null : parameter.Comment,
   };

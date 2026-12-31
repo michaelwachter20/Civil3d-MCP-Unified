@@ -381,6 +381,9 @@ internal static class WizardCommand
 
       if (ScriptCommands.StillRunningCommands().Count > 0) document.SendStringToExecute("\x03\x03", true, false, false);
       else await CloseGroupAsync();
+      // After a wizard that built a corridor, the next request's work stayed queued until something was typed, so it said
+      // "busy" after 30 s (seen live 2026-12-31). Two Escs at the empty command line are enough to let it start.
+      if (ScriptCommands.StillRunningCommands().Count == 0) document.SendStringToExecute("\x03\x03", true, false, false);
       return made;
     }, CloseGroupAsync, () => inGroup != null);
 

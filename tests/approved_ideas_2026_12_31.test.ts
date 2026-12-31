@@ -214,6 +214,15 @@ describe("what the first live runs of the ways around limits found", () => {
     expect(source).toMatch(/Any\(item => item\.IsGeometryOverridden\)\) continue;/);
   });
 
+  it("counts a grading and the step that closes its undo group as one undo step, as Civil 3D does", () => {
+    expect(plugin("UndoGuard.cs")).toContain("if (step == null || step.OnlyClosed) return;");
+    expect(plugin("GradingCreator.cs")).toContain("UndoGuard.MadeOneStep(document);");
+  });
+
+  it("gives no design value for an overridden one: Civil 3D gives the override there", () => {
+    expect(plugin("CorridorOverrideCommands.cs")).toContain("parameter.IsOverriden ? null : Plain(parameter.DesignValueAsObject)");
+  });
+
   it("never casts a DBDictionary's entries: they come out as another type", () => {
     for (const name of readdirSync(new URL("../Civil3D-MCP-Plugin/", import.meta.url)).filter((file) => file.endsWith(".cs"))) {
       expect(plugin(name), name).not.toMatch(/Cast<DBDictionaryEntry>/);
