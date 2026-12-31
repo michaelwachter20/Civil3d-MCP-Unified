@@ -172,7 +172,14 @@ public static class CivilExecution
   /// until no command is active. Throws CIVIL3D.HOST_BUSY when Civil 3D stays busy longer than the idle wait or the
   /// queued work never starts. The action itself takes any lock or transaction it needs.
   /// </summary>
-  public static async Task<T> ExecuteInCommandContextAsync<T>(Func<Task<T>> action)
+  public static Task<T> ExecuteInCommandContextAsync<T>(Func<Task<T>> action) => ExecuteInCommandContextAsync(action, null);
+
+  /// <summary>The same, with a last step in a command context of its own.</summary>
+  /// <param name="action">The work.</param>
+  /// <param name="afterwards">Runs whether the work succeeded or not, in a command context of its own once Civil 3D is idle
+  /// again and before any other request: for what can't be done while a command the work ran is still at its prompt
+  /// (GradingCreator's UNDO End). A failure in it is logged, so it never hides the work's own result.</param>
+  public static async Task<T> ExecuteInCommandContextAsync<T>(Func<Task<T>> action, Func<Task>? afterwards)
   {
     return await ExecuteSerializedAsync(async () =>
     {
@@ -181,7 +188,28 @@ public static class CivilExecution
       // ExecuteInCommandContextAsync queued while another command is active can stay pending
       // forever and block every later request, so start only when Civil 3D is idle.
       await WaitForIdleAsync();
-      return await RunInCommandContextAsync(action);
+      if (afterwards == null) return await RunInCommandContextAsync(action);
+      try
+      {
+        return await RunInCommandContextAsync(action);
+      }
+      finally
+      {
+        try
+        {
+          await WaitForIdleAsync();
+          await RunInCommandContextAsync(async () =>
+          {
+            MarkRunKeptNothing();
+            await afterwards();
+            return true;
+          });
+        }
+        catch (System.Exception exception)
+        {
+          PluginLog.Warn("Execution", $"The last step after a command didn't run: {exception.Message}");
+        }
+      }
     });
   }
 

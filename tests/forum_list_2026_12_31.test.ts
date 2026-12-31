@@ -71,6 +71,8 @@ describe("forum list actions, 2026-12-31", () => {
     // Closed just before, Create Grading ends at once and its answers run as commands (seen live 2026-12-31).
     const plugin = readFileSync(new URL("../Civil3D-MCP-Plugin/GradingCreator.cs", import.meta.url), "utf8");
     expect(plugin.indexOf("toolbar.CloseOpened()")).toBeGreaterThan(plugin.indexOf("CommandAsync(answers.ToArray())"));
+    // The undo group is closed after the command has really ended: before, the command took the UNDO End as an answer.
+    expect(plugin.indexOf("TryRunUndoAsync(document, \"_END\")")).toBeGreaterThan(plugin.indexOf("}, async () =>"));
   });
 
   it("says a command that stopped may have left something, not that it was rolled back", () => {

@@ -7,10 +7,12 @@
 //     put back;
 //   - the feature line can be handed over as the object, so nothing has to be on screen and nothing else can be picked;
 //   - after a grading it asks for the next feature until Esc, which CommandAsync reports as eUserBreak: that is the
-//     normal end here, and the grading stays. CMDNAMES still names the command until the next one (here UNDO _END);
+//     normal end here, and the grading stays. The command is then still at its prompt, though, and really ends with the
+//     Esc queued after it;
 //   - a side that already has a grading asks for a start point instead, and nothing is made;
 //   - grading to a surface needs the toolbar's "Set the target surface" button, which only a person can press.
-// Runs in one command context inside an UNDO group, through CivilExecution's host gate. What was made is read back.
+// Runs in one command context inside an UNDO group, which a second one closes, through CivilExecution's host gate. What was
+// made is read back.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Autodesk.AutoCAD.ApplicationServices;
@@ -68,7 +70,8 @@ internal static class GradingCreator
       PluginRuntime.GetOptionalDouble(parameters, "slope"), PluginRuntime.GetOptionalDouble(parameters, "cutSlope"), PluginRuntime.GetOptionalDouble(parameters, "fillSlope"));
 
     AiPermissions.RequireDrawingWrite();
-    return await CivilExecution.ExecuteInCommandContextAsync<object?>(async () =>
+    Document? inGroup = null; // the drawing whose undo group is open
+    var answer = await CivilExecution.ExecuteInCommandContextAsync(async () =>
     {
       // Again once it starts: the user may have lowered the level while it waited.
       AiPermissions.RequireDrawingWrite();
@@ -97,7 +100,7 @@ internal static class GradingCreator
       var settings = civilDoc.Settings.GetSettings<SettingsCmdGradingTools>().GradingLayoutTools;
       var (setBefore, criteriaBefore) = (settings.GradingCriteriaSet.Value, settings.Criteria.Value);
       var linesBefore = CommandLineMonitor.LastLines(60);
-      var grouped = await ScriptEngine.TryRunUndoAsync(document, "_BEGIN");
+      if (await ScriptEngine.TryRunUndoAsync(document, "_BEGIN")) inGroup = document;
       int newGroups;
       string? stopped = null;
       try
@@ -131,8 +134,8 @@ internal static class GradingCreator
       {
         try { Change(database, () => (settings.GradingCriteriaSet.Value, settings.Criteria.Value) = (setBefore, criteriaBefore)); }
         catch (System.Exception exception) { PluginLog.Warn("Grading", $"The criteria setting couldn't be put back: {exception.Message}"); }
-        if (grouped) await ScriptEngine.TryRunUndoAsync(document, "_END");
-        // Never leave it waiting at a prompt: that holds up every later request.
+        // The command is still at its prompt here, and would take the UNDO End as an answer (seen live 2026-12-31: the
+        // undo group stayed open, so the user's next Ctrl+Z would have taken back too much). So Esc now, UNDO End after.
         if (ScriptCommands.StillRunningCommands().Count > 0) document.SendStringToExecute("\x03\x03", true, false, false);
       }
 
@@ -166,7 +169,13 @@ internal static class GradingCreator
         ["note"] = (newGroups > 0 ? "The site had no grading group, so Civil 3D made one with its own default name and settings. " : string.Empty)
           + "Check outerLine's elevations. A surface from the grading is made in the group's own properties (Grading Group Properties), by the user.",
       };
+    }, async () =>
+    {
+      if (inGroup is { } document && await ScriptEngine.TryRunUndoAsync(document, "_END")) inGroup = null;
     });
+
+    if (inGroup != null) answer["undoGroupOpen"] = "The undo group around this grading couldn't be closed: ask the user to type UNDO, then End, or their next Ctrl+Z takes back more than one step.";
+    return answer;
   }
 
   /// <summary>How many gradings the drawing has. Civil 3D also keeps a grading object for the plain area inside every closed
