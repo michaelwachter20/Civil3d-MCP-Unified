@@ -549,7 +549,7 @@ approves, test, commit, then delete the clone.
 - **Built:** `civil3d_help action=search_online` asks it (`src/help/onlineHelp.ts`), with Civil 3D or AutoCAD as the
   product. Our local search stays first: it works offline and has the images and videos.
 
-## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N12 built for v3.5.0)
+## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N12 built for v4.0.0)
 
 Checked again for what is new since the reviews above. No code change: antonhofstader (af872ce), DaniGhosy (10b1900),
 HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). Sacred-G (9e437a3) and barbosaihan

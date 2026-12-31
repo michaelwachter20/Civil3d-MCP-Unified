@@ -134,7 +134,7 @@ $entries = @{
   InstallLocation = $target
   UninstallString = $uninstallCommand
   QuietUninstallString = $uninstallCommand
-  Comments        = 'Connects AI assistants to Civil 3D 2027. Tested only with Civil 3D 2027 (English) build 13.9.1308.'
+  Comments        = 'Connects AI assistants to Civil 3D 2027. Tested only with Civil 3D 2027.1.1 (English) build 13.9.1579.'
 }
 foreach ($name in $entries.Keys) { New-ItemProperty -Path $appsKey -Name $name -Value $entries[$name] -PropertyType String -Force | Out-Null }
 New-ItemProperty -Path $appsKey -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null

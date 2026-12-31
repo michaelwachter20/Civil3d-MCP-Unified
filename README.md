@@ -45,7 +45,7 @@ It has three ways to get work done, from the most guarded to the most flexible:
 Work that proves useful can be saved as a **named script** that the AI, or you with `MCPRUN`, reruns later.
 
 > [!IMPORTANT]
-> **Tested only with Autodesk Civil 3D 2027 (English), build 13.9.1308 / AutoCAD R26.0.118, .NET runtime 10.0.12,
+> **Tested only with Autodesk Civil 3D 2027.1.1 (English), build 13.9.1579 / AutoCAD R26.0.156, .NET runtime 10.0.15,
 > on Windows 11.** It has not been tested with any other Civil 3D version, update, language pack or build, or with
 > plain AutoCAD. Civil 3D 2026 and earlier can't load it (they use .NET 8). On any other setup, try it on a copy of a
 > drawing first, and please report what you find.

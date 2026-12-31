@@ -53,7 +53,7 @@ const PointGroupSchema = z.object({
   pointCount: z.number(),
   includePattern: z.string().nullable(),
   excludePattern: z.string().nullable(),
-  // Optional from here: a plugin older than 3.5 doesn't send them.
+  // Optional from here: a plugin older than 4.0 doesn't send them.
   rules: z.object({}).passthrough().nullable().optional(),
   isOutOfDate: z.boolean().optional(),
   isLocked: z.boolean().optional(),

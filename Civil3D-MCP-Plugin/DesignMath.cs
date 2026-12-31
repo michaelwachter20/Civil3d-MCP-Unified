@@ -231,7 +231,7 @@ public static class DesignMath
   /// The round orifice at the bottom of water <paramref name="waterDepth"/> deep that passes <paramref name="flow"/>. Its
   /// head runs from the water to its centre, half its own diameter up, so the diameter and the head are found together (by
   /// bisection: the flow grows with the diameter as long as the opening is under water). Null when even an opening as tall
-  /// as the water is deep passes less. Until 3.5.0 the head was taken from the bottom of the opening: too much head, so an
+  /// as the water is deep passes less. Until 4.0.0 the head was taken from the bottom of the opening: too much head, so an
   /// opening too small for the flow.
   /// </summary>
   public static (double Area, double Diameter, double Head)? OrificeAtBottom(double flow, double waterDepth, double dischargeCoefficient, double gravity)

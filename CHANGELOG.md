@@ -1,8 +1,9 @@
 # Changelog
 
-## v3.5.0 — 2026-12-31
+## v4.0.0 — 2026-12-31
 
-Fixes and additions from a second look at other Civil 3D and AutoCAD servers and from our own list of ideas for Autodesk: things
+The biggest update so far, which is why the number goes from 3.4.7 to 4.0.0: ways around limits of Civil 3D itself
+(intersections, view frames, finished gradings, title blocks, cover on pressure pipes), and fixes and additions from a second look at other Civil 3D and AutoCAD servers and from our own list of ideas for Autodesk: things
 Civil 3D itself can't do or only does by hand. New actions: `civil3d_plan_production` `plan_profile_sheet_create`,
 `sheet_view_edit`, `layout_edit` and `sheet_points`, `civil3d_grading` `create`, `civil3d_survey` `network_check` and
 `landxml_points`, `civil3d_drawing` `history` and `select`, `civil3d_pipe` `add_to_profile_view` and
