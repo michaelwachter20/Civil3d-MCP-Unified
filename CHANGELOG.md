@@ -1,45 +1,5 @@
 # Changelog
 
-## Unreleased
-
-The rest of the list from the second look at other Civil 3D servers. The plugin changed too, so install both parts.
-
-**Added**
-
-- **A pipe's inverts and slope** (`civil3d_pipe` `set_pipe_inverts`): set the start and end inverts, or a slope that holds
-  one end. No other pipe moves; the answer lists the other pipes at its structures and says when Civil 3D raised a rim or
-  moved a sump to fit the pipe, or the pipe now runs the other way. `check_pipe_network` also takes `maxCover`.
-- **Find and replace text** (`civil3d_drawing` `find_text`, `replace_text`) in text, multiline text, multileaders,
-  dimension overrides, tables and block attributes, in model space and every layout, with a preview of what each would
-  become. Format codes are kept; fields, locked layers, xrefs, points and Civil 3D labels are left alone, and what was
-  skipped is listed.
-- **Missing fonts** (`check_fonts`): fonts the drawing uses that this PC doesn't have, with the text styles that use them.
-- **Block attributes** (`block_attributes`, `set_block_attributes`): read them for every insert, change them by handle or
-  for every insert of a block.
-- **Corridor transitions** (`civil3d_corridor` `transitions_get`, `transitions_set`): a lane's width or slope changing from
-  one station to another.
-- **Many corridor regions from a table** (`regions_add`) with one rebuild, all or nothing.
-- **Stakeout list** (`stakeout_list`): northing, easting and elevation of the design points of chosen codes by station,
-  also as a CSV. It makes no points.
-- **Built edge against design** (`edge_check`): survey shots compared with a corridor's design line, sideways and in height.
-- **Surface build options** (`civil3d_surface` `build_options_get`, `build_options_set`): maximum triangle length and angle,
-  elevation limits, crossing breaklines, with the area and triangles before and after.
-- **Breaklines from survey shots** (`breaklines_from_points`): shots joined by field code (EP1 with EP1), with a dry run
-  that lists the lines first. Points are only read.
-- **Assemblies from files** (`civil3d_assembly` `import_subassembly` for a .pkt, `import_assembly` out of another drawing).
-- **More labels** (`civil3d_standards` `label_add`): surface slope and contour labels, tangent, curve and spiral labels of an
-  alignment, segment labels on lines, arcs, polylines, feature lines and lot lines, and notes.
-  A lot outline that is one closed line can't be labeled through Civil 3D's API, and the answer says so.
-- **Balance points**: `earthwork_by_sections` also gives the stations where cut and fill balance, and how much moves which
-  way between them.
-
-**Fixed**
-
-- **The screen no longer goes blank after the AI makes a pipe network.** A network that is still empty has no place yet, and
-  the view was zoomed out to it; it stayed there, and pictures of the view came out empty. Such objects are now skipped,
-  and a view that is already lost comes back with the next change.
-- `add_points` says why Civil 3D left out points: two at one spot, or a lone point far off the edge.
-
 ## v3.5.0 — 2026-12-31
 
 Fixes and additions from a second look at ten other Civil 3D servers and from our own list of ideas for Autodesk: things
@@ -47,12 +7,17 @@ Civil 3D itself can't do or only does by hand. New actions: `civil3d_plan_produc
 `sheet_view_edit`, `layout_edit` and `sheet_points`, `civil3d_grading` `create`, `civil3d_survey` `network_check` and
 `landxml_points`, `civil3d_drawing` `history` and `select`, `civil3d_pipe` `add_to_profile_view` and
 `export_storm_sewers`, `civil3d_profile` `edit_pvis`, `civil3d_corridor` `region_edit`, `civil3d_surface` `swap_edges`, `check_edge_swaps`, `edit_boundary` and `update_boundaries`,
-`civil3d_superelevation` `calculate`; working for the first time: `civil3d_parcel` `lot_line_adjust`, `civil3d_pipe`
+`civil3d_superelevation` `calculate`, and those for pipe inverts, finding and replacing text, fonts, block attributes, corridor
+transitions, stakeout, surface build options and assemblies from files (under **New**); working for the first time: `civil3d_parcel` `lot_line_adjust`, `civil3d_pipe`
 `validate_pressure_network` and `connect_pressure_networks`, `civil3d_project` `data_shortcut_promote`. The plugin changed
 too, so install both parts.
 
 **Fixed**
 
+- **The screen no longer goes blank after the AI makes a pipe network.** A network that is still empty has no place yet, and
+  the view was zoomed out to it; it stayed there, and pictures of the view came out empty. Such objects are now skipped,
+  and a view that is already lost comes back with the next change.
+- `add_points` says why Civil 3D left out points: two at one spot, or a lone point far off the edge.
 - **A corridor rebuild no longer drops parts without a word.** When Civil 3D can't find a subassembly's .pkt file (a drive
   that isn't connected), a rebuild leaves that part out and reports nothing. Every action that rebuilds a corridor now
   checks first and refuses, naming the files; `allowMissingSubassemblyFiles=true` goes on anyway. Corridor reads list
@@ -269,6 +234,32 @@ too, so install both parts.
   several surfaces you may have to set the target surface once in the Grading Creation Tools.
 - **The undo and redo lists, and the selection.** `civil3d_drawing` `history` shows what is on Civil 3D's undo and redo
   lists and which steps are the AI's; `select` leaves objects selected for you.
+- **A pipe's inverts and slope** (`civil3d_pipe` `set_pipe_inverts`): set the start and end inverts, or a slope that holds
+  one end. No other pipe moves; the answer lists the other pipes at its structures and says when Civil 3D raised a rim or
+  moved a sump to fit the pipe, or the pipe now runs the other way. `check_pipe_network` also takes `maxCover`.
+- **Find and replace text** (`civil3d_drawing` `find_text`, `replace_text`) in text, multiline text, multileaders,
+  dimension overrides, tables and block attributes, in model space and every layout, with a preview of what each would
+  become. Format codes are kept; fields, locked layers, xrefs, points and Civil 3D labels are left alone, and what was
+  skipped is listed.
+- **Missing fonts** (`check_fonts`): fonts the drawing uses that this PC doesn't have, with the text styles that use them.
+- **Block attributes** (`block_attributes`, `set_block_attributes`): read them for every insert, change them by handle or
+  for every insert of a block.
+- **Corridor transitions** (`civil3d_corridor` `transitions_get`, `transitions_set`): a lane's width or slope changing from
+  one station to another.
+- **Many corridor regions from a table** (`regions_add`) with one rebuild, all or nothing.
+- **Stakeout list** (`stakeout_list`): northing, easting and elevation of the design points of chosen codes by station,
+  also as a CSV. It makes no points.
+- **Built edge against design** (`edge_check`): survey shots compared with a corridor's design line, sideways and in height.
+- **Surface build options** (`civil3d_surface` `build_options_get`, `build_options_set`): maximum triangle length and angle,
+  elevation limits, crossing breaklines, with the area and triangles before and after.
+- **Breaklines from survey shots** (`breaklines_from_points`): shots joined by field code (EP1 with EP1), with a dry run
+  that lists the lines first. Points are only read.
+- **Assemblies from files** (`civil3d_assembly` `import_subassembly` for a .pkt, `import_assembly` out of another drawing).
+- **More labels** (`civil3d_standards` `label_add`): surface slope and contour labels, tangent, curve and spiral labels of an
+  alignment, segment labels on lines, arcs, polylines, feature lines and lot lines, and notes.
+  A lot outline that is one closed line can't be labeled through Civil 3D's API, and the answer says so.
+- **Balance points**: `earthwork_by_sections` also gives the stations where cut and fill balance, and how much moves which
+  way between them.
 
 Ideas from nezolder/civil3d-mcp-roslyn, arihov/civil3d-mcp-bridge, Jjo37/new-acad and
 thanhvannguyendiy-tech/civil3d-mcp-server (all MIT) and medmonie's server (ideas only); written fresh for this project.
