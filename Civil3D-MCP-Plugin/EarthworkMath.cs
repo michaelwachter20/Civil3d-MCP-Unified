@@ -26,6 +26,10 @@ public sealed record EarthworkRow(
   double Station, double CutArea, double FillArea, double CutVolume, double FillVolume,
   double CumulativeCut, double CumulativeFill, double MassOrdinate);
 
+/// <summary>One loop of the mass diagram: its stations, the largest ordinate in it (the volume moved) and where, and
+/// whether it closes at a balance point.</summary>
+public sealed record HaulLoop(double From, double To, double Peak, double PeakStation, bool Balanced);
+
 /// <summary>Section areas and average-end-area volumes, in the drawing's units (areas in square units, volumes cubed).</summary>
 public static class EarthworkMath
 {
@@ -103,6 +107,58 @@ public static class EarthworkMath
     }
 
     return rows;
+  }
+
+  /// <summary>
+  /// The mass-haul reading of <paramref name="rows"/>: where the mass ordinate comes back to zero (balance points: cut
+  /// and fill, with their factors, are equal from the start to there), and the loops between them. In a loop above zero
+  /// the material moves up-station (cut before fill), below it down-station; its peak is the volume moved. A crossing
+  /// between two sections is placed on the straight line between their ordinates. The last loop is open when the
+  /// ordinate doesn't end at zero: that much is left over (positive) or missing.
+  /// Idea from the 2026-12-29 reviews (medmonie, ideas only; new-acad); written fresh.
+  /// </summary>
+  public static (List<double> BalancePoints, List<HaulLoop> Loops) Balance(IReadOnlyList<EarthworkRow> rows)
+  {
+    var points = new List<double>();
+    var loops = new List<HaulLoop>();
+    if (rows.Count < 2) return (points, loops);
+    // Rounding noise of large volumes isn't a balance point.
+    var zero = Math.Max(1e-9, rows.Max(row => Math.Abs(row.MassOrdinate)) * 1e-9);
+    var from = rows[0].Station;
+    double peak = 0, peakStation = from;
+    void Close(double station, bool balanced)
+    {
+      if (Math.Abs(peak) > zero) loops.Add(new HaulLoop(from, station, peak, peakStation, balanced));
+      if (balanced) points.Add(station);
+      from = station;
+      peak = 0;
+      peakStation = station;
+    }
+
+    for (var index = 1; index < rows.Count; index++)
+    {
+      double last = rows[index - 1].MassOrdinate, now = rows[index].MassOrdinate;
+      if (Math.Abs(now) <= zero)
+      {
+        if (Math.Abs(last) > zero) Close(rows[index].Station, true);
+        else if (Math.Abs(peak) <= zero) from = rows[index].Station;
+        continue;
+      }
+
+      if (Math.Abs(last) > zero && last * now < 0)
+      {
+        Close(rows[index - 1].Station + (rows[index].Station - rows[index - 1].Station) * last / (last - now), true);
+      }
+
+      if (Math.Abs(now) > Math.Abs(peak))
+      {
+        peak = now;
+        peakStation = rows[index].Station;
+      }
+    }
+
+    if (Math.Abs(peak) > zero) Close(rows[^1].Station, false);
+    return (points, loops);
   }
 
   /// <summary>How many sections <see cref="Stations"/> would give, worked out without building the list, so a tiny

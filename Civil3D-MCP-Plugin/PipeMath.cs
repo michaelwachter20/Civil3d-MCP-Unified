@@ -35,6 +35,55 @@ public static class PipeMath
   }
 
   /// <summary>
+  /// The end inverts a pipe gets from what was asked, over <paramref name="planLength"/> (the horizontal distance the
+  /// slope is measured on). Both inverts: as given. One invert and a slope: the other end follows from it. One invert
+  /// alone: the other end stays, so the slope changes. A slope alone: the end named by <paramref name="hold"/>
+  /// ("start" or "end") keeps its invert and the other moves. The slope is the fall from start to end in percent
+  /// (positive when it runs down toward the end), as <see cref="SlopePercent"/> gives it. Anything that says too much or
+  /// too little is refused with a message that says what to give (Problem), never guessed at.
+  /// </summary>
+  public static (double Start, double End, string? Problem) InvertsAfter(
+    double planLength, double start, double end, double? newStart, double? newEnd, double? slopePercent, string? hold)
+  {
+    (double, double, string?) No(string why) => (start, end, why);
+    foreach (var value in new[] { newStart, newEnd, slopePercent })
+    {
+      if (value is { } number && !double.IsFinite(number)) return No("startInvert, endInvert and slopePercent must be finite numbers.");
+    }
+
+    var holds = hold?.Trim().ToLowerInvariant();
+    if (holds is not (null or "start" or "end")) return No("hold must be start or end.");
+    if (newStart is null && newEnd is null && slopePercent is null) return No("Give startInvert, endInvert or slopePercent: there is nothing to change.");
+    if (newStart is { } bothStart && newEnd is { } bothEnd)
+    {
+      return slopePercent is null && holds is null
+        ? (bothStart, bothEnd, null)
+        : No("startInvert and endInvert already set the slope: leave slopePercent and hold out.");
+    }
+
+    if (slopePercent is null)
+    {
+      if (holds == "start" && newStart is not null || holds == "end" && newEnd is not null)
+      {
+        return No($"hold={holds} says that end stays, and {holds}Invert moves it: give one or the other.");
+      }
+
+      return (newStart ?? start, newEnd ?? end, null);
+    }
+
+    if (planLength < 1e-9) return No("The pipe is vertical (no horizontal length), so it has no slope to set: give startInvert and endInvert.");
+    var fall = slopePercent.Value / 100.0 * planLength;
+    if (newStart is { } fromStart) return holds is null ? (fromStart, fromStart - fall, null) : No("One invert and a slope set both ends: leave hold out.");
+    if (newEnd is { } fromEnd) return holds is null ? (fromEnd + fall, fromEnd, null) : No("One invert and a slope set both ends: leave hold out.");
+    return holds switch
+    {
+      "start" => (start, start - fall, null),
+      "end" => (end + fall, end, null),
+      _ => No("Give hold (start or end) with slopePercent alone: which end keeps its invert."),
+    };
+  }
+
+  /// <summary>
   /// A round pipe running part full: the depth ratio y/D at which Manning's equation carries <paramref name="flowRatio"/>
   /// of the full-pipe flow, with the area and top width there as fractions of the full area and of D. A pipe carrying
   /// little flow is shallow and faster than Q over the full area: at a tenth of capacity it runs at about 0.6 of full

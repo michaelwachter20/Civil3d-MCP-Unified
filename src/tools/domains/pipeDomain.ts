@@ -44,6 +44,8 @@ const MAX_DEPTH_RATIO_NOTE = "deepest the design flow may run, as a fraction of 
 /** Which parts add_to_profile_view and automate_profile_view draw: exactly one of these ways. */
 const PARTS_TO_DRAW_NOTE = "add_to_profile_view, automate_profile_view: which parts to draw, one way only: startStructure + endStructure (the run between them), partNames, or allParts";
 
+const INVERT_SLOPE_NOTE = "the fall from start to end in PERCENT, positive when the pipe runs downhill toward its end (as pipe data gives it); with one invert, or with hold";
+
 const PipeFlowSchema = z.object({
   pipeName: z.string(),
   designFlow: z.number().positive(),
@@ -97,6 +99,7 @@ const canonicalPipeInputShape = {
     "add_pressure_appurtenance",
     "connect_pressure_networks",
     "export_storm_sewers",
+    "set_pipe_inverts",
   ]),
   name: z.string().optional(),
   networkName: z.string().optional(),
@@ -169,6 +172,10 @@ const canonicalPipeInputShape = {
     diameter: z.number().positive().optional(),
   })).optional().describe("build_pressure_network: every pipe of the new network, {startPoint, endPoint, partName, diameter?} (1-500)"),
   connectEnds: z.boolean().optional().describe(CONNECT_ENDS_NOTE),
+  startInvert: z.number().optional().describe("set_pipe_inverts: the inside bottom elevation at the pipe's start"),
+  endInvert: z.number().optional().describe("set_pipe_inverts: the inside bottom elevation at the pipe's end"),
+  slopePercent: z.number().optional().describe(`set_pipe_inverts: ${INVERT_SLOPE_NOTE}`),
+  hold: z.enum(["start", "end"]).optional().describe("set_pipe_inverts: with slopePercent alone, the end that keeps its invert"),
 };
 
 const PipeListArgsSchema = z.object({ action: z.literal("list") });
@@ -208,6 +215,19 @@ const PipeCreateArgsSchema = z.object({
   referenceAlignment: z.string().optional(),
   style: z.string().optional(),
   layer: z.string().optional(),
+});
+/**
+ * A pipe's inverts or slope: both inverts, one invert (the other end stays), one invert and a slope, or a slope with
+ * `hold`. PipeMath.InvertsAfter in the plugin refuses anything that says too much or too little.
+ */
+const PipeSetInvertsArgsSchema = z.object({
+  action: z.literal("set_pipe_inverts"),
+  networkName: z.string().min(1),
+  pipeName: z.string().min(1),
+  startInvert: z.number().finite().optional(),
+  endInvert: z.number().finite().optional(),
+  slopePercent: z.number().finite().optional(),
+  hold: z.enum(["start", "end"]).optional(),
 });
 const PipeAddPipeArgsSchema = z.object({
   action: z.literal("add_pipe"),
@@ -764,6 +784,23 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         layer: args.layer,
       })),
     },
+    set_pipe_inverts: {
+      action: "set_pipe_inverts",
+      inputSchema: PipeSetInvertsArgsSchema,
+      responseSchema: GenericPipeResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setPipeInverts"],
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("setPipeInverts", {
+        networkName: args.networkName,
+        pipeName: args.pipeName,
+        startInvert: args.startInvert,
+        endInvert: args.endInvert,
+        slopePercent: args.slopePercent,
+        hold: args.hold,
+      })),
+    },
     add_pipe: {
       action: "add_pipe",
       inputSchema: PipeAddPipeArgsSchema,
@@ -1224,7 +1261,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own. connect_pressure_networks merges sourceNetwork into targetNetwork in one undo step (sourceNetwork is gone afterwards). export_storm_sewers writes whole gravity networks to a Storm Sewers .stm file.",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own. connect_pressure_networks merges sourceNetwork into targetNetwork in one undo step (sourceNetwork is gone afterwards). export_storm_sewers writes whole gravity networks to a Storm Sewers .stm file. set_pipe_inverts raises or lowers a gravity pipe's ends: startInvert and/or endInvert, or slopePercent with one invert or with hold (start or end keeps its invert); only that pipe moves, and the answer lists the other pipes at its structures and what no longer fits.",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
@@ -1233,7 +1270,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "assign_pressure_parts_list", "validate_pressure_network", "export_pressure_network",
         "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
         "add_pressure_fitting", "get_pressure_fitting_properties", "add_pressure_appurtenance",
-        "connect_pressure_networks", "export_storm_sewers",
+        "connect_pressure_networks", "export_storm_sewers", "set_pipe_inverts",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

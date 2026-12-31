@@ -1054,7 +1054,7 @@ public static class QuantityCommands
   /// <c>leftWidth</c> left to <c>rightWidth</c> right (both required) is sampled on each surface exactly
   /// (SampleElevations gives every triangle edge it crosses), and EarthworkMath turns the two lines into cut and fill
   /// areas and the volumes between stations. <c>cutFactor</c> and <c>fillFactor</c> (default 1) weight the mass
-  /// ordinate. Rows come back with <c>includeStations</c> (default true). Read-only, nothing is created.
+  /// ordinate; <c>balancePoints</c> and <c>massHaul</c> read it (EarthworkMath.Balance). Rows come back with <c>includeStations</c> (default true). Read-only, nothing is created.
   /// An independent check on a TIN volume (qtyEarthworkSummary): the two differ by the method and by the swath.
   /// CIVIL3D.INVALID_INPUT (missing or bad values, the same surface twice, a volume or other non-TIN/grid surface, an
   /// alignment with station equations, more than 5,000 stations), CIVIL3D.OBJECT_NOT_FOUND.
@@ -1127,6 +1127,7 @@ public static class QuantityCommands
 
       var rows = EarthworkMath.AverageEndArea(sections, cutFactor, fillFactor);
       var last = rows[^1];
+      var (balancePoints, haulLoops) = EarthworkMath.Balance(rows);
       return new Dictionary<string, object?>
       {
         ["alignmentName"] = alignment.Name,
@@ -1144,6 +1145,16 @@ public static class QuantityCommands
         ["cutFactor"] = cutFactor,
         ["fillFactor"] = fillFactor,
         ["adjustedNet"] = last.MassOrdinate,
+        ["balancePoints"] = balancePoints.Select(station => Math.Round(station, 3)).ToList(),
+        ["massHaul"] = haulLoops.Select(loop => new Dictionary<string, object?>
+        {
+          ["fromStation"] = Math.Round(loop.From, 3),
+          ["toStation"] = Math.Round(loop.To, 3),
+          ["volumeMoved"] = Math.Round(Math.Abs(loop.Peak), 3),
+          ["peakStation"] = Math.Round(loop.PeakStation, 3),
+          ["direction"] = loop.Peak > 0 ? "up-station" : "down-station",
+          ["balanced"] = loop.Balanced,
+        }).ToList(),
         ["volumeUnits"] = CivilObjectUtils.VolumeUnits(database),
         ["partialSections"] = partial.Count,
         ["partialSectionStations"] = partial.Take(50).ToList(),

@@ -114,7 +114,7 @@ public static class LabelCommands
   /// alignment or profile <c>station</c> (needs <c>station</c>; a profile's goes in the first profile view of its
   /// alignment, styled from the profile view Station Elevation label styles), surface <c>spot_elevation</c> / <c>spot</c> (needs
   /// <c>point</c> {x, y}), and pipe or structure labels (any <c>labelType</c>; a pipe label sits at mid-length, a
-  /// structure label at the structure). Anything else is CIVIL3D.INVALID_INPUT listing what is supported.
+  /// structure label at the structure). Surface <c>slope</c> and <c>contour</c>, alignment <c>segment</c>, notes and lines are in LabelMoreCommands. Anything else is CIVIL3D.INVALID_INPUT listing what is supported.
   /// <c>objectType</c>, <c>objectName</c> and <c>labelType</c> are required; a name several objects have also needs
   /// <c>objectHandle</c>, and is refused without it (see <see cref="ResolveTargetObject"/>). With no <c>labelStyle</c> the
   /// collection's first style is used; a <c>labelStyle</c> that isn't there is CIVIL3D.OBJECT_NOT_FOUND listing the
@@ -126,10 +126,12 @@ public static class LabelCommands
   public static Task<object?> AddLabelAsync(JsonObject? parameters)
   {
     var objectType = PluginRuntime.GetRequiredString(parameters, "objectType");
+    if (LabelMoreCommands.TakesNoName(objectType)) return LabelMoreCommands.AddAsync(parameters);
     var objectName = PluginRuntime.GetRequiredString(parameters, "objectName");
     var objectHandle = PluginRuntime.GetOptionalString(parameters, "objectHandle");
     var labelType = PluginRuntime.GetRequiredString(parameters, "labelType");
     var labelStyle = PluginRuntime.GetOptionalString(parameters, "labelStyle");
+    if (LabelMoreCommands.Handles(objectType, labelType)) return LabelMoreCommands.AddAsync(parameters);
 
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
@@ -369,7 +371,7 @@ public static class LabelCommands
 
       throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        $"addLabel currently supports alignment/profile 'label_set', alignment/profile 'station', surface 'spot_elevation', and pipe/structure labels. Requested objectType='{objectType}', labelType='{labelType}'."
+        $"addLabel supports alignment/profile 'label_set', 'station_labels' and 'station', alignment 'segment', surface 'spot_elevation', 'slope' and 'contour', pipe/structure labels, and objectType 'note' or 'line' (no objectName). Requested objectType='{objectType}', labelType='{labelType}'."
       );
     });
   }
@@ -589,7 +591,7 @@ public static class LabelCommands
 
   /// <summary>The drawing's first marker style, which station offset, spot elevation and station elevation labels need;
   /// CIVIL3D.OBJECT_NOT_FOUND when the drawing has none (a bare drawing not started from a Civil 3D template).</summary>
-  private static ObjectId RequireMarkerStyle(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc)
+  internal static ObjectId RequireMarkerStyle(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc)
   {
     foreach (ObjectId markerStyleId in civilDoc.Styles.MarkerStyles)
     {
@@ -804,7 +806,7 @@ public static class LabelCommands
   }
 
   /// <summary>The style named <paramref name="name"/> in one kind of label style; with no name, the first.</summary>
-  private static ObjectId FindNamedStyle(IEnumerable<ObjectId> styles, Transaction transaction, string? name)
+  internal static ObjectId FindNamedStyle(IEnumerable<ObjectId> styles, Transaction transaction, string? name)
   {
     // Child label styles too (LookupUtils.WithChildStyles): "MCP CHILD TEST" under "Station and Offset" was refused
     // as not in the drawing (seen live 2026-12-10).

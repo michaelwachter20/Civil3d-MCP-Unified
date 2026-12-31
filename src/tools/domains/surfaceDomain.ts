@@ -240,6 +240,32 @@ const SurfaceDrainageWorkflowResponseSchema = z.object({
   runoffEstimate: HydrologyRunoffResponseSchema,
 });
 
+const CrossingBreaklinesSchema = z.enum(["first", "last", "average", "none"]);
+const BuildLimitSchema = z.enum(["maximumTriangleLength", "maximumAngle", "minimumElevation", "maximumElevation"]);
+const SurfaceBuildOptionsGetArgsSchema = z.object({ action: z.literal("build_options_get"), name: z.string().min(1) });
+/** The limits given are set, `turnOff` switches limits off, the rest stays; then the surface is rebuilt. */
+const SurfaceBuildOptionsSetArgsSchema = z.object({
+  action: z.literal("build_options_set"),
+  name: z.string().min(1),
+  maximumTriangleLength: z.number().positive().optional(),
+  maximumAngle: z.number().positive().max(180).optional(),
+  minimumElevation: z.number().finite().optional(),
+  maximumElevation: z.number().finite().optional(),
+  crossingBreaklines: CrossingBreaklinesSchema.optional(),
+  turnOff: z.array(BuildLimitSchema).optional(),
+});
+/** COGO points joined into breaklines by field code. The points are only read; `dryRun` lists the lines first. */
+const SurfaceBreaklinesFromPointsArgsSchema = z.object({
+  action: z.literal("breaklines_from_points"),
+  name: z.string().min(1),
+  codes: z.array(z.string().min(1)).min(1).max(100),
+  pointGroup: z.string().optional(),
+  maxGap: z.number().positive().optional(),
+  beginWord: z.string().min(1).optional(),
+  endWord: z.string().min(1).optional(),
+  dryRun: z.boolean().optional(),
+});
+
 /**
  * Every argument any `civil3d_surface` action takes, all optional except `action`: this is the single input schema
  * the MCP client sees. Each action's own `*ArgsSchema` below says which arguments it actually needs and is what
@@ -284,6 +310,9 @@ const canonicalSurfaceInputShape = {
     "check_edge_swaps",
     "edit_boundary",
     "update_boundaries",
+    "build_options_get",
+    "build_options_set",
+    "breaklines_from_points",
   ]),
   name: z.string().optional(),
   elevation: z.number().optional().describe("volume_to_elevation: the flat elevation the surface is compared with"),
@@ -341,6 +370,17 @@ const canonicalSurfaceInputShape = {
   rainfallIntensity: z.number().positive().optional(),
   areaUnits: z.enum(["acres", "hectares"]).optional(),
   intensityUnits: z.enum(["in_per_hr", "mm_per_hr"]).optional(),
+  maximumTriangleLength: z.number().positive().optional().describe("build_options_set: no triangle edge longer than this, drawing units"),
+  maximumAngle: z.number().positive().max(180).optional().describe("build_options_set: largest angle between adjacent TIN lines, degrees"),
+  minimumElevation: z.number().optional().describe("build_options_set: points below this are left out"),
+  maximumElevation: z.number().optional().describe("build_options_set: points above this are left out"),
+  crossingBreaklines: CrossingBreaklinesSchema.optional().describe("build_options_set: whose elevation counts where breaklines cross"),
+  turnOff: z.array(BuildLimitSchema).optional().describe("build_options_set: limits to switch off"),
+  codes: z.array(z.string()).optional().describe("breaklines_from_points: field codes to join, the first word of the raw description (EP takes EP, EP1, EP2, each its own line)"),
+  maxGap: z.number().positive().optional().describe("breaklines_from_points: a longer gap between shots starts a new line"),
+  beginWord: z.string().optional().describe("breaklines_from_points: the crew's word that starts a line (EP1 BEG)"),
+  endWord: z.string().optional().describe("breaklines_from_points: the crew's word that ends a line"),
+  dryRun: z.boolean().optional().describe("breaklines_from_points: list the lines, add nothing"),
 };
 
 const SurfaceListArgsSchema = z.object({
@@ -1138,6 +1178,60 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         async (appClient) => await appClient.sendCommand("surfacePaste", { name: args.name, pasteSurface: args.pasteSurface }),
       ),
     },
+    build_options_get: {
+      action: "build_options_get",
+      inputSchema: SurfaceBuildOptionsGetArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getSurfaceBuildOptions"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getSurfaceBuildOptions", { name: args.name }),
+      ),
+    },
+    build_options_set: {
+      action: "build_options_set",
+      inputSchema: SurfaceBuildOptionsSetArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setSurfaceBuildOptions"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("setSurfaceBuildOptions", {
+          name: args.name,
+          maximumTriangleLength: args.maximumTriangleLength,
+          maximumAngle: args.maximumAngle,
+          minimumElevation: args.minimumElevation,
+          maximumElevation: args.maximumElevation,
+          crossingBreaklines: args.crossingBreaklines,
+          turnOff: args.turnOff,
+        }),
+      ),
+    },
+    // A dryRun only lists the lines the shots make, so it needs no approval.
+    breaklines_from_points: {
+      action: "breaklines_from_points",
+      inputSchema: SurfaceBreaklinesFromPointsArgsSchema,
+      responseSchema: GenericSurfaceResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["surfaceBreaklinesFromPoints"],
+      readOnlyWhen: (args) => args.dryRun === true,
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("surfaceBreaklinesFromPoints", {
+          name: args.name,
+          codes: args.codes,
+          pointGroup: args.pointGroup,
+          maxGap: args.maxGap,
+          beginWord: args.beginWord,
+          endWord: args.endWord,
+          dryRun: args.dryRun ?? false,
+        }),
+      ),
+    },
     set_analysis: {
       action: "set_analysis",
       inputSchema: SurfaceSetAnalysisArgsSchema,
@@ -1354,7 +1448,7 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_surface",
       displayName: "Civil 3D Surface",
-      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. swap_edges swaps the triangle edges that points are on (each point on its edge; all or nothing). check_edge_swaps says which swaps in a surface no longer do anything, or flip another edge, since its points changed. edit_boundary changes a boundary's type, position, name or shape in place. add_boundary_from_object with link=true remembers the outline, and update_boundaries reads linked outlines again after they are edited. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user.",
+      description: "Reads, analyzes, edits, and automates Civil 3D surface workflows through a single domain tool. get_elevation also gives the slope there (slope as a ratio, slopePercent) and downhillAzimuth (which way the ground falls, degrees clockwise from north). deviation_check is the as-built check: built minus design at points against a tolerance (pass/fail, mean, RMSE, the 95 % accuracy figures, worst samples), from a built surface (at points, or on a grid with gridSpacing over where both surfaces are), a COGO point group (only read) or shots typed in. volume_to_elevation: the volume between a surface and a flat elevation, in a boundary or the whole surface: volumeAbove (surface above it; Civil 3D calls it fill) and volumeBelow (cut). definition_get: what a surface is built from (point groups, breaklines, boundaries, files, edits) in order. swap_edges swaps the triangle edges that points are on (each point on its edge; all or nothing). check_edge_swaps says which swaps in a surface no longer do anything, or flip another edge, since its points changed. edit_boundary changes a boundary's type, position, name or shape in place. add_boundary_from_object with link=true remembers the outline, and update_boundaries reads linked outlines again after they are edited. contour_interval_set changes the surface's style, so every surface with that style changes too (alsoChanged): tell the user. build_options_get and build_options_set read and change the build options (maximum triangle length, angle, elevation limits, crossing breaklines); a triangle length limit can open holes, so look at the area before and after. breaklines_from_points joins survey shots into breaklines by field code (EP1 with EP1); run it with dryRun=true first and show the user the lines; the points are only read.",
       inputShape: canonicalSurfaceInputShape,
       supportedActions: [
         "volume_to_elevation",
@@ -1369,6 +1463,9 @@ export const SURFACE_DOMAIN_DEFINITION: DomainToolDefinition = {
         "update_boundaries",
         "paste",
         "set_analysis",
+        "build_options_get",
+        "build_options_set",
+        "breaklines_from_points",
         "list",
         "get",
         "get_elevation",

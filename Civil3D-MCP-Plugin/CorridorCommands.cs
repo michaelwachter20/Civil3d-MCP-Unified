@@ -381,7 +381,7 @@ public static class CorridorCommands
   /// so the other region got its neighbour's shapes. When the list and its stations don't match up, the baseline is
   /// asked by station as before. <c>Foreign</c> marks a section made by another assembly than the region's.
   /// </summary>
-  private static IEnumerable<(double Station, Func<AppliedAssembly> Section)> RegionSections(Baseline baseline, BaselineRegion region)
+  internal static IEnumerable<(double Station, Func<AppliedAssembly> Section)> RegionSections(Baseline baseline, BaselineRegion region)
   {
     var applied = region.AppliedAssemblies;
     var built = applied.Stations();

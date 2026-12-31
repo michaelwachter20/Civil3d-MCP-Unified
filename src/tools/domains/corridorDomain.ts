@@ -340,6 +340,81 @@ const CorridorSurfaceAddArgsSchema = z.object({
   allowMissingSubassemblyFiles,
 });
 
+/** Many regions with one rebuild: the rows take what region_add takes, and optionally a name each. */
+const CorridorRegionRowSchema = z.object({
+  assemblyName: z.string().min(1),
+  startStation: z.number().finite(),
+  endStation: z.number().finite(),
+  regionName: z.string().min(1).optional(),
+  frequency: z.number().positive().optional(),
+  frequencyAtCurves: z.number().positive().optional(),
+  frequencyAlongProfileCurves: z.number().positive().optional(),
+  frequencyAlongSpirals: z.number().positive().optional(),
+});
+const CorridorRegionsAddArgsSchema = z.object({
+  action: z.literal("regions_add"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+  regions: z.array(CorridorRegionRowSchema).min(1).max(200),
+  allowMissingSubassemblyFiles,
+});
+
+const CorridorTransitionsGetArgsSchema = z.object({
+  action: z.literal("transitions_get"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+});
+
+/** A subassembly parameter going from one value to another between two stations (a lane widening, a slope changing). */
+const CorridorTransitionSchema = z.object({
+  parameter: z.string().min(1),
+  startStation: z.number().finite(),
+  endStation: z.number().finite(),
+  startValue: z.number().finite(),
+  endValue: z.number().finite(),
+  type: z.enum(["linear", "bay_taper", "cubic_in", "cubic_out", "parabolic_in", "parabolic_out", "reverse_parabolic"]).optional(),
+});
+const CorridorTransitionsSetArgsSchema = z.object({
+  action: z.literal("transitions_set"),
+  name: z.string(),
+  baselineIndex: z.number().int().nonnegative().optional(),
+  subassemblyName: z.string().min(1).optional(),
+  setName: z.string().min(1).optional(),
+  transitions: z.array(CorridorTransitionSchema).min(1).max(200).optional(),
+  remove: z.array(z.string().min(1)).max(200).optional(),
+  allowMissingSubassemblyFiles,
+});
+
+/** Design points of chosen codes by station, for the field; reads only, except the CSV it can write. */
+const CorridorStakeoutArgsSchema = z.object({
+  action: z.literal("stakeout_list"),
+  name: z.string(),
+  codes: z.array(z.string().min(1)).min(1),
+  baselineName: z.string().optional(),
+  startStation: z.number().optional(),
+  endStation: z.number().optional(),
+  interval: z.number().positive().optional(),
+  startNumber: z.number().int().positive().optional(),
+  outputPath: z.string().min(1).optional(),
+  overwrite: z.boolean().optional(),
+  limit: z.number().int().min(1).max(5000).optional(),
+});
+
+const EdgeShotSchema = z.object({ x: z.number(), y: z.number(), z: z.number(), label: z.string().optional() });
+/** Survey shots against one of the corridor's design lines, sideways and in height. */
+const CorridorEdgeCheckArgsSchema = z.object({
+  action: z.literal("edge_check"),
+  name: z.string(),
+  code: z.string().min(1),
+  baselineName: z.string().optional(),
+  pointGroup: z.string().optional(),
+  points: z.array(EdgeShotSchema).min(1).max(10000).optional(),
+  tolerance: z.number().nonnegative().optional(),
+  horizontalTolerance: z.number().nonnegative().optional(),
+  maxDistance: z.number().positive().optional(),
+  limit: z.number().int().min(1).max(5000).optional(),
+});
+
 // ─── Canonical input shape ────────────────────────────────────────────────────
 
 /**
@@ -364,6 +439,11 @@ const canonicalCorridorInputShape = {
     "region_edit",
     "region_delete",
     "surface_add",
+    "regions_add",
+    "transitions_get",
+    "transitions_set",
+    "stakeout_list",
+    "edge_check",
   ]),
   name: z.string().optional(),
   corridorSurface: z.string().optional(),
@@ -394,6 +474,23 @@ const canonicalCorridorInputShape = {
   addStations: z.array(z.number()).optional().describe("region_edit: raw stations to add a section at"),
   sampleLineGroupName: z.string().optional().describe("region_edit: add a section at every sample line of this group on the baseline's alignment"),
   clearAddedStations: z.boolean().optional().describe("region_edit: first remove the sections added by hand"),
+  regions: z.array(CorridorRegionRowSchema).optional().describe("regions_add: the table, a row per region (1-200)"),
+  subassemblyName: z.string().optional().describe("transitions_set: whose parameters change (transitions_get lists them)"),
+  setName: z.string().optional().describe("transitions_set: the set's name; one of the same name is replaced"),
+  transitions: z.array(CorridorTransitionSchema).optional().describe("transitions_set: {parameter, startStation, endStation, startValue, endValue, type?}, values in the unit transitions_get shows"),
+  remove: z.array(z.string()).optional().describe("transitions_set: names of sets to take out"),
+  codes: z.array(z.string()).optional().describe("stakeout_list: point codes to list, * and ? allowed (section_at shows a corridor's codes)"),
+  interval: z.number().positive().optional().describe("stakeout_list: only stations that are a multiple of this"),
+  startNumber: z.number().int().positive().optional().describe("stakeout_list: the first point number in the list and file (default 1)"),
+  outputPath: z.string().optional().describe("stakeout_list: also write a CSV (point, northing, easting, elevation, description)"),
+  overwrite: z.boolean().optional().describe("stakeout_list: replace an existing file (default false)"),
+  code: z.string().optional().describe("edge_check: the design line's feature line code (get_feature_lines)"),
+  pointGroup: z.string().optional().describe("edge_check: the shots, a COGO point group (only read)"),
+  points: z.array(EdgeShotSchema).optional().describe("edge_check: the shots typed in, instead of pointGroup"),
+  tolerance: z.number().nonnegative().optional().describe("edge_check: largest height difference that passes, drawing units"),
+  horizontalTolerance: z.number().nonnegative().optional().describe("edge_check: largest distance sideways that passes, drawing units"),
+  maxDistance: z.number().positive().optional().describe("edge_check: leave out shots farther than this from the line"),
+  limit: z.number().int().min(1).max(5000).optional().describe("stakeout_list, edge_check: rows in the answer (default 200)"),
   rereadTargets: z.boolean().optional().describe("rebuild: also rebuild regions whose 3D polyline target was moved (a plain rebuild may keep the old line)"),
   allowMissingSubassemblyFiles: z.boolean().optional().describe("Actions that rebuild: go on although Civil 3D can't find a subassembly's file, leaving that part out (ask the user first)"),
 };
@@ -702,6 +799,105 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    regions_add: {
+      action: "regions_add",
+      inputSchema: CorridorRegionsAddArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["addCorridorRegions"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("addCorridorRegions", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+          regions: args.regions,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
+        }),
+      ),
+    },
+    transitions_get: {
+      action: "transitions_get",
+      inputSchema: CorridorTransitionsGetArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "inspect"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["getCorridorTransitions"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorTransitions", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+        }),
+      ),
+    },
+    transitions_set: {
+      action: "transitions_set",
+      inputSchema: CorridorTransitionsSetArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["setCorridorTransitions"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("setCorridorTransitions", {
+          corridorName: args.name,
+          baselineIndex: args.baselineIndex ?? 0,
+          subassemblyName: args.subassemblyName,
+          setName: args.setName,
+          transitions: args.transitions,
+          remove: args.remove,
+          allowMissingSubassemblyFiles: args.allowMissingSubassemblyFiles,
+        }),
+      ),
+    },
+    // Reads the drawing only. With outputPath it writes a file, so that call needs approval.
+    stakeout_list: {
+      action: "stakeout_list",
+      inputSchema: CorridorStakeoutArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "export"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["getCorridorStakeout"],
+      readOnlyWhen: (args) => !args.outputPath,
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("getCorridorStakeout", {
+          corridorName: args.name,
+          codes: args.codes,
+          baselineName: args.baselineName,
+          startStation: args.startStation,
+          endStation: args.endStation,
+          interval: args.interval,
+          startNumber: args.startNumber,
+          outputPath: args.outputPath,
+          overwrite: args.overwrite ?? false,
+          limit: args.limit,
+        }),
+      ),
+    },
+    edge_check: {
+      action: "edge_check",
+      inputSchema: CorridorEdgeCheckArgsSchema,
+      responseSchema: GenericCorridorResponseSchema,
+      capabilities: ["query", "analyze"],
+      requiresActiveDrawing: true,
+      safeForRetry: true,
+      pluginMethods: ["checkCorridorEdge"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("checkCorridorEdge", {
+          corridorName: args.name,
+          code: args.code,
+          baselineName: args.baselineName,
+          pointGroup: args.pointGroup,
+          points: args.points,
+          tolerance: args.tolerance,
+          horizontalTolerance: args.horizontalTolerance,
+          maxDistance: args.maxDistance,
+          limit: args.limit,
+        }),
+      ),
+    },
     region_edit: {
       action: "region_edit",
       inputSchema: CorridorRegionEditArgsSchema,
@@ -752,7 +948,7 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_corridor",
       displayName: "Civil 3D Corridor",
-      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed, or with exactStation=true at that very station (a trial rebuild, nothing kept). shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group.",
+      description: "Creates and reads Civil 3D corridors, controls rebuild, computes volumes, and manages regions and target mappings through a single domain tool. create builds a corridor from an alignment, its profile and an assembly (optionally aiming daylight targets at a surface and adding a Top corridor surface), then starts a rebuild job. section_at gives the design cross-section at a station (points with codes, offset and elevation; links; shapes with areas), at the nearest station Civil 3D processed, or with exactStation=true at that very station (a trial rebuild, nothing kept). shape_quantities gives the volume of each shape code (pavement, base...) by average end area along the corridor. region_edit changes a region in place: its stations, the section spacing on tangents, curves, spirals and profile curves, and extra sections at given stations or at every line of a sample line group. regions_add adds a table of regions with one rebuild (all or nothing). transitions_get lists the subassembly parameters that can change by station and the transitions there are; transitions_set makes one (a lane widening from station to station). stakeout_list gives northing, easting and elevation of the design points of chosen codes by station, and can write them as a CSV; it makes no points. edge_check compares survey shots (a point group, only read, or typed in) with a design line: how far off sideways and in height.",
       inputShape: canonicalCorridorInputShape,
       supportedActions: [
         "list",
@@ -771,6 +967,11 @@ export const CORRIDOR_DOMAIN_DEFINITION: DomainToolDefinition = {
         "region_edit",
         "region_delete",
         "surface_add",
+        "regions_add",
+        "transitions_get",
+        "transitions_set",
+        "stakeout_list",
+        "edge_check",
       ],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),

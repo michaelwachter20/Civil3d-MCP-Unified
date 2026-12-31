@@ -617,7 +617,7 @@ public static class PipeNetworkCommands
 
   /// <summary>The pipe of this network named <paramref name="pipeName"/> (case-insensitive), or
   /// CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  private static Pipe FindPipeByName(Network network, Transaction transaction, string pipeName, OpenMode openMode)
+  internal static Pipe FindPipeByName(Network network, Transaction transaction, string pipeName, OpenMode openMode)
   {
     foreach (ObjectId objectId in network.GetPipeIds())
     {
@@ -659,7 +659,7 @@ public static class PipeNetworkCommands
   }
 
   /// <summary>A network's reference surface or alignment; Civil 3D throws on these when none was ever set.</summary>
-  private static ObjectId Reference(Func<ObjectId> read)
+  internal static ObjectId Reference(Func<ObjectId> read)
   {
     try
     {

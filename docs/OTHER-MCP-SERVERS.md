@@ -67,9 +67,9 @@ approves, test, commit, then delete the clone.
   offset EG profiles, alignment-aligned sheet viewports (and turning a viewport on from another tab), a georeference
   report (`GeoMath.cs`). Its API gotchas became general lessons in the user's knowledge base, each marked confirmed
   on 2027 or reported on 2025.
-- **Second pass, not taken yet:** more label types (station groups, slope, contour, note, segment labels), layouts and
-  page setups, default corridor region from the alignment/profile overlap, style usage counts, pipe catalog units and
-  sump checks, block attributes and dynamic blocks, volume surfaces with factors.
+- **Second pass, built 2026-12-31:** slope, contour, note and segment labels (`LabelMoreCommands.cs`), block attributes
+  (`TextCommands.cs`). **Not taken yet:** default corridor region from the alignment/profile overlap, style usage counts,
+  pipe catalog units, volume surfaces with factors.
 - **Not taken:** dry run before every write (declined in survey 2), named pipe, their undo_last (they disabled it),
   C# channel (ours richer), LandXML writer (lines/curves only; maybe later, carefully), geometric grading engine
   (later), editable COGO CSV (edits points), Revit terrain, ChatGPT tunnel.
@@ -89,7 +89,8 @@ approves, test, commit, then delete the clone.
   (`summarizeDrawing`), cut-to-fit answers with `cutLists` and `civil3d_report` paging, lessons and repeat notes on
   failed calls (`failureAdvice.ts`), the sent-versus-read argument test and the README tool-name test.
 - **Later, after measuring on 2027:** committing regenerating writes from App.Idle (their corridor-surface timing),
-  earthwork mass haul with interpolated balance points, AI-written SAC subassemblies, a read-only font audit.
+  AI-written SAC subassemblies. Balance points (`EarthworkMath.Balance`) and the font check (`check_fonts`) were built
+  2026-12-31.
 - **Not better:** grading optimisation (slope checked only along grid axes, erases a same-named surface), decimal-comma
   import, their undo journal and replay, lenient parameter coercion, plain-AutoCAD support, the in-app agent.
 
@@ -547,7 +548,7 @@ approves, test, commit, then delete the clone.
 - **Built:** `civil3d_help action=search_online` asks it (`src/help/onlineHelp.ts`), with Civil 3D or AutoCAD as the
   product. Our local search stays first: it works offline and has the images and videos.
 
-## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N5 built for v3.5.0; N6-N12 wait for the user)
+## Second look at ten of them - done 2026-12-29 (F1-F10 and N1-N5 built for v3.5.0; N6-N12 built 2026-12-31)
 
 Checked again for what is new since the reviews above. No code change: antonhofstader (af872ce), DaniGhosy (10b1900),
 HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). Sacred-G (9e437a3) and barbosaihan
@@ -597,6 +598,10 @@ HorizunGroup (a43ebbe: README only, the community edition is frozen at 0.9.7). S
 - **N10** Surface build options (maximum triangle length). medmonie.
 - **N11** Stakeout list; built edge against target check; breaklines from shots by code; section sheet helpers. nezolder.
 - **N12** Import an assembly or .pkt; per-station corridor overrides; LandXML of surfaces and pipes. medmonie, new-acad.
+
+N6 to N12 were built 2026-12-31 on the user's go-ahead (`PipeInvertCommands.cs`, `CorridorTransitionCommands.cs`,
+`TextCommands.cs`, `SurfaceBuildCommands.cs`, `CorridorFieldCommands.cs`, `AssemblyCreationCommands.cs`), except section
+sheet helpers and per-station corridor overrides; LandXML already wrote surfaces and gravity pipe networks.
 
 **Not better, or not carried over:** holding garbage collection after every write (nezolder; F6 is the likelier cause),
 corridor targets surviving an undo (ours were put back on 2027), thanhvan's dry run and unit guards, COGO points made

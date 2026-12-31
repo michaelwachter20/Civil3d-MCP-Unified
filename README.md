@@ -330,7 +330,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 |------|-------------|
 | `civil3d_health` | Connection, plugin and queue status, AI permissions, what a running call is doing (`currentStage`) |
 | `civil3d_session` | Lists the Civil 3D sessions with the connection on, picks one (`use`), unlocks one with its password (`unlock`) |
-| `civil3d_drawing` | Drawing info, new, open, save, undo/redo and what is on those lists (`history`), settings, reading or setting the selection (`select`), open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget |
+| `civil3d_drawing` | Drawing info, new, open, save, undo/redo and what is on those lists (`history`), settings, reading or setting the selection (`select`), open drawings and switching, command line, a picture of the view (`view_image`), a whole-drawing `summary` within a byte budget; find and replace text with a preview (`find_text`, `replace_text`), missing fonts (`check_fonts`), block attributes (`block_attributes`, `set_block_attributes`) |
 | `civil3d_report` | Reads back answers too big to send whole: lists the kept answers and pages through one of their lists |
 | `civil3d_job` | Starts, checks or cancels a long-running job |
 | `get_drawing_info` | Basic information about the active drawing |
@@ -489,7 +489,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps, and which stored ones no longer do anything (`check_edge_swaps`); boundaries changed in place or linked to their outline; as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
+| `civil3d_surface` | Lists, reads, creates and deletes surfaces; elevations; points, breaklines, boundaries and contours (also from drawing objects); paste; analysis bands; volumes, also against a flat elevation; what a surface is built from; edge swaps, and which stored ones no longer do anything (`check_edge_swaps`); boundaries changed in place or linked to their outline; build options such as maximum triangle length (`build_options_set`); breaklines joined from survey shots by code (`breaklines_from_points`); as-built deviation check (at points or on a grid, with 95 % accuracy figures); slope and downhill direction at a point |
 | `civil3d_surface_edit` | Adds points, breaklines and boundaries, extracts contours, computes a volume |
 | `civil3d_surface_statistics_get` | Elevation range, area, point and triangle counts |
 | `civil3d_surface_contour_interval_set` | Sets minor and major contour intervals (on the surface's style: lists the other surfaces using it) |
@@ -512,7 +512,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`, with `exactStation` also between the stations the corridor was built at); shape quantities such as pavement and base (`shape_quantities`) |
+| `civil3d_corridor` | Creates corridors (alignment, profile, assembly, daylight surface, Top surface), reads, rebuilds, volumes, summaries, targets, regions (`region_edit` changes stations and section spacing, `regions_add` adds a table of them), transitions of a lane's width or slope (`transitions_set`), a stakeout list (`stakeout_list`), survey shots against a design line (`edge_check`), corridor surfaces from chosen link codes (`surface_add`); the design section at a station (`section_at`, with `exactStation` also between the stations the corridor was built at); shape quantities such as pavement and base (`shape_quantities`) |
 | `civil3d_corridor_summary` | Corridor summary with surfaces and volumes |
 | `civil3d_corridor_target_mapping_get` | Subassembly target mappings |
 | `civil3d_corridor_target_mapping_set` | Sets target mappings (surfaces, alignments, profiles, feature lines, polylines) |
@@ -526,7 +526,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_assembly` | Lists and reads assemblies; creates assemblies, adds subassemblies, edits them |
+| `civil3d_assembly` | Lists and reads assemblies; creates assemblies, adds subassemblies, edits them; brings in a Subassembly Composer .pkt (`import_subassembly`) or an assembly from another drawing (`import_assembly`) |
 | `civil3d_assembly_create` | Creates an assembly at a model-space location |
 | `civil3d_subassembly_create` | Adds a subassembly from the catalog to an assembly |
 | `civil3d_assembly_edit` | Inspects or changes an assembly (list, update, delete subassemblies) |
@@ -579,7 +579,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`), merging pressure networks (`connect_pressure_networks`), Storm Sewers .stm export (`export_storm_sewers`) |
+| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`), merging pressure networks (`connect_pressure_networks`), Storm Sewers .stm export (`export_storm_sewers`), a pipe's inverts or slope (`set_pipe_inverts`) |
 | `civil3d_pipe_catalog` | Parts lists and part names |
 | `civil3d_pipe_network` | Reads networks, pipes and structures; interference check |
 | `civil3d_pipe_network_edit` | Creates networks, adds pipes and structures |
@@ -678,7 +678,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_standards` | Labels (list, add, change text with `label_set_text`, styles), styles, standards lookup, label and drawing-standards checks and fixes |
+| `civil3d_standards` | Labels (list, add, change text with `label_set_text`, styles; also surface slopes and contours, alignment and line segments, notes), styles, standards lookup, label and drawing-standards checks and fixes |
 | `civil3d_standards_lookup` | Standards, template governance, layer and style guidance, labeling conventions |
 | `civil3d_label` | Lists and adds labels, lists label styles |
 | `civil3d_style` | Lists and reads styles |
@@ -708,7 +708,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_quantity_takeoff` | Earthwork, corridor volumes and materials (also Compute Materials for earthwork, `compute_materials`), pipe and alignment lengths, parcel areas, point counts, CSV export |
+| `civil3d_quantity_takeoff` | Earthwork (by sections with balance points), corridor volumes and materials (also Compute Materials for earthwork, `compute_materials`), pipe and alignment lengths, parcel areas, point counts, CSV export |
 | `civil3d_qty_surface_volume` | Cut/fill between surfaces (with corridor or region scope) |
 | `civil3d_qty_earthwork_summary` | Whole-surface cut/fill (TIN volume) |
 | `civil3d_qty_earthwork_by_sections` | Average-end-area cut/fill between two surfaces along an alignment, with mass ordinates, no sample lines needed |

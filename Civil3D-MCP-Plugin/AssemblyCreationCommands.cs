@@ -247,6 +247,120 @@ public static class AssemblyCreationCommands
   }
 
   /// <summary>
+  /// importSubassembly: brings in a Subassembly Composer part from <c>filePath</c> (.pkt) and hooks it onto assembly
+  /// <c>assemblyName</c> (both required) on <c>side</c> Left or Right, as createSubassembly does (<c>attach</c> outer |
+  /// baseline, optional <c>parameters</c>). <c>name</c> defaults to the file's name with the side; a part with no side
+  /// of its own is placed as it is, and the answer says so. One undo step. The .pkt has to stay where Civil 3D can find
+  /// it for the corridor to rebuild on another PC. CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.INVALID_INPUT and the file
+  /// boundary's path errors; CIVIL3D.API_ERROR when Civil 3D can't read the file.
+  /// </summary>
+  public static Task<object?> ImportSubassemblyAsync(JsonObject? parameters)
+  {
+    var path = FileBoundary.ResolveImportPath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".pkt");
+    var assemblyName = PluginRuntime.GetRequiredString(parameters, "assemblyName");
+    var side = PluginRuntime.GetRequiredString(parameters, "side");
+    var name = PluginRuntime.GetOptionalString(parameters, "name");
+    var attach = PluginRuntime.GetOptionalString(parameters, "attach") ?? "outer";
+    if (!new[] { "Left", "Right" }.Contains(side, StringComparer.OrdinalIgnoreCase)) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "side must be Left or Right.");
+    if (!new[] { "outer", "baseline" }.Contains(attach, StringComparer.OrdinalIgnoreCase)) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", "attach must be outer or baseline.");
+    var values = ReadParameters(parameters?["parameters"] as JsonObject);
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var assembly = FindAssemblyByName(civilDoc, transaction, assemblyName, OpenMode.ForWrite);
+      var left = side.Equals("Left", StringComparison.OrdinalIgnoreCase);
+      var hook = attach.Equals("outer", StringComparison.OrdinalIgnoreCase) ? OuterHookPoint(assembly, transaction, left ? SideLeft : SideRight) : null;
+      var partName = UniqueSubassemblyName(civilDoc, transaction, name ?? $"{Path.GetFileNameWithoutExtension(path)} - {(left ? "Left" : "Right")}");
+      ObjectId partId;
+      try
+      {
+        partId = civilDoc.SubassemblyCollection.ImportSACSubassembly(partName, path, assembly.Location);
+      }
+      catch (Exception exception) when (exception is not JsonRpcDispatchException)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.API_ERROR", $"Civil 3D couldn't bring in {Path.GetFileName(path)}: {exception.Message} Check that it opens in Subassembly Composer. Nothing was changed.");
+      }
+
+      var part = CivilObjectUtils.GetRequiredObject<Subassembly>(transaction, partId, OpenMode.ForWrite);
+      var hasSide = part.HasSide;
+      if (hasSide) part.Side = left ? SubassemblySideType.Left : SubassemblySideType.Right;
+      var unknown = values.Keys.Except(ApplySubassemblyParameters(part, values), StringComparer.OrdinalIgnoreCase).ToList();
+      if (unknown.Count > 0)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",
+          $"The part has no parameter {string.Join(", ", unknown)}. Its parameters: {string.Join(", ", ParameterValues(part).Keys)}. Nothing was changed.");
+      }
+
+      if (hook != null) assembly.AddSubassembly(partId, hook.Value.Point);
+      else assembly.AddSubassembly(partId);
+      PostCommitVerification.ExpectFact<Assembly>(assembly.ObjectId, $"{partName} is part of {assembly.Name}",
+        saved => saved.Groups.Cast<AssemblyGroup>().Any(group => group.GetSubassemblyIds().Cast<ObjectId>().Contains(partId)));
+      return new Dictionary<string, object?>
+      {
+        ["assemblyName"] = assembly.Name,
+        ["name"] = part.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(part),
+        ["filePath"] = path,
+        ["side"] = hasSide ? (left ? "Left" : "Right") : null,
+        ["attachedTo"] = hook != null ? $"{hook.Value.Owner}, point {hook.Value.Point.Index} (offset {hook.Value.Point.Offset:0.###})" : "the assembly's baseline point (a new group)",
+        ["parameters"] = ParameterValues(part),
+        ["note"] = (hasSide ? "" : "This part has no side setting, so it is drawn the way it was made. ")
+          + "Keep the .pkt file: Civil 3D needs it to rebuild the corridor, on another PC too.",
+      };
+    });
+  }
+
+  /// <summary>
+  /// importAssembly: copies assembly <c>sourceAssembly</c> out of another drawing or template <c>filePath</c> (.dwg or
+  /// .dwt, only read, never opened in the editor) into this drawing at (<c>insertX</c>, <c>insertY</c>) as <c>name</c>
+  /// (default the same name). With no <c>sourceAssembly</c>, the file's only assembly; with several it is refused,
+  /// listing them. One undo step. CIVIL3D.CONFLICT when the name is taken here.
+  /// </summary>
+  public static Task<object?> ImportAssemblyAsync(JsonObject? parameters)
+  {
+    var path = FileBoundary.ResolveReferencePath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".dwg", ".dwt");
+    var sourceName = PluginRuntime.GetOptionalString(parameters, "sourceAssembly");
+    var name = PluginRuntime.GetOptionalString(parameters, "name");
+    var insertX = PluginRuntime.GetRequiredDouble(parameters, "insertX");
+    var insertY = PluginRuntime.GetRequiredDouble(parameters, "insertY");
+    return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      using var source = new Database(false, true);
+      source.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, null);
+      source.CloseInput(true);
+      List<string> available;
+      using (var reader = source.TransactionManager.StartTransaction())
+      {
+        available = LookupUtils.NamesOf(reader, CivilDocument.GetCivilDocument(source).AssemblyCollection);
+        reader.Commit();
+      }
+
+      var file = Path.GetFileName(path);
+      if (available.Count == 0) throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"{file} has no assemblies.");
+      if (sourceName == null && available.Count > 1) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"{file} has {available.Count} assemblies; give sourceAssembly: {string.Join(", ", available)}.");
+      var wanted = sourceName == null ? available[0] : available.FirstOrDefault(item => string.Equals(item, sourceName, StringComparison.OrdinalIgnoreCase))
+        ?? throw LookupUtils.NotFound("Assembly", sourceName, available, $"in {file}");
+      var target = name ?? wanted;
+      if (LookupUtils.NamesOf(transaction, civilDoc.AssemblyCollection).FirstOrDefault(item => string.Equals(item, target, StringComparison.OrdinalIgnoreCase)) is { } taken)
+      {
+        throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"An assembly named '{taken}' is already in this drawing; give another name.");
+      }
+
+      var id = civilDoc.AssemblyCollection.ImportAssembly(target, source, wanted, new Point3d(insertX, insertY, 0));
+      var assembly = CivilObjectUtils.GetRequiredObject<Assembly>(transaction, id, OpenMode.ForRead);
+      return new Dictionary<string, object?>
+      {
+        ["name"] = assembly.Name,
+        ["handle"] = CivilObjectUtils.GetHandle(assembly),
+        ["sourceAssembly"] = wanted,
+        ["filePath"] = path,
+        ["insertX"] = insertX,
+        ["insertY"] = insertY,
+        ["subassemblies"] = GetSubassemblies(assembly, transaction),
+      };
+    });
+  }
+
+  /// <summary>
   /// The point a new subassembly on side <paramref name="sideValue"/> hooks onto, as Civil 3D's own "click the marker"
   /// does: the outermost point (smallest offset on the left, largest on the right; the higher one on a tie, so the top
   /// of a lane, not its subbase) of the last subassembly on that side, walking back along the chain past ones that

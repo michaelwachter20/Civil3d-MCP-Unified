@@ -59,7 +59,7 @@ const AssemblyDetailResponseSchema = z.object({
  * spellings of side: answers use lowercase ("left"), the create argument is capitalised ("Left").
  */
 const canonicalAssemblyInputShape = {
-  action: z.enum(["list", "get", "create", "create_subassembly", "edit"]),
+  action: z.enum(["list", "get", "create", "create_subassembly", "edit", "import_subassembly", "import_assembly"]),
   name: z.string().optional(),
   insertionPoint: z.object({
     x: z.number(),
@@ -74,6 +74,8 @@ const canonicalAssemblyInputShape = {
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
   subassemblyName: z.string().optional().describe(EDIT_SUBASSEMBLY_NOTE),
   delete: z.boolean().optional(),
+  filePath: z.string().optional().describe("import_subassembly: the .pkt file; import_assembly: the .dwg or .dwt with the assembly"),
+  sourceAssembly: z.string().optional().describe("import_assembly: the assembly's name in that file (not needed when it has one)"),
 };
 
 const AssemblyListArgsSchema = z.object({
@@ -112,6 +114,26 @@ const AssemblyCreateSubassemblyArgsSchema = z.object({
   side: z.enum(["Left", "Right", "Both"]),
   attach: z.enum(["outer", "baseline"]).optional(),
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
+});
+
+/** A Subassembly Composer part (.pkt) hooked onto an assembly the way create_subassembly hooks a stock one. */
+const AssemblyImportSubassemblyArgsSchema = z.object({
+  action: z.literal("import_subassembly"),
+  filePath: z.string().min(1),
+  assemblyName: z.string().min(1),
+  side: z.enum(["Left", "Right"]),
+  name: z.string().min(1).optional(),
+  attach: z.enum(["outer", "baseline"]).optional(),
+  parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
+});
+
+/** A whole assembly copied out of another drawing or template, which is only read. */
+const AssemblyImportAssemblyArgsSchema = z.object({
+  action: z.literal("import_assembly"),
+  filePath: z.string().min(1),
+  sourceAssembly: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+  insertionPoint: z.object({ x: z.number(), y: z.number() }),
 });
 
 /**
@@ -212,6 +234,44 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
         }),
       ),
     },
+    import_subassembly: {
+      action: "import_subassembly",
+      inputSchema: AssemblyImportSubassemblyArgsSchema,
+      responseSchema: GenericAssemblyResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["importSubassembly"],
+      execute: async (args) => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("importSubassembly", {
+          filePath: args.filePath,
+          assemblyName: args.assemblyName,
+          side: args.side,
+          name: args.name,
+          attach: args.attach,
+          parameters: args.parameters ?? {},
+        }),
+      ),
+    },
+    import_assembly: {
+      action: "import_assembly",
+      inputSchema: AssemblyImportAssemblyArgsSchema,
+      responseSchema: GenericAssemblyResponseSchema,
+      capabilities: ["create"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["importAssembly"],
+      execute: async (args) => await withApplicationConnection(async (appClient) => {
+        const insertionPoint = args.insertionPoint as { x: number; y: number };
+        return await appClient.sendCommand("importAssembly", {
+          filePath: args.filePath,
+          sourceAssembly: args.sourceAssembly,
+          name: args.name,
+          insertX: insertionPoint.x,
+          insertY: insertionPoint.y,
+        });
+      }),
+    },
     // Declared with `delete` because it can erase a subassembly, so a call that names a subassembly needs approval.
     // Without subassemblyName (and with no parameters or delete) the plugin only lists, through a read, so that call
     // needs none (readOnlyWhen).
@@ -243,9 +303,9 @@ export const ASSEMBLY_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_assembly",
       displayName: "Civil 3D Assembly",
-      description: "Lists, inspects, creates, and edits Civil 3D assemblies and subassemblies through a single domain tool. create_subassembly hooks a new subassembly onto the outer edge of the last one on that side (a ditch after a lane), like clicking the marker in Civil 3D; attach=baseline starts a new group at the assembly point instead.",
+      description: "Lists, inspects, creates, and edits Civil 3D assemblies and subassemblies through a single domain tool. create_subassembly hooks a new subassembly onto the outer edge of the last one on that side (a ditch after a lane), like clicking the marker in Civil 3D; attach=baseline starts a new group at the assembly point instead. import_subassembly brings in a Subassembly Composer .pkt file and hooks it on the same way; import_assembly copies a whole assembly out of another drawing or template, which is only read.",
       inputShape: canonicalAssemblyInputShape,
-      supportedActions: ["list", "get", "create", "create_subassembly", "edit"],
+      supportedActions: ["list", "get", "create", "create_subassembly", "edit", "import_subassembly", "import_assembly"],
       resolveAction: (rawArgs) => ({
         action: String(rawArgs.action ?? ""),
         args: rawArgs,

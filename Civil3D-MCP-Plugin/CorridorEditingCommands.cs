@@ -269,7 +269,7 @@ public static class CorridorEditingCommands
   }
 
   /// <summary>The assembly named <paramref name="assemblyName"/> (ignoring case), or CIVIL3D.OBJECT_NOT_FOUND.</summary>
-  private static ObjectId FindAssemblyId(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string assemblyName)
+  internal static ObjectId FindAssemblyId(Autodesk.Civil.ApplicationServices.CivilDocument civilDoc, Transaction transaction, string assemblyName)
   {
     var names = new List<string>();
     foreach (ObjectId aid in civilDoc.AssemblyCollection)
@@ -287,7 +287,7 @@ public static class CorridorEditingCommands
   }
 
   /// <summary>Whether the call accepts a corridor built without the parts whose files Civil 3D can't find.</summary>
-  private static bool AllowMissingFiles(JsonObject? parameters)
+  internal static bool AllowMissingFiles(JsonObject? parameters)
   {
     return PluginRuntime.GetOptionalBool(parameters, "allowMissingSubassemblyFiles") ?? false;
   }
@@ -765,7 +765,7 @@ public static class CorridorEditingCommands
   }
 
   /// <summary>Refuses a spacing that isn't a positive distance (CIVIL3D.INVALID_INPUT).</summary>
-  private static void RequireSpacing(double? frequency, double? frequencyAtCurves, double? frequencyAlongProfileCurves, double? frequencyAlongSpirals)
+  internal static void RequireSpacing(double? frequency, double? frequencyAtCurves, double? frequencyAlongProfileCurves, double? frequencyAlongSpirals)
   {
     foreach (var (name, value) in new (string, double?)[]
     {
@@ -782,7 +782,7 @@ public static class CorridorEditingCommands
 
   /// <summary>Refuses a spacing that would build more than 20,000 sections: a rebuild can't be stopped, so a spacing in
   /// the wrong unit would hang Civil 3D.</summary>
-  private static void RequireSectionCount(double from, double to, params double?[] spacings)
+  internal static void RequireSectionCount(double from, double to, params double?[] spacings)
   {
     const double most = 20000;
     if (spacings.Min() is { } smallest && (to - from) / smallest > most)
@@ -797,7 +797,7 @@ public static class CorridorEditingCommands
   /// being changed). A station within a thousandth of a neighbour's end or the baseline's end becomes exactly that one:
   /// taken as given, it left a sliver of overlap or gap (2026-12-29).
   /// </summary>
-  private static (double From, double To) CheckedRange(Baseline baseline, int baselineIndex, string corridorName, double startStation, double endStation, BaselineRegion? self)
+  internal static (double From, double To) CheckedRange(Baseline baseline, int baselineIndex, string corridorName, double startStation, double endStation, BaselineRegion? self)
   {
     const double tolerance = 0.001;
     var others = baseline.BaselineRegions.Cast<BaselineRegion>().Select((region, index) => (Region: region, Index: index))
@@ -837,7 +837,7 @@ public static class CorridorEditingCommands
   }
 
   /// <summary>A note when the baseline's list of regions isn't in station order (an index then says nothing about place), else empty.</summary>
-  private static string ListOrderNote(Baseline baseline)
+  internal static string ListOrderNote(Baseline baseline)
   {
     var starts = baseline.BaselineRegions.Cast<BaselineRegion>().Select(region => region.StartStation).ToList();
     return starts.SequenceEqual(starts.OrderBy(station => station))
@@ -901,7 +901,7 @@ public static class CorridorEditingCommands
   // -------------------------------------------------------------------------
 
   /// <summary>The corridor's baseline at <paramref name="index"/>. CIVIL3D.INVALID_INPUT when out of range.</summary>
-  private static Baseline GetBaseline(Corridor corridor, int index)
+  internal static Baseline GetBaseline(Corridor corridor, int index)
   {
     if (index < 0 || index >= corridor.Baselines.Count)
       throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT",

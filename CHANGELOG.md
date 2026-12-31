@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+The rest of the list from the second look at other Civil 3D servers. The plugin changed too, so install both parts.
+
+**Added**
+
+- **A pipe's inverts and slope** (`civil3d_pipe` `set_pipe_inverts`): set the start and end inverts, or a slope that holds
+  one end. Only that pipe moves; the answer lists the other pipes at its structures and warns when the pipe ends up below a
+  sump, above a rim or running the other way. `check_pipe_network` also takes `maxCover`.
+- **Find and replace text** (`civil3d_drawing` `find_text`, `replace_text`) in text, multiline text, multileaders,
+  dimension overrides, tables and block attributes, in model space and every layout, with a preview of what each would
+  become. Format codes are kept; fields, locked layers, xrefs, points and Civil 3D labels are left alone, and what was
+  skipped is listed.
+- **Missing fonts** (`check_fonts`): fonts the drawing uses that this PC doesn't have, with the text styles that use them.
+- **Block attributes** (`block_attributes`, `set_block_attributes`): read them for every insert, change them by handle or
+  for every insert of a block.
+- **Corridor transitions** (`civil3d_corridor` `transitions_get`, `transitions_set`): a lane's width or slope changing from
+  one station to another.
+- **Many corridor regions from a table** (`regions_add`) with one rebuild, all or nothing.
+- **Stakeout list** (`stakeout_list`): northing, easting and elevation of the design points of chosen codes by station,
+  also as a CSV. It makes no points.
+- **Built edge against design** (`edge_check`): survey shots compared with a corridor's design line, sideways and in height.
+- **Surface build options** (`civil3d_surface` `build_options_get`, `build_options_set`): maximum triangle length and angle,
+  elevation limits, crossing breaklines, with the area and triangles before and after.
+- **Breaklines from survey shots** (`breaklines_from_points`): shots joined by field code (EP1 with EP1), with a dry run
+  that lists the lines first. Points are only read.
+- **Assemblies from files** (`civil3d_assembly` `import_subassembly` for a .pkt, `import_assembly` out of another drawing).
+- **More labels** (`civil3d_standards` `label_add`): surface slope and contour labels, tangent, curve and spiral labels of an
+  alignment, segment labels on lines, arcs, polylines, feature lines and lot lines, and notes.
+- **Balance points**: `earthwork_by_sections` also gives the stations where cut and fill balance, and how much moves which
+  way between them.
+
 ## v3.5.0 — 2026-12-31
 
 Fixes and additions from a second look at ten other Civil 3D servers and from our own list of ideas for Autodesk: things

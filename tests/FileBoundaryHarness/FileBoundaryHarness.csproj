@@ -52,6 +52,8 @@
     <Compile Include="..\..\Civil3D-MCP-Plugin\CommandLineText.cs" Link="CommandLineText.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\SurveyAdjustment.cs" Link="SurveyAdjustment.cs" />
     <Compile Include="..\..\Civil3D-MCP-Plugin\LandXmlPoints.cs" Link="LandXmlPoints.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\TextReplaceMath.cs" Link="TextReplaceMath.cs" />
+    <Compile Include="..\..\Civil3D-MCP-Plugin\FieldMath.cs" Link="FieldMath.cs" />
   </ItemGroup>
 
   <ItemGroup>

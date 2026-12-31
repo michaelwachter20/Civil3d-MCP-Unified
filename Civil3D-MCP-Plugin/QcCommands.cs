@@ -606,9 +606,9 @@ public static class QcCommands
 
   /// <summary>
   /// Checks every pipe of gravity network <c>name</c> against the limits given: <c>minSlope</c> / <c>maxSlope</c>,
-  /// <c>minCover</c>, <c>minVelocity</c> / <c>maxVelocity</c>. Cover is what Civil 3D keeps on the pipe. Civil 3D 2027
+  /// <c>minCover</c> / <c>maxCover</c>, <c>minVelocity</c> / <c>maxVelocity</c>. Cover is what Civil 3D keeps on the pipe. Civil 3D 2027
   /// keeps no velocity on a pipe, so a velocity limit gives a "pipe_velocity_unknown" info finding for each.
-  /// <c>name</c> is required; every limit is optional and unchecked when left out. With <c>minCover</c>, a pipe with no
+  /// <c>name</c> is required; every limit is optional and unchecked when left out. With a cover limit, a pipe with no
   /// reference surface gets a "pipe_cover_unknown" info finding instead of a cover check (its slope and velocity are
   /// still checked).
   /// Read-only. Returns <c>networkName</c>, <c>findings</c>, <c>totalViolations</c> (the info findings aren't
@@ -619,6 +619,12 @@ public static class QcCommands
   {
     var name = PluginRuntime.GetRequiredString(parameters, "name");
     var minCover = PluginRuntime.GetOptionalDouble(parameters, "minCover");
+    var maxCover = PluginRuntime.GetOptionalDouble(parameters, "maxCover");
+    if (minCover > maxCover)
+    {
+      throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", $"minCover ({minCover}) is more than maxCover ({maxCover}).");
+    }
+
     var maxSlope = PluginRuntime.GetOptionalDouble(parameters, "maxSlope");
     var minSlope = PluginRuntime.GetOptionalDouble(parameters, "minSlope");
     var minVelocity = PluginRuntime.GetOptionalDouble(parameters, "minVelocity");
@@ -669,7 +675,7 @@ public static class QcCommands
             });
           }
 
-          if (minCover.HasValue)
+          if (minCover.HasValue || maxCover.HasValue)
           {
             // Civil 3D works out cover against the pipe's reference surface, and gives 0 without one: not a real depth.
             // The velocity checks below don't need a surface, so this skips only the cover check.
@@ -683,18 +689,36 @@ public static class QcCommands
                 ["message"] = $"Pipe '{pipeName}' has no reference surface, so its cover can't be checked.",
               });
             }
-            else if (Math.Min(coveredPipe.CoverOfStartPoint, coveredPipe.CoverOfEndpoint) is var coverDepth
-                     && coverDepth < minCover.Value)
+            else
             {
-              findings.Add(new Dictionary<string, object?>
+              if (minCover.HasValue && Math.Min(coveredPipe.CoverOfStartPoint, coveredPipe.CoverOfEndpoint) is var coverDepth
+                  && coverDepth < minCover.Value)
               {
-                ["severity"] = "warning",
-                ["type"] = "pipe_cover_below_minimum",
-                ["pipeName"] = pipeName,
-                ["coverDepth"] = coverDepth,
-                ["minCover"] = minCover,
-                ["message"] = $"Pipe '{pipeName}': cover depth {coverDepth:F3} is below minimum {minCover:F3}.",
-              });
+                findings.Add(new Dictionary<string, object?>
+                {
+                  ["severity"] = "warning",
+                  ["type"] = "pipe_cover_below_minimum",
+                  ["pipeName"] = pipeName,
+                  ["coverDepth"] = coverDepth,
+                  ["minCover"] = minCover,
+                  ["message"] = $"Pipe '{pipeName}': cover depth {coverDepth:F3} is below minimum {minCover:F3}.",
+                });
+              }
+
+              // The deepest spot can be between the ends (a pipe through a hill), which MaximumCover looks for.
+              if (maxCover.HasValue && Math.Max(coveredPipe.MaximumCover, Math.Max(coveredPipe.CoverOfStartPoint, coveredPipe.CoverOfEndpoint)) is var deepest
+                  && deepest > maxCover.Value)
+              {
+                findings.Add(new Dictionary<string, object?>
+                {
+                  ["severity"] = "warning",
+                  ["type"] = "pipe_cover_exceeds_maximum",
+                  ["pipeName"] = pipeName,
+                  ["coverDepth"] = deepest,
+                  ["maxCover"] = maxCover,
+                  ["message"] = $"Pipe '{pipeName}': cover depth {deepest:F3} exceeds maximum {maxCover:F3}.",
+                });
+              }
             }
           }
 
