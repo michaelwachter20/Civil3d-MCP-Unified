@@ -7,8 +7,8 @@ The rest of the list from the second look at other Civil 3D servers. The plugin 
 **Added**
 
 - **A pipe's inverts and slope** (`civil3d_pipe` `set_pipe_inverts`): set the start and end inverts, or a slope that holds
-  one end. Only that pipe moves; the answer lists the other pipes at its structures and warns when the pipe ends up below a
-  sump, above a rim or running the other way. `check_pipe_network` also takes `maxCover`.
+  one end. No other pipe moves; the answer lists the other pipes at its structures and says when Civil 3D raised a rim or
+  moved a sump to fit the pipe, or the pipe now runs the other way. `check_pipe_network` also takes `maxCover`.
 - **Find and replace text** (`civil3d_drawing` `find_text`, `replace_text`) in text, multiline text, multileaders,
   dimension overrides, tables and block attributes, in model space and every layout, with a preview of what each would
   become. Format codes are kept; fields, locked layers, xrefs, points and Civil 3D labels are left alone, and what was
@@ -31,6 +31,13 @@ The rest of the list from the second look at other Civil 3D servers. The plugin 
   alignment, segment labels on lines, arcs, polylines, feature lines and lot lines, and notes.
 - **Balance points**: `earthwork_by_sections` also gives the stations where cut and fill balance, and how much moves which
   way between them.
+
+**Fixed**
+
+- **The screen no longer goes blank after the AI makes a pipe network.** A network that is still empty has no place yet, and
+  the view was zoomed out to it; it stayed there, and pictures of the view came out empty. Such objects are now skipped,
+  and a view that is already lost comes back with the next change.
+- `add_points` says why Civil 3D left out points: two at one spot, or a lone point far off the edge.
 
 ## v3.5.0 — 2026-12-31
 

@@ -17,9 +17,9 @@ public static class PipeInvertCommands
   /// <c>endInvert</c> (drawing elevations of the inside bottom), or <c>slopePercent</c> (the fall from start to end,
   /// positive downhill toward the end) with one invert, or with <c>hold</c> start | end saying which end stays. One
   /// invert alone leaves the other end where it is. Only elevations change: the ends stay where they are in plan and
-  /// stay on their structures, and no other pipe or structure is moved. The answer has the inverts and slope before and
-  /// after, the other pipes at each structure, and warnings for what the change may upset (a structure whose sump is
-  /// above the pipe, a pipe above its structure's rim, a pipe that now runs the other way).
+  /// stay on their structures, and no other pipe moves. Civil 3D may fit a structure's rim or sump to the pipe; the answer
+  /// says when it did. It has the inverts and slope before and after, the other pipes at each structure, and warnings
+  /// for what the change may upset (a pipe outside its structure, a pipe that now runs the other way).
   /// CIVIL3D.INVALID_INPUT for too much or too little asked, CIVIL3D.OBJECT_NOT_FOUND, CIVIL3D.READ_ONLY_OBJECT for a
   /// data-shortcut reference.
   /// </summary>
@@ -43,6 +43,9 @@ public static class PipeInvertCommands
       var planLength = PlanLength(pipe);
       var (newStart, newEnd, problem) = PipeMath.InvertsAfter(planLength, before.Start, before.End, startInvert, endInvert, slopePercent, hold);
       if (problem != null) throw new JsonRpcDispatchException("CIVIL3D.INVALID_INPUT", problem);
+
+      // Civil 3D fits a structure to its pipes: it can lift the rim over a raised pipe or take the sump down to a lowered one.
+      var fitBefore = new[] { Fit(transaction, pipe.StartStructureId), Fit(transaction, pipe.EndStructureId) };
 
       // The ends are on the centerline, half the inside height above the invert.
       var half = pipe.InnerHeight / 2;
@@ -68,11 +71,11 @@ public static class PipeInvertCommands
         ["before"] = new Dictionary<string, object?> { ["startInvert"] = Math.Round(before.Start, 4), ["endInvert"] = Math.Round(before.End, 4), ["slopePercent"] = slopeBefore },
         ["after"] = new Dictionary<string, object?> { ["startInvert"] = Math.Round(newStart, 4), ["endInvert"] = Math.Round(newEnd, 4), ["slopePercent"] = slopeAfter },
         ["planLength"] = Math.Round(planLength, 4),
-        ["startStructure"] = AtStructure(transaction, pipe, pipe.StartStructureId, newStart, warnings),
-        ["endStructure"] = AtStructure(transaction, pipe, pipe.EndStructureId, newEnd, warnings),
+        ["startStructure"] = AtStructure(transaction, pipe, pipe.StartStructureId, newStart, fitBefore[0], warnings),
+        ["endStructure"] = AtStructure(transaction, pipe, pipe.EndStructureId, newEnd, fitBefore[1], warnings),
         ["warnings"] = warnings,
         ["units"] = CivilObjectUtils.LinearUnits(database),
-        ["note"] = "Only this pipe moved. Check the other pipes at its structures (otherPipes), and the cover with civil3d_qc check_pipe_network.",
+        ["note"] = "No other pipe moved. Check the other pipes at its structures (otherPipes), and the cover with civil3d_qc check_pipe_network.",
       };
     });
   }
@@ -87,12 +90,34 @@ public static class PipeInvertCommands
   private static double? Slope(double start, double end, double planLength) =>
     planLength < 1e-9 ? null : Math.Round((start - end) / planLength * 100.0, 4);
 
-  /// <summary>The structure at one end with its rim and sump and the other pipes in it, adding a warning when the pipe
-  /// now lies below the sump or its top is above the rim. Null for a loose end.</summary>
-  private static Dictionary<string, object?>? AtStructure(Transaction transaction, Pipe pipe, ObjectId structureId, double invert, List<string> warnings)
+  /// <summary>A structure's rim and sump; null for a loose end or a null structure, which has neither.</summary>
+  private static (double Rim, double Sump)? Fit(Transaction transaction, ObjectId structureId)
   {
     if (structureId.IsNull) return null;
     var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, structureId, OpenMode.ForRead);
+    return structure.PartType == PartType.StructNull ? null : (structure.RimElevation, structure.SumpElevation);
+  }
+
+  /// <summary>The structure at one end with its rim and sump and the other pipes in it. Warns when Civil 3D moved the rim
+  /// or the sump to fit the pipe (seen live 2026-12-31: a rim lifted for a pipe stayed up when the pipe went down again),
+  /// and when the pipe still lies below the sump or its top above the rim. Null for a loose end.</summary>
+  private static Dictionary<string, object?>? AtStructure(Transaction transaction, Pipe pipe, ObjectId structureId, double invert, (double Rim, double Sump)? before, List<string> warnings)
+  {
+    if (structureId.IsNull) return null;
+    var structure = CivilObjectUtils.GetRequiredObject<Structure>(transaction, structureId, OpenMode.ForRead);
+    if (before is { } old)
+    {
+      if (Math.Abs(structure.RimElevation - old.Rim) > 1e-4)
+      {
+        warnings.Add($"Civil 3D moved the rim of '{structure.Name}' from {old.Rim:0.###} to {structure.RimElevation:0.###} to fit the pipe. It doesn't go back by itself: undo this step, or set the rim again.");
+      }
+
+      if (Math.Abs(structure.SumpElevation - old.Sump) > 1e-4)
+      {
+        warnings.Add($"Civil 3D moved the sump of '{structure.Name}' from {old.Sump:0.###} to {structure.SumpElevation:0.###} with the pipe.");
+      }
+    }
+
     // A null structure has no rim or sump of its own to compare with.
     if (structure.PartType != PartType.StructNull)
     {
@@ -124,6 +149,8 @@ public static class PipeInvertCommands
       ["name"] = structure.Name,
       ["rimElevation"] = Math.Round(structure.RimElevation, 4),
       ["sumpElevation"] = Math.Round(structure.SumpElevation, 4),
+      ["rimBefore"] = before is { } earlier ? Math.Round(earlier.Rim, 4) : null,
+      ["sumpBefore"] = before is { } previous ? Math.Round(previous.Sump, 4) : null,
       ["otherPipes"] = others,
     };
   }

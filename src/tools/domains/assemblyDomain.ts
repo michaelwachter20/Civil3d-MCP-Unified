@@ -74,7 +74,7 @@ const canonicalAssemblyInputShape = {
   parameters: z.record(z.string(), AssemblyParameterValueSchema).optional(),
   subassemblyName: z.string().optional().describe(EDIT_SUBASSEMBLY_NOTE),
   delete: z.boolean().optional(),
-  filePath: z.string().optional().describe("import_subassembly: the .pkt file; import_assembly: the .dwg or .dwt with the assembly"),
+  filePath: z.string().optional().describe("import_subassembly: the .pkt file; import_assembly: the .dwg or .dwt with the assembly. Also the ones Civil 3D installs (C:\\ProgramData\\Autodesk\\C3D 2027\\enu\\Subassemblies and Assemblies)"),
   sourceAssembly: z.string().optional().describe("import_assembly: the assembly's name in that file (not needed when it has one)"),
 };
 

@@ -20,6 +20,9 @@ internal static class ViewFollower
   private const int MaxTrackedObjects = 20000;
   private const double MarginFraction = 0.15;
 
+  /// <summary>No drawing reaches this far; coordinates past it are an object's "nothing yet".</summary>
+  private const double Farthest = 1e12;
+
   /// <summary>On unless CIVIL3D_FOLLOW_VIEW=false; C3DMCPFOLLOW flips it for the session.</summary>
   public static bool Enabled { get; set; } =
     !string.Equals(Environment.GetEnvironmentVariable("CIVIL3D_FOLLOW_VIEW"), "false", StringComparison.OrdinalIgnoreCase);
@@ -88,7 +91,7 @@ internal static class ViewFollower
       }
 
       var bounds = entity.Bounds;
-      if (bounds == null)
+      if (bounds is not { } box || !IsRealBox(box))
       {
         continue;
       }
@@ -108,6 +111,12 @@ internal static class ViewFollower
     transaction.Commit();
     return extents;
   }
+
+  /// <summary>Whether bounds are a place in a drawing. An object that has nothing to draw yet can answer 1e20 to -1e20
+  /// (or that turned round); zooming to it left the view 5e20 wide, an empty screen (seen live 2026-12-31).</summary>
+  internal static bool IsRealBox(Extents3d box) =>
+    new[] { box.MinPoint.X, box.MinPoint.Y, box.MinPoint.Z, box.MaxPoint.X, box.MaxPoint.Y, box.MaxPoint.Z }.All(value => Math.Abs(value) < Farthest)
+    && box.MaxPoint.X >= box.MinPoint.X && box.MaxPoint.Y >= box.MinPoint.Y;
 
   private static string Describe(Extents3d e) =>
     $"{Math.Round(e.MinPoint.X)},{Math.Round(e.MinPoint.Y)} .. {Math.Round(e.MaxPoint.X)},{Math.Round(e.MaxPoint.Y)}";
@@ -158,6 +167,11 @@ internal static class ViewFollower
   {
     var editor = document.Editor;
     using var view = editor.GetCurrentView();
+    if (!(view.Width < Farthest && view.Height < Farthest))
+    {
+      ZoomTo(document, extents); // lost far outside any drawing: everything counts as visible there
+      return;
+    }
 
     // World -> display coordinates for the current view (handles UCS views and twist).
     var displayToWorld =

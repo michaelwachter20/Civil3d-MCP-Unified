@@ -57,8 +57,8 @@ public static class CorridorTransitionCommands
   /// is linear (default), bay_taper, cubic_in, cubic_out, parabolic_in, parabolic_out or reverse_parabolic. The set is
   /// called <c>setName</c> (default the subassembly's name with " transition") and replaces one of the same name; every
   /// other set stays. <c>remove</c> [names] takes sets out (with no transitions, that is all it does). Values are in the
-  /// parameter's own unit, as transitions_get shows it now (a slope of 2% is -0.02 there). Each transition must lie in one region that has the subassembly. Rebuilds the corridor
-  /// once. CIVIL3D.INVALID_INPUT names what is wrong before anything changes.
+  /// parameter's own unit, as transitions_get shows it now. Each transition must lie in one region that has the
+  /// subassembly. Rebuilds the corridor once. CIVIL3D.INVALID_INPUT names what is wrong before anything changes.
   /// </summary>
   public static Task<object?> SetCorridorTransitionsAsync(JsonObject? parameters)
   {

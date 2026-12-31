@@ -247,6 +247,21 @@ public static class AssemblyCreationCommands
   }
 
   /// <summary>
+  /// The path when it is one of the parts Civil 3D 2027 itself installs (its Subassemblies or Assemblies folder), which
+  /// may be read though it is outside the folders allowed for the user's files, as its design criteria files are
+  /// (SuperelevationCommands). Null for anything else: FileBoundary decides then.
+  /// </summary>
+  private static string? Installed(string given, string kind, string extension)
+  {
+    var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Autodesk", "C3D 2027");
+    if (!Path.IsPathFullyQualified(given) || !Directory.Exists(data)) return null;
+    var full = Path.GetFullPath(given);
+    return Directory.GetDirectories(data).Select(language => Path.Combine(language, kind)).Where(Directory.Exists)
+      .SelectMany(folder => Directory.GetFiles(folder, "*" + extension, SearchOption.AllDirectories))
+      .FirstOrDefault(file => string.Equals(file, full, StringComparison.OrdinalIgnoreCase));
+  }
+
+  /// <summary>
   /// importSubassembly: brings in a Subassembly Composer part from <c>filePath</c> (.pkt) and hooks it onto assembly
   /// <c>assemblyName</c> (both required) on <c>side</c> Left or Right, as createSubassembly does (<c>attach</c> outer |
   /// baseline, optional <c>parameters</c>). <c>name</c> defaults to the file's name with the side; a part with no side
@@ -256,7 +271,8 @@ public static class AssemblyCreationCommands
   /// </summary>
   public static Task<object?> ImportSubassemblyAsync(JsonObject? parameters)
   {
-    var path = FileBoundary.ResolveImportPath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".pkt");
+    var path = Installed(PluginRuntime.GetRequiredString(parameters, "filePath"), "Subassemblies", ".pkt")
+      ?? FileBoundary.ResolveImportPath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".pkt");
     var assemblyName = PluginRuntime.GetRequiredString(parameters, "assemblyName");
     var side = PluginRuntime.GetRequiredString(parameters, "side");
     var name = PluginRuntime.GetOptionalString(parameters, "name");
@@ -317,7 +333,8 @@ public static class AssemblyCreationCommands
   /// </summary>
   public static Task<object?> ImportAssemblyAsync(JsonObject? parameters)
   {
-    var path = FileBoundary.ResolveReferencePath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".dwg", ".dwt");
+    var path = Installed(PluginRuntime.GetRequiredString(parameters, "filePath"), "Assemblies", ".dwg")
+      ?? FileBoundary.ResolveReferencePath(PluginRuntime.GetRequiredString(parameters, "filePath"), ".dwg", ".dwt");
     var sourceName = PluginRuntime.GetOptionalString(parameters, "sourceAssembly");
     var name = PluginRuntime.GetOptionalString(parameters, "name");
     var insertX = PluginRuntime.GetRequiredDouble(parameters, "insertX");

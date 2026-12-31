@@ -8,6 +8,7 @@ using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.Civil.ApplicationServices;
 using Autodesk.Civil.DatabaseServices;
+using Autodesk.Civil.Settings;
 
 namespace Civil3DMcpPlugin;
 
@@ -28,7 +29,7 @@ internal static class LabelMoreCommands
   /// <c>minorLabelStyle</c> for the minor ones; alignment <c>segment</c>, every tangent, curve and spiral, or only the one at
   /// <c>station</c>, with <c>labelStyle</c>, <c>curveLabelStyle</c> and <c>spiralLabelStyle</c>; <c>line</c>, the middle of
   /// every segment of the object <c>objectHandle</c>; <c>note</c> at <c>point</c> (its words are set with label_set_text).
-  /// A style left out is the drawing's first one of that kind. CIVIL3D.INVALID_INPUT, CIVIL3D.OBJECT_NOT_FOUND.
+  /// A style left out is the one the drawing's settings name for that kind, else the first of the kind. CIVIL3D.INVALID_INPUT, CIVIL3D.OBJECT_NOT_FOUND.
   /// </summary>
   public static Task<object?> AddAsync(JsonObject? parameters)
   {
@@ -48,12 +49,14 @@ internal static class LabelMoreCommands
     return CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
     {
       var styles = civilDoc.Styles.LabelStyles;
-      ObjectId Style(IEnumerable<ObjectId> collection, string? name, string kind)
+      ObjectId Style(IEnumerable<ObjectId> collection, string? name, string kind, Func<ObjectId> setting)
       {
-        var id = LabelCommands.FindNamedStyle(collection, transaction, name);
+        var id = string.IsNullOrWhiteSpace(name) ? Usual(setting) : ObjectId.Null;
+        if (id.IsNull) id = LabelCommands.FindNamedStyle(collection, transaction, name);
         return id.IsNull ? throw new JsonRpcDispatchException("CIVIL3D.OBJECT_NOT_FOUND", $"The drawing has no {kind} label style: add one, or import one from a template (civil3d_style), first.") : id;
       }
 
+      var settings = civilDoc.Settings;
       var made = new List<(ObjectId Id, ObjectId Style, string What)>();
       switch (objectType.ToLowerInvariant())
       {
@@ -69,29 +72,31 @@ internal static class LabelMoreCommands
               if (at.GetDistanceTo(other) < 1e-6) throw Bad("point and point2 are the same spot.");
             }
 
-            var slopeStyle = Style(styles.SurfaceLabelStyles.SlopeLabelStyles, labelStyle, "surface slope");
+            var slopeStyle = Style(styles.SurfaceLabelStyles.SlopeLabelStyles, labelStyle, "surface slope", () => settings.GetSettings<SettingsSurface>().Styles.SurfaceSlopeLabelStyleId.Value);
             made.Add((point2 is { } second ? SurfaceSlopeLabel.Create(surface.ObjectId, at, second, slopeStyle) : SurfaceSlopeLabel.Create(surface.ObjectId, at, slopeStyle), slopeStyle, "slope"));
           }
           else
           {
             if (points is not { Count: > 1 }) throw Bad("Surface contour labels need points: the line to label across, 2 or more {x, y}. Every contour it crosses gets a label.");
-            var major = Style(styles.SurfaceLabelStyles.ContourLabelStyles, labelStyle, "surface contour");
-            var minor = Style(styles.SurfaceLabelStyles.ContourLabelStyles, minorLabelStyle ?? labelStyle, "surface contour");
+            var major = Style(styles.SurfaceLabelStyles.ContourLabelStyles, labelStyle, "surface contour", () => settings.GetSettings<SettingsSurface>().ContourLabeling.SurfaceContourLabelStyleIdMajor.Value);
+            var minor = Style(styles.SurfaceLabelStyles.ContourLabelStyles, minorLabelStyle ?? labelStyle, "surface contour", () => settings.GetSettings<SettingsSurface>().ContourLabeling.SurfaceContourLabelStyleIdMinor.Value);
             made.Add((SurfaceContourLabelGroup.Create(surface.ObjectId, new Point2dCollection(points.ToArray()), major, minor, major), major, "contour labels"));
           }
 
           break;
         case "alignment":
           made.AddRange(AlignmentSegments(CivilObjectUtils.FindAlignmentByName(civilDoc, transaction, objectName!), station,
-            () => Style(styles.AlignmentLabelStyles.LineLabelStyles, labelStyle, "alignment line"),
-            () => Style(styles.AlignmentLabelStyles.CurveLabelStyles, curveLabelStyle, "alignment curve"),
-            () => Style(styles.AlignmentLabelStyles.SpiralLabelStyles, spiralLabelStyle, "alignment spiral")));
+            () => Style(styles.AlignmentLabelStyles.LineLabelStyles, labelStyle, "alignment line", () => settings.GetSettings<SettingsAlignment>().StyleSettings.LineLabelStyleId.Value),
+            () => Style(styles.AlignmentLabelStyles.CurveLabelStyles, curveLabelStyle, "alignment curve", () => settings.GetSettings<SettingsAlignment>().StyleSettings.CurveLabelStyleId.Value),
+            () => Style(styles.AlignmentLabelStyles.SpiralLabelStyles, spiralLabelStyle, "alignment spiral", () => settings.GetSettings<SettingsAlignment>().StyleSettings.SpiralLabelStyleId.Value)));
           break;
         case "line":
           var lineObject = OpenLine(database, transaction, objectHandle);
           var isLot = lineObject is ParcelSegment;
-          var lineStyle = Style(isLot ? styles.ParcelLabelStyles.LineLabelStyles : styles.GeneralLineLabelStyles, labelStyle, "line");
-          var curveStyle = Style(isLot ? styles.ParcelLabelStyles.CurveLabelStyles : styles.GeneralCurveLabelStyles, curveLabelStyle, "curve");
+          var lineStyle = Style(isLot ? styles.ParcelLabelStyles.LineLabelStyles : styles.GeneralLineLabelStyles, labelStyle, "line",
+            () => isLot ? settings.GetSettings<SettingsParcel>().Styles.ParcelLineLabelStyleId.Value : settings.GetSettings<SettingsGeneral>().Styles.LineLabelStyleId.Value);
+          var curveStyle = Style(isLot ? styles.ParcelLabelStyles.CurveLabelStyles : styles.GeneralCurveLabelStyles, curveLabelStyle, "curve",
+            () => isLot ? settings.GetSettings<SettingsParcel>().Styles.ParcelCurveLabelStyleId.Value : settings.GetSettings<SettingsGeneral>().Styles.CurveLabelStyleId.Value);
           foreach (var ratio in SegmentMiddles((Curve)lineObject))
           {
             made.Add((isLot
@@ -102,7 +107,7 @@ internal static class LabelMoreCommands
           break;
         default:
           var place = point ?? throw Bad("A note needs point {x, y}.");
-          var noteStyle = Style(styles.GeneralNoteLabelStyles, labelStyle, "general note");
+          var noteStyle = Style(styles.GeneralNoteLabelStyles, labelStyle, "general note", () => settings.GetSettings<SettingsGeneral>().Styles.NoteLabelStyleId.Value);
           made.Add((NoteLabel.Create(new Point3d(place.X, place.Y, 0), noteStyle, LabelCommands.RequireMarkerStyle(civilDoc)), noteStyle, "note"));
           break;
       }
@@ -117,12 +122,27 @@ internal static class LabelMoreCommands
         {
           ["handle"] = item.Id.Handle.ToString(),
           ["what"] = item.What,
+          ["at"] = transaction.GetObject(item.Id, OpenMode.ForRead) is GeneralSegmentLabel placed ? new { x = Math.Round(placed.LabelLocation.X, 4), y = Math.Round(placed.LabelLocation.Y, 4) } : null,
           ["labelStyle"] = CivilObjectUtils.GetName(transaction.GetObject(item.Style, OpenMode.ForRead)),
           ["layer"] = (transaction.GetObject(item.Id, OpenMode.ForRead) as Autodesk.AutoCAD.DatabaseServices.Entity)?.Layer,
         }).ToList(),
         ["note"] = Same(objectType, "note") ? "The note shows its style's words: set your own with label_set_text and the handle." : null,
       };
     });
+  }
+
+  /// <summary>The style a drawing setting names; none when it names none, or this kind of setting isn't there.</summary>
+  private static ObjectId Usual(Func<ObjectId> setting)
+  {
+    try
+    {
+      var id = setting();
+      return id.IsNull || id.IsErased || !id.IsValid ? ObjectId.Null : id;
+    }
+    catch (Exception)
+    {
+      return ObjectId.Null;
+    }
   }
 
   /// <summary>A label on every tangent, curve and spiral of the alignment, or on the one at <paramref name="station"/>.</summary>
@@ -176,20 +196,22 @@ internal static class LabelMoreCommands
     };
   }
 
-  /// <summary>The middle of each segment as a share of the whole length, which is how Civil 3D takes a label's place.</summary>
+  /// <summary>Where the labels go: the middle of each segment, which Civil 3D counts by segment (0.5 is the middle of the
+  /// first, 1.5 of the second), not by length: a share of the length put every label on the first segment (seen live
+  /// 2026-12-31). A line, an arc and a lot line are one segment.</summary>
   private static List<double> SegmentMiddles(Curve curve)
   {
-    var total = curve.GetDistanceAtParameter(curve.EndParam) - curve.GetDistanceAtParameter(curve.StartParam);
-    if (curve is not Polyline polyline || !(total > 0)) return new List<double> { 0.5 };
+    if (curve is not (Polyline or FeatureLine)) return new List<double> { 0.5 };
+    var count = (int)Math.Round(curve.EndParam);
+    if (count > 500) throw Bad($"That line has {count} segments, more than the 500 labels one call adds.");
     var middles = new List<double>();
-    for (var index = 0; index < (int)Math.Round(polyline.EndParam); index++)
+    for (var index = 0; index < count; index++)
     {
-      double from = polyline.GetDistanceAtParameter(index), to = polyline.GetDistanceAtParameter(index + 1);
-      if (to - from > 1e-6) middles.Add((from + to) / 2 / total);
+      // Two vertices at one spot make a segment with nothing to label.
+      if (curve.GetDistanceAtParameter(index + 1) - curve.GetDistanceAtParameter(index) > 1e-6) middles.Add(index + 0.5);
     }
 
-    if (middles.Count > 500) throw Bad($"That polyline has {middles.Count} segments, more than the 500 labels one call adds.");
-    return middles;
+    return middles.Count > 0 ? middles : throw Bad("That line has no length to label.");
   }
 
   private static void RequireOnSurface(Autodesk.Civil.DatabaseServices.Surface surface, Point2d at)

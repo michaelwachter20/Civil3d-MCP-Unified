@@ -36,7 +36,8 @@ public static class SurfaceBuildCommands
   /// <summary>
   /// setSurfaceBuildOptions: changes the build options given and rebuilds TIN surface <c>name</c>:
   /// <c>maximumTriangleLength</c> (no triangle edge longer than this), <c>maximumAngle</c> (degrees between adjacent TIN
-  /// lines), <c>minimumElevation</c> / <c>maximumElevation</c> (points outside are left out), <c>crossingBreaklines</c>
+  /// lines), <c>minimumElevation</c> / <c>maximumElevation</c> (points outside are left out, except
+  /// ones added straight to the surface, which the answer says), <c>crossingBreaklines</c>
   /// (first | last | average | none), and <c>turnOff</c> [option names] for limits to switch off. The answer has the
   /// options, triangle count and area before and after, since a length limit can open holes in the surface. Refuses a
   /// limit that leaves no triangles. CIVIL3D.INVALID_INPUT, CIVIL3D.READ_ONLY_OBJECT for a data-shortcut reference.
@@ -98,6 +99,12 @@ public static class SurfaceBuildCommands
         throw Bad($"With these options surface '{surface.Name}' would have no triangles left (it has {before.Size.Triangles}). Nothing was changed.");
       }
 
+      // Civil 3D holds point files, point groups, breaklines and contours to the elevation limits, but not points added
+      // straight to the surface (AddVertices), and says nothing (seen live 2026-12-31).
+      var general = after.Triangles == 0 ? default : surface.GetGeneralProperties();
+      var outside = after.Triangles == 0 ? null
+        : options.ExecludeMinimumElevation && general.MinimumElevation < options.MinimumElevation - 1e-6 ? $"as low as {general.MinimumElevation:0.###}"
+        : options.ExecludeMaximumElevation && general.MaximumElevation > options.MaximumElevation + 1e-6 ? $"as high as {general.MaximumElevation:0.###}" : null;
       if (length is { } wantedLength) PostCommitVerification.ExpectNumber<TinSurface>(surface.ObjectId, "maximum triangle length", wantedLength, saved => saved.BuildOptions.MaximumTriangleLength, 1e-6);
       return new Dictionary<string, object?>
       {
@@ -107,9 +114,10 @@ public static class SurfaceBuildCommands
         ["triangles"] = new Dictionary<string, object?> { ["before"] = before.Size.Triangles, ["after"] = after.Triangles },
         ["area"] = new Dictionary<string, object?> { ["before"] = Math.Round(before.Size.Area, 3), ["after"] = Math.Round(after.Area, 3) },
         ["units"] = CivilObjectUtils.LinearUnits(database),
-        ["note"] = after.Area < before.Size.Area - Math.Max(1e-6, before.Size.Area * 1e-9)
+        ["note"] = (after.Area < before.Size.Area - Math.Max(1e-6, before.Size.Area * 1e-9)
           ? "The surface covers less ground than before: look at its edges and for holes in the middle, and tell the user."
-          : "The surface was rebuilt.",
+          : "The surface was rebuilt.")
+          + (outside == null ? "" : $" The surface still has points {outside}: Civil 3D doesn't hold points added straight to the surface to the elevation limits, only point files, point groups, breaklines and contours. Those points have to be taken out themselves."),
       };
     });
   }

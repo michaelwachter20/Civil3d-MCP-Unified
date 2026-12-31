@@ -144,7 +144,7 @@ public sealed class ScriptContext
   {
     foreach (var id in ids)
     {
-      if (Transaction.GetObject(id, OpenMode.ForRead) is Entity entity && entity.Bounds is Extents3d bounds)
+      if (Transaction.GetObject(id, OpenMode.ForRead) is Entity entity && entity.Bounds is Extents3d bounds && ViewFollower.IsRealBox(bounds))
       {
         FocusOn(bounds.MinPoint, bounds.MaxPoint);
       }

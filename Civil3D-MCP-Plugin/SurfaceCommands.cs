@@ -481,8 +481,11 @@ public static class SurfaceCommands
         ["pointsAdded"] = added,
         ["pointsIgnored"] = points.Count - added,
         // It used to replace the surface's own description (audit 2026-12-22).
-        ["note"] = string.IsNullOrWhiteSpace(description) ? null
-          : "The description wasn't used: Civil 3D keeps none for added points, and the surface's own description is left as it is.",
+        ["note"] = string.Join(" ", new[]
+        {
+          points.Count <= added ? null : "Civil 3D leaves out a point at the same spot as another, and a lone point far off the edge that only a very flat triangle would reach.",
+          string.IsNullOrWhiteSpace(description) ? null : "The description wasn't used: Civil 3D keeps none for added points, and the surface's own description is left as it is.",
+        }.Where(part => part != null)) is { Length: > 0 } note ? note : null,
       };
     });
   }
