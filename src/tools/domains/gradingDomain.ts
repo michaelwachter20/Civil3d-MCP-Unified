@@ -19,10 +19,10 @@ import { z } from "zod";
 import { withApplicationConnection } from "../../utils/ConnectionManager.js";
 import type { DomainToolDefinition } from "../domainRuntime.js";
 
-/** Why every grading group / grading action but group_list and create is unsupported (GradingCommands.cs's OutOfReach). */
+/** Why the grading group actions but group_list, and get, are unsupported (GradingCommands.cs's OutOfReach). */
 const GRADING_OUT_OF_REACH =
-  "Civil 3D's API doesn't reach grading groups, or gradings already made, in .NET or COM. civil3d_grading action=create " +
-  "makes a grading along a feature line; the rest is done by the user in Civil 3D. A group's " +
+  "Civil 3D's API doesn't reach grading groups in .NET or COM; the user works with them in Civil 3D. civil3d_grading action=create " +
+  "makes a grading along a feature line, or a changed one in place of an old one (replaceHandle); list and delete work on gradings already made. A group's " +
   "surface is an ordinary surface, so the surface tools can read it and its volumes.";
 
 /** A point the plugin answers with, in drawing units; a missing elevation reads as 0. For answers only. */
@@ -82,6 +82,7 @@ const gradingCreateShape = {
   cutSlope: z.number().positive().optional().describe("create, elevation or surface: the slope in cut when it differs from slope"),
   fillSlope: z.number().positive().optional().describe("create, elevation or surface: the slope in fill when it differs from slope"),
   criteriaName: z.string().optional().describe("create: a grading criteria from criteria_list, when not the first that fits the target"),
+  replaceHandle: z.string().optional().describe("create: the grading (handle from list) to take away first, to change its slope or target; it is put back when the new one fails"),
 };
 
 /**
@@ -92,7 +93,9 @@ const canonicalGradingInputShape = {
   // The group and grading actions Civil 3D's API can't reach are left out on purpose (they are `unsupported`).
   action: z.enum([
     "group_list",
+    "list",
     "create",
+    "delete",
     "criteria_list",
     "feature_line_list",
     "feature_line_get",
@@ -100,6 +103,7 @@ const canonicalGradingInputShape = {
     "feature_line_create",
     "feature_line_elevations_from_surface",
   ]),
+  handle: z.string().optional().describe("delete: the grading, from list"),
   ...gradingCreateShape,
   featureLineName: gradingCreateShape.featureLineName.optional(),
   side: gradingCreateShape.side.optional(),
@@ -150,7 +154,6 @@ const GradingGroupSurfaceCreateArgsSchema = z.object({
 
 const GradingListArgsSchema = z.object({
   action: z.literal("list"),
-  groupName: z.string(),
 });
 
 const GradingGetArgsSchema = z.object({
@@ -172,7 +175,6 @@ const GradingCreateResponseSchema = z.object({
 
 const GradingDeleteArgsSchema = z.object({
   action: z.literal("delete"),
-  groupName: z.string(),
   handle: z.string(),
 });
 
@@ -215,7 +217,7 @@ const FeatureLineElevationsFromSurfaceArgsSchema = z.object({
 /**
  * The grading domain: `civil3d_grading` (grading groups, gradings, grading criteria, feature lines, and a surface
  * or volume from a grading group) and its aliases. Every action is one call to GradingCommands.cs (create:
- * GradingCreator.cs); there, every other group and grading method except listGradingGroups throws CIVIL3D.API_ERROR at
+ * GradingCreator.cs, with list and delete); every group method except listGradingGroups, and get, throws CIVIL3D.API_ERROR at
  * once, so those actions are declared `unsupported` and never sent; the criteria and feature line methods do real work. Listed in toolManifest.ts;
  * exposures[0] is the canonical tool.
  */
@@ -315,9 +317,8 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: true,
       pluginMethods: ["listGradings"],
-      unsupported: GRADING_OUT_OF_REACH,
-      execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("listGradings", { groupName: args.groupName }),
+      execute: async () => await withApplicationConnection(
+        async (appClient) => await appClient.sendCommand("listGradings", {}),
       ),
     },
     get: {
@@ -355,6 +356,7 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
           cutSlope: args.cutSlope,
           fillSlope: args.fillSlope,
           criteriaName: args.criteriaName,
+          replaceHandle: args.replaceHandle,
         }),
       ),
     },
@@ -366,12 +368,8 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["deleteGrading"],
-      unsupported: GRADING_OUT_OF_REACH,
       execute: async (args) => await withApplicationConnection(
-        async (appClient) => await appClient.sendCommand("deleteGrading", {
-          groupName: args.groupName,
-          handle: args.handle,
-        }),
+        async (appClient) => await appClient.sendCommand("deleteGrading", { handle: args.handle }),
       ),
     },
     criteria_list: {
@@ -468,11 +466,13 @@ export const GRADING_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_grading",
       displayName: "Civil 3D Grading",
-      description: "Works with Civil 3D feature lines, grading criteria and gradings. create grades one side of a feature line to a distance, an elevation, a height above or below it, or a surface, as Civil 3D's Create Grading does, and answers the elevations of the line the slope ends on: check them. Civil 3D's API doesn't reach grading groups or gradings already made, so group_list only counts gradings, and the user changes or deletes them, and makes a surface from their group, in Civil 3D.",
+      description: "Works with Civil 3D feature lines, grading criteria and gradings. create grades one side of a feature line to a distance, an elevation, a height above or below it, or a surface, as Civil 3D's Create Grading does, and answers the elevations of the line the slope ends on: check them. To change a grading already made, find it with list (by its extents; the API gives no slope or feature line) and call create on the same feature line and side with replaceHandle: the old one goes and the new one is made in one undo step. delete takes one away. Civil 3D's API doesn't reach grading groups: group_list only counts gradings, and the user makes a surface from their group in Civil 3D.",
       inputShape: canonicalGradingInputShape,
       supportedActions: [
         "group_list",
+        "list",
         "create",
+        "delete",
         "criteria_list",
         "feature_line_list",
         "feature_line_get",

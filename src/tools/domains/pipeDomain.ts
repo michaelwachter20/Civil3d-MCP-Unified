@@ -14,7 +14,7 @@
  * hydraulic_analysis) need none. Every create/add/edit/delete action needs an approvalToken, and so do size_network
  * with applyChanges (without it, it only recommends and needs none), automate_profile_view and
  * export_pressure_network (a read that returns data, but "export" in its name triggers the name rule).
- * set_pressure_cover is declared `unsupported` (the plugin always refuses it) and is in no exposure. The composite actions make one
+ * A pressure network has no cover setting; add_pressure_run and set_pressure_cover work on its pipe runs (PressureRunCommands.cs). The composite actions make one
  * plugin write per step, so each step is its own undo step (the tool descriptions say so).
  */
 import { z } from "zod";
@@ -89,6 +89,8 @@ const canonicalPipeInputShape = {
     "build_pressure_network",
     "delete_pressure_network",
     "assign_pressure_parts_list",
+    "add_pressure_run",
+    "set_pressure_cover",
     "validate_pressure_network",
     "export_pressure_network",
     "add_pressure_pipe",
@@ -160,6 +162,13 @@ const canonicalPipeInputShape = {
   createSurfaceProfileIfMissing: z.boolean().optional(),
   bandSet: z.string().optional(),
   maxCoverDepth: z.number().nonnegative().optional().describe("validate_pressure_network: the most cover allowed (drawing units)"),
+  cover: z.number().positive().optional().describe("add_pressure_run, set_pressure_cover: from the ground down to the top of the pipe, in drawing units (from the user or engineer)"),
+  runName: z.string().optional().describe("add_pressure_run: the new run's name"),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).optional().describe("add_pressure_run: the path, in order; or polylineHandle"),
+  polylineHandle: z.string().optional().describe("add_pressure_run: an open 2D polyline to lay the run along (it stays)"),
+  addBends: z.boolean().optional().describe("add_pressure_run: put bends from the parts list in (default true)"),
+  runNames: z.array(z.string()).optional().describe("set_pressure_cover: the runs to move (default every run)"),
+  coverAt: z.enum(["bends", "cut_length"]).optional().describe("set_pressure_cover: where the cover is held; cut_length follows uneven ground closest (default bends)"),
   includeCoordinates: z.boolean().optional(),
   newPartName: z.string().optional(),
   newDiameter: z.number().optional(),
@@ -418,9 +427,21 @@ const PipeAssignPressurePartsListArgsSchema = z.object({
 const PipeSetPressureCoverArgsSchema = z.object({
   action: z.literal("set_pressure_cover"),
   networkName: z.string(),
-  minCoverDepth: z.number(),
-  maxCoverDepth: z.number().optional(),
+  cover: z.number().positive(),
+  runNames: z.array(z.string().min(1)).min(1).optional(),
+  coverAt: z.enum(["bends", "cut_length"]).optional(),
 });
+/** A new pipe run along points or a polyline, at a depth of cover below the network's reference surface. */
+const PipeAddPressureRunArgsSchema = z.object({
+  action: z.literal("add_pressure_run"),
+  networkName: z.string(),
+  runName: z.string().min(1),
+  partName: z.string().min(1),
+  cover: z.number().positive(),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).min(2).max(500).optional(),
+  polylineHandle: z.string().optional(),
+  addBends: z.boolean().optional(),
+}).refine((value) => (value.points === undefined) !== (value.polylineHandle === undefined), { message: "Give points or polylineHandle, one of the two." });
 const PipeValidatePressureNetworkArgsSchema = z.object({
   action: z.literal("validate_pressure_network"),
   networkName: z.string(),
@@ -1019,7 +1040,7 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     },
     // Pressure networks (PressureNetworkCommands.cs): one plugin call per action. Reads: list_pressure_networks,
     // get_pressure_network, export_pressure_network (approval by its name), get_pressure_pipe_properties,
-    // get_pressure_fitting_properties, validate_pressure_network. Unsupported and in no exposure: set_pressure_cover.
+    // get_pressure_fitting_properties, validate_pressure_network.
     // Everything else writes the drawing and needs approval.
     list_pressure_networks: {
       action: "list_pressure_networks",
@@ -1088,11 +1109,29 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["setPressureNetworkCover"],
-      unsupported: "A pressure network has no network-level minimum or maximum cover setting in Civil 3D's API. Apply reviewed cover criteria pipe by pipe (resize_pressure_pipe, Civil 3D's pressure network tools).",
       execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("setPressureNetworkCover", {
         networkName: args.networkName,
-        minCoverDepth: args.minCoverDepth,
-        maxCoverDepth: args.maxCoverDepth,
+        cover: args.cover,
+        runNames: args.runNames,
+        coverAt: args.coverAt,
+      })),
+    },
+    add_pressure_run: {
+      action: "add_pressure_run",
+      inputSchema: PipeAddPressureRunArgsSchema,
+      responseSchema: GenericPipeResponseSchema,
+      capabilities: ["create", "edit"],
+      requiresActiveDrawing: true,
+      safeForRetry: false,
+      pluginMethods: ["addPressureRun"],
+      execute: async (args) => await withApplicationConnection(async (appClient) => await appClient.sendCommand("addPressureRun", {
+        networkName: args.networkName,
+        runName: args.runName,
+        partName: args.partName,
+        cover: args.cover,
+        points: args.points,
+        polylineHandle: args.polylineHandle,
+        addBends: args.addBends,
       })),
     },
     validate_pressure_network: {
@@ -1262,13 +1301,13 @@ export const PIPE_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_pipe",
       displayName: "Civil 3D Pipe",
-      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. A pressure network has no cover setting of its own. connect_pressure_networks merges sourceNetwork into targetNetwork in one undo step (sourceNetwork is gone afterwards). export_storm_sewers writes whole gravity networks to a Storm Sewers .stm file. set_pipe_inverts raises or lowers a gravity pipe's ends: startInvert and/or endInvert, or slopePercent with one invert or with hold (start or end keeps its invert); no other pipe moves, but Civil 3D can raise a rim or move a sump to fit the pipe: the answer says so (warnings, for the user) and lists the other pipes at its structures.",
+      description: "Reads, analyzes, designs, and manages Civil 3D gravity and pressure pipe systems through a single domain tool. size_network with applyChanges resizes each pipe as its own undo step, and automate_profile_view creates the EG profile, the profile view and (when told which parts) the pipes drawn in it as separate undo steps. size_network picks the smallest part that carries the design flow and reports how deep and fast it runs. add_to_profile_view draws a pipe run, named parts or the whole network in an existing profile view, with labels, in one undo step. In pipe data, slope (a ratio) and slopePercent are both the fall from start to end: positive when the pipe runs downhill toward its end. build_pressure_network makes a pressure network and all its pipes in one undo step (a failing row leaves nothing) and joins pipe ends that meet (connectEnds, default true; three or more ends at one point need a fitting and are listed); pressure pipe data gives minimumCover and maximumCover (worked out from the reference surface). validate_pressure_network lists ends joined to nothing and, with minCoverDepth or maxCoverDepth (drawing units, from the engineer), pipes outside those cover limits; it checks nothing else and never says the network is valid. add_pressure_run lays a new pipe run along points or a polyline at a set cover below the network's reference surface, with bends; set_pressure_cover moves runs already there (all, or runNames) to another cover, where they follow the ground from then on. Cover is held at the bends, so read each pipe's cover back and tell the user every warning. connect_pressure_networks merges sourceNetwork into targetNetwork in one undo step (sourceNetwork is gone afterwards). export_storm_sewers writes whole gravity networks to a Storm Sewers .stm file. set_pipe_inverts raises or lowers a gravity pipe's ends: startInvert and/or endInvert, or slopePercent with one invert or with hold (start or end keeps its invert); no other pipe moves, but Civil 3D can raise a rim or move a sump to fit the pipe: the answer says so (warnings, for the user) and lists the other pipes at its structures.",
       inputShape: canonicalPipeInputShape,
       supportedActions: [
         "list", "get", "get_pipe", "get_structure", "check_interference", "create", "add_pipe", "add_structure",
         "catalog_list", "calculate_hgl", "hydraulic_analysis", "get_structure_properties", "size_network", "automate_profile_view", "add_to_profile_view",
         "list_pressure_networks", "get_pressure_network", "create_pressure_network", "build_pressure_network", "delete_pressure_network",
-        "assign_pressure_parts_list", "validate_pressure_network", "export_pressure_network",
+        "assign_pressure_parts_list", "add_pressure_run", "set_pressure_cover", "validate_pressure_network", "export_pressure_network",
         "add_pressure_pipe", "get_pressure_pipe_properties", "resize_pressure_pipe",
         "add_pressure_fitting", "get_pressure_fitting_properties", "add_pressure_appurtenance",
         "connect_pressure_networks", "export_storm_sewers", "set_pipe_inverts",

@@ -1,7 +1,7 @@
 // Guards the intended input and response shapes (zod) of the sheet set, sheet and plan/profile sheet tool actions.
 // The schemas are the REAL ones from src/tools/domains/planProductionDomain.ts: input through each alias tool as a
 // call is validated, responses as domainRuntime.ts checks them (tests/helpers/realSchemas.ts). 
-// plan_profile_sheet_update_alignment and sheet_set_title_block are in no tool, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
+// plan_profile_sheet_update_alignment is in no tool and sheet_set_title_block has no alias, so their action schemas are used directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
 import { PLAN_PRODUCTION_DOMAIN_DEFINITION as PLAN } from "../src/tools/domains/planProductionDomain.js";
@@ -177,18 +177,15 @@ describe("civil3d_plan_production — schema validation", () => {
 
   // ------ Set title block ------
   describe("civil3d_sheet_set_title_block", () => {
-    it("validates input", () => {
-      expect(() =>
-        SheetSetTitleBlockInputSchema.parse({
-          sheetSetName: "Road Plans",
-          sheetName: "Sheet 1",
-          titleBlockPath: "C:/templates/title.dwg",
-        })
-      ).not.toThrow();
+    it("needs the layouts and a block, a file or both", () => {
+      expect(SheetSetTitleBlockInputSchema.safeParse({ layoutNames: ["C-101"], titleBlockPath: "C:/templates/title.dwg" }).success).toBe(true);
+      expect(SheetSetTitleBlockInputSchema.safeParse({ layoutNames: ["C-101", "C-102"], oldBlock: "TB-OLD", newBlock: "TB-NEW" }).success).toBe(true);
+      expect(SheetSetTitleBlockInputSchema.safeParse({ layoutNames: ["C-101"] }).success).toBe(false);
+      expect(SheetSetTitleBlockInputSchema.safeParse({ layoutNames: [], newBlock: "TB-NEW" }).success).toBe(false);
     });
 
     it("validates response", () => {
-      const data = { sheetName: "Sheet 1", titleBlock: "C:/templates/title.dwg", updated: true };
+      const data = { titleBlock: "TB-NEW", updated: true, layouts: [{ layoutName: "C-101", attributesKept: ["TITLE"], notCarriedOver: null }] };
       expect(() => SheetSetTitleBlockResponseSchema.parse(data)).not.toThrow();
     });
   });

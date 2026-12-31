@@ -57,7 +57,8 @@ internal static class GradingCreator
   /// or outside a closed one) of feature line <c>featureLineName</c> (name or handle; it must be in a site) to
   /// <c>target</c>: distance, elevation or relative_elevation with its <c>value</c>, or surface. <c>slope</c> is the run
   /// to one of rise (2 = 2:1); for a distance a minus sign grades down. <c>cutSlope</c> and <c>fillSlope</c> replace it
-  /// for an elevation or a surface. <c>surfaceName</c> is the surface to grade to. <c>criteriaName</c> picks one of several criteria for that target. Returns the
+  /// for an elevation or a surface. <c>replaceHandle</c> is a grading to take away first, to change it: Civil 3D has no
+  /// call that edits one, and when the new one fails the old one is put back. <c>surfaceName</c> is the surface to grade to. <c>criteriaName</c> picks one of several criteria for that target. Returns the
   /// grading's handle and extents and its outer line with elevations. CIVIL3D.INVALID_INPUT for what can't work,
   /// CIVIL3D.CONFLICT when the user's Grading Creation Tools toolbar is open, CIVIL3D.COMMAND_FAILED when Civil 3D made
   /// nothing.
@@ -67,6 +68,7 @@ internal static class GradingCreator
     var lineName = PluginRuntime.GetRequiredString(parameters, "featureLineName");
     var side = PluginRuntime.GetRequiredString(parameters, "side").Trim().ToLowerInvariant();
     var criteriaName = PluginRuntime.GetOptionalString(parameters, "criteriaName");
+    var replaceHandle = PluginRuntime.GetOptionalString(parameters, "replaceHandle");
     var request = Read(
       PluginRuntime.GetRequiredString(parameters, "target"), PluginRuntime.GetOptionalDouble(parameters, "value"),
       PluginRuntime.GetOptionalDouble(parameters, "slope"), PluginRuntime.GetOptionalDouble(parameters, "cutSlope"), PluginRuntime.GetOptionalDouble(parameters, "fillSlope"));
@@ -78,7 +80,10 @@ internal static class GradingCreator
     Document? inGroup = null; // the drawing whose undo group is open
     string? wrongSurface = null; // why the grading is taken back
     var gradingId = ObjectId.Null;
-    var answer = await CivilExecution.ExecuteInCommandContextAsync(async () =>
+    Dictionary<string, object?>? replaced = null; // the old grading, once it is erased
+    JsonRpcDispatchException? notReplaced = null; // why there is no new one in its place, so the old one is put back
+
+    async Task<Dictionary<string, object?>> MakeAsync()
     {
       // Again once it starts: the user may have lowered the level while it waited.
       AiPermissions.RequireDrawingWrite();
@@ -92,6 +97,7 @@ internal static class GradingCreator
       Point3d sidePoint;
       (string Set, string Name) criteria;
       HashSet<ObjectId> before;
+      var oldId = ObjectId.Null;
       using (var reading = database.TransactionManager.StartOpenCloseTransaction())
       {
         var line = GradingCommands.FindFeatureLineByName(civilDoc, reading, lineName, database) as FeatureLine
@@ -103,12 +109,15 @@ internal static class GradingCreator
         if (surfaceName != null) CivilObjectUtils.FindSurfaceByName(civilDoc, reading, surfaceName, OpenMode.ForRead); // throws when there is none
         criteria = FindCriteria(civilDoc, reading, request.Target, criteriaName);
         before = GradingObjects(database, reading);
+        if (replaceHandle != null) oldId = Find(database, reading, replaceHandle).ObjectId;
       }
 
       var settings = civilDoc.Settings.GetSettings<SettingsCmdGradingTools>().GradingLayoutTools;
       var (setBefore, criteriaBefore) = (settings.GradingCriteriaSet.Value, settings.Criteria.Value);
       var linesBefore = CommandLineMonitor.LastLines(60);
       if (await ScriptEngine.TryRunUndoAsync(document, "_BEGIN")) inGroup = document;
+      else if (!oldId.IsNull) throw new JsonRpcDispatchException("CIVIL3D.CONFLICT", "Undo is turned off in this drawing, so the old grading couldn't be put back if the new one failed. Nothing was changed.");
+      if (!oldId.IsNull) replaced = Erase(database, oldId);
       int newGroups;
       string? stopped = null;
       try
@@ -166,31 +175,48 @@ internal static class GradingCreator
         ["surface"] = surfaceName,
         ["handle"] = CivilObjectUtils.GetHandle(grading),
         ["layer"] = grading.Layer,
-        ["extents"] = grading.Bounds is { } box ? new Dictionary<string, object?>
-        {
-          ["minX"] = box.MinPoint.X, ["minY"] = box.MinPoint.Y, ["minElevation"] = box.MinPoint.Z,
-          ["maxX"] = box.MaxPoint.X, ["maxY"] = box.MaxPoint.Y, ["maxElevation"] = box.MaxPoint.Z,
-        } : null,
+        ["extents"] = Describe(grading)["extents"],
         ["outerLine"] = outer == null ? null : new Dictionary<string, object?>
         {
           ["handle"] = CivilObjectUtils.GetHandle(outer), ["minElevation"] = outer.MinElevation, ["maxElevation"] = outer.MaxElevation, ["length"] = outer.Length2D,
         },
+        ["replaced"] = replaced,
         ["newGroup"] = newGroups > 0,
         ["units"] = CivilObjectUtils.LinearUnits(database),
         ["note"] = (newGroups > 0 ? "The site had no grading group, so Civil 3D made one with its own default name and settings. " : string.Empty)
           + "Check outerLine's elevations. A surface from the grading is made in the group's own properties (Grading Group Properties), by the user.",
       };
+    }
+
+    var putBack = false;
+    var answer = await CivilExecution.ExecuteInCommandContextAsync(async () =>
+    {
+      try
+      {
+        return await MakeAsync();
+      }
+      catch (System.Exception exception) when (replaced != null)
+      {
+        notReplaced = exception as JsonRpcDispatchException ?? new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"The new grading failed: {exception.Message}");
+        return new Dictionary<string, object?>();
+      }
     }, async () =>
     {
       if (inGroup is not { } document || !await ScriptEngine.TryRunUndoAsync(document, "_END")) return;
       inGroup = null;
-      if (wrongSurface != null) await ScriptEngine.TryRunUndoAsync(document, "1");
+      if (wrongSurface != null || notReplaced != null) putBack = await ScriptEngine.TryRunUndoAsync(document, "1");
     });
+
+    if (notReplaced != null)
+    {
+      throw new JsonRpcDispatchException(notReplaced.Code, notReplaced.Message
+        + (putBack ? " The old grading was put back." : " The old grading is gone and couldn't be put back: ask the user to undo it (Ctrl+Z)."));
+    }
 
     if (wrongSurface != null)
     {
       throw gradingId.IsErased
-        ? new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"{wrongSurface} The grading was taken back.")
+        ? new JsonRpcDispatchException("CIVIL3D.CONFLICT", $"{wrongSurface} The grading was taken back{(replaced != null ? " and the old one put back" : string.Empty)}.")
         : new JsonRpcDispatchException("CIVIL3D.COMMAND_FAILED", $"{wrongSurface} The grading (handle {gradingId.Handle}) couldn't be taken back: ask the user to undo it (Ctrl+Z).");
     }
 
@@ -231,19 +257,90 @@ internal static class GradingCreator
   /// said 11 with 5 gradings).</summary>
   internal static int Count(Database database, Transaction transaction)
   {
-    var count = 0;
-    foreach (var id in GradingObjects(database, transaction))
-    {
-      if (transaction.GetObject(id, OpenMode.ForRead) is not Autodesk.Civil.DatabaseServices.Grading grading) continue;
-      using var parts = new DBObjectCollection();
-      try { grading.Explode(parts); }
-      catch (Autodesk.AutoCAD.Runtime.Exception) { count++; continue; } // can't be looked into: counted, as before
-      if (parts.Count > 1) count++;
-      foreach (DBObject part in parts) part.Dispose();
-    }
-
-    return count;
+    return GradingObjects(database, transaction).Count(id => transaction.GetObject(id, OpenMode.ForRead) is Autodesk.Civil.DatabaseServices.Grading grading && IsAlongALine(grading));
   }
+
+  private static bool IsAlongALine(Autodesk.Civil.DatabaseServices.Grading grading)
+  {
+    using var parts = new DBObjectCollection();
+    try { grading.Explode(parts); }
+    catch (Autodesk.AutoCAD.Runtime.Exception) { return true; } // can't be looked into: counted, as before
+    foreach (DBObject part in parts) part.Dispose();
+    return parts.Count > 1;
+  }
+
+  /// <summary>
+  /// listGradings (read only): every grading along a feature line in model space, with its handle, layer and extents
+  /// (the plain area inside a closed feature line isn't one). The API gives nothing else about a grading.
+  /// </summary>
+  public static Task<object?> ListAsync() => CivilExecution.ReadAsync<object?>((doc, civilDoc, database, transaction) =>
+  {
+    var gradings = GradingObjects(database, transaction).Select(id => transaction.GetObject(id, OpenMode.ForRead))
+      .OfType<Autodesk.Civil.DatabaseServices.Grading>().Where(IsAlongALine).Select(Describe).ToList();
+    return new Dictionary<string, object?>
+    {
+      ["count"] = gradings.Count,
+      ["gradings"] = gradings,
+      ["units"] = CivilObjectUtils.LinearUnits(database),
+      ["note"] = "Civil 3D's API gives a grading's place and elevations, not its feature line, slope or target: match it by its extents. To change one, use create on the same feature line and side with replaceHandle.",
+    };
+  });
+
+  /// <summary>
+  /// deleteGrading (one undo step): erases the grading <c>handle</c> (from listGradings) with the lines Civil 3D made for
+  /// it. The feature line it was made from stays. CIVIL3D.OBJECT_NOT_FOUND when no grading has that handle.
+  /// </summary>
+  public static async Task<object?> DeleteAsync(JsonObject? parameters)
+  {
+    var handle = PluginRuntime.GetRequiredString(parameters, "handle");
+    return await CivilExecution.WriteAsync<object?>((doc, civilDoc, database, transaction) =>
+    {
+      var grading = Find(database, transaction, handle);
+      var before = GradingObjects(database, transaction);
+      var was = Describe(grading);
+      CivilObjectUtils.RequireEditable((Entity)grading, transaction);
+      ((Entity)transaction.GetObject(grading.ObjectId, OpenMode.ForWrite)).Erase();
+      return new Dictionary<string, object?>
+      {
+        ["deleted"] = was,
+        ["linesRemoved"] = before.Count(id => id.IsErased) - 1,
+        ["units"] = CivilObjectUtils.LinearUnits(database),
+        ["note"] = "The feature line the grading was made from is still there. A surface made from its grading group updates by itself only when that is on.",
+      };
+    });
+  }
+
+  /// <summary>Erases a grading in a transaction of its own and says what it was.</summary>
+  private static Dictionary<string, object?> Erase(Database database, ObjectId id)
+  {
+    using var transaction = database.TransactionManager.StartTransaction();
+    var grading = (Entity)transaction.GetObject(id, OpenMode.ForWrite);
+    CivilObjectUtils.RequireEditable(grading, transaction);
+    var was = Describe(grading);
+    grading.Erase();
+    transaction.Commit();
+    return was;
+  }
+
+  /// <summary>The grading with a handle, or CIVIL3D.OBJECT_NOT_FOUND.</summary>
+  private static Autodesk.Civil.DatabaseServices.Grading Find(Database database, Transaction transaction, string handle)
+  {
+    var gradings = GradingObjects(database, transaction).Select(id => transaction.GetObject(id, OpenMode.ForRead))
+      .OfType<Autodesk.Civil.DatabaseServices.Grading>().Where(IsAlongALine).ToList();
+    return gradings.Find(one => string.Equals(CivilObjectUtils.GetHandle(one), handle.Trim(), StringComparison.OrdinalIgnoreCase))
+      ?? throw LookupUtils.NotFound("Grading with handle", handle, gradings.Select(one => CivilObjectUtils.GetHandle(one)));
+  }
+
+  private static Dictionary<string, object?> Describe(Entity grading) => new()
+  {
+    ["handle"] = CivilObjectUtils.GetHandle(grading),
+    ["layer"] = grading.Layer,
+    ["extents"] = grading.Bounds is { } box ? new Dictionary<string, object?>
+    {
+      ["minX"] = box.MinPoint.X, ["minY"] = box.MinPoint.Y, ["minElevation"] = box.MinPoint.Z,
+      ["maxX"] = box.MaxPoint.X, ["maxY"] = box.MaxPoint.Y, ["maxElevation"] = box.MaxPoint.Z,
+    } : null,
+  };
 
   /// <summary>Every grading and feature line in model space.</summary>
   private static HashSet<ObjectId> GradingObjects(Database database, Transaction transaction)
@@ -367,7 +464,7 @@ internal static class GradingCreator
   private static JsonRpcDispatchException Nothing(GradingTargetType target, string side, string? stopped, IReadOnlyList<string> printed)
   {
     var why = printed.Any(line => line.Contains("Select the start point", StringComparison.OrdinalIgnoreCase))
-      ? $"The {side} side of this line already has a grading. The user can change or delete that one in Civil 3D."
+      ? $"The {side} side of this line already has a grading. To change it, give its handle (action=list) as replaceHandle."
       : target == GradingTargetType.Surface
         ? "The slope may not reach the surface. Or Civil 3D has no target surface chosen, and only a person can do that: ask the user to open Create Grading Tools (Home tab, Grading), press 'Set the target surface', choose it, press OK and close the toolbar. Then try again."
         : $"Civil 3D made no grading{(stopped != null ? $" ({stopped})" : string.Empty)}. The slopes may not reach the target, or the line crosses another one.";

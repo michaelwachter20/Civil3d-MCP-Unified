@@ -89,14 +89,14 @@ describe("through the runtime", () => {
     const [canonical] = PLAN_PRODUCTION_DOMAIN_DEFINITION.exposures;
     captureDomainToolHandlers({
       ...PLAN_PRODUCTION_DOMAIN_DEFINITION,
-      exposures: [{ ...canonical, toolName: "test_unsupported", supportedActions: ["sheet_set_title_block"] }],
+      exposures: [{ ...canonical, toolName: "test_unsupported", supportedActions: ["plan_profile_sheet_update_alignment"] }],
     });
     const result = await getToolHandler("test_unsupported")!({
-      action: "sheet_set_title_block", sheetSetName: "C:/Plans/Set.dst", sheetName: "C-101", titleBlockPath: "C:/tb.dwg",
+      action: "plan_profile_sheet_update_alignment", sheetSetName: "C:/Plans/Set.dst", sheetName: "C-101", alignmentName: "Main Road",
     });
     expect(result.isError).toBe(true);
     expect(result.errorCode).toBe("CIVIL3D.API_ERROR");
-    expect(result.content[0].text).toMatch(/title block/);
+    expect(result.content[0].text).toMatch(/view frame/);
     expect(sendCommandMock).not.toHaveBeenCalled();
   });
 

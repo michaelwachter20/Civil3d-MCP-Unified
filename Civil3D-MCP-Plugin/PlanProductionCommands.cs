@@ -5,8 +5,8 @@
 // drawing change; the two that write the .dst ask AiPermissions themselves, since only WriteAsync does it for them);
 // createSheetView, setSheetViewScale (CivilExecution.WriteAsync: command context, document lock, one
 // transaction, one undo step; a scale of 0 or less, or an unclear viewport, is refused); publishSheetPdf, exportSheetSet (WriteAsync around PdfPublisher; also reached through
-// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock,
-// updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for them; nothing changes);
+// the publish_sheet_pdf job and WorkflowCommands); setSheetTitleBlock is in TitleBlockCommands.cs,
+// updatePlanProfileSheetAlignment (always refused with CIVIL3D.API_ERROR: no API for it; nothing changes);
 // listViewFrames (CivilExecution.ReadAsync: view frame groups, frames, match lines and their coverage).
 // Paths: .dst and .pdf outputs, and an existing .dst that addSheet changes, through FileBoundary.ResolveExportPath;
 // existing .dst files that are only read through ResolveImportPath.
@@ -257,20 +257,6 @@ public static class PlanProductionCommands
         ["doNotPlot"] = sheet.DoNotPlot,
       };
     });
-  }
-
-  // -------------------------------------------------------------------------
-  // setSheetTitleBlock
-  // -------------------------------------------------------------------------
-
-  /// <summary>setSheetTitleBlock: reads <c>sheetName</c> (required) and always throws CIVIL3D.API_ERROR: a title
-  /// block is a block on the layout, not a sheet setting. Nothing changes.</summary>
-  public static Task<object?> SetSheetTitleBlockAsync(JsonObject? parameters)
-  {
-    _ = PluginRuntime.GetRequiredString(parameters, "sheetName");
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "A sheet has no title block setting: the title block is a block on the sheet's layout. Insert or swap it on the layout. Nothing was changed.");
   }
 
   // -------------------------------------------------------------------------

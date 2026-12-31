@@ -87,6 +87,7 @@ public static class CorridorOverrideCommands
       CorridorAssemblies.RequireFiles(transaction, corridor, CorridorEditingCommands.AllowMissingFiles(parameters));
       corridor.UpgradeOpen();
       var baseline = CorridorEditingCommands.GetBaseline(corridor, baselineIndex);
+      var addedStations = MoveInsideJoints(corridor, baseline, changes);
       var cleared = new List<double>();
       var touched = new HashSet<int>();
       var shapes = changes.Select(change => change.Station).Distinct().ToDictionary(station => station, station => Shape(baseline, station));
@@ -167,9 +168,11 @@ public static class CorridorOverrideCommands
         ["corridorName"] = corridor.Name,
         ["baseline"] = baseline.Name,
         ["changed"] = done,
+        ["addedStations"] = addedStations.Count > 0 ? addedStations : null,
         ["clearedStations"] = cleared,
         ["regions"] = Overridden(baseline),
-        ["note"] = (changes.Any(change => Joint(baseline, change.Station)) ? JointNote + " " : "")
+        ["note"] = (addedStations.Count > 0 ? $"A section was added {InsideJoint} inside the region at addedStations, because the joint itself has only the other region's section; the change is there. " : "")
+          + (changes.Any(change => Joint(baseline, change.Station)) ? JointNote + " " : "")
           + (done.Any(row => row["shapeChanged"] is false) ? "Where shapeChanged is false the section looks as it did before: the value may be the same, or not used there. " : "")
           + "The corridor was rebuilt. An override stays at its value when the design changes: tell the user which stations have one. For a change over a length of road, a transition follows the design (transitions_set).",
       };
@@ -177,7 +180,7 @@ public static class CorridorOverrideCommands
   }
 
   /// <summary>One asked-for change: a value, or the design value back.</summary>
-  private sealed record Change(double Station, string Subassembly, string Parameter, JsonValue? Value, bool Clear, string? Comment, int? Region);
+  private sealed record Change(double Station, string Subassembly, string Parameter, JsonValue? Value, bool Clear, string? Comment, int? Region, bool NextToJoint);
 
   private static JsonRpcDispatchException Bad(string message) => new("CIVIL3D.INVALID_INPUT", message);
 
@@ -195,7 +198,7 @@ public static class CorridorOverrideCommands
       var value = row["value"] as JsonValue;
       if (clear == (value != null)) throw Bad($"overrides[{index}] needs a value, or clear=true to put the design value back (not both).");
       changes.Add(new Change(PluginRuntime.GetRequiredDouble(row, "station"), PluginRuntime.GetRequiredString(row, "subassembly"),
-        PluginRuntime.GetRequiredString(row, "parameter"), value, clear, PluginRuntime.GetOptionalString(row, "comment"), PluginRuntime.GetOptionalInt(row, "regionIndex")));
+        PluginRuntime.GetRequiredString(row, "parameter"), value, clear, PluginRuntime.GetOptionalString(row, "comment"), PluginRuntime.GetOptionalInt(row, "regionIndex"), PluginRuntime.GetOptionalBool(row, "nextToJoint") ?? false));
     }
 
     return changes;
@@ -239,6 +242,48 @@ public static class CorridorOverrideCommands
 
   private const string JointNote = "Where two regions meet, Civil 3D has one section for both, made by the first region's assembly: a change there is listed under both.";
 
+  /// <summary>How far inside its region a section goes next to a joint. Civil 3D drops one at 0.01 (seen live 2026-12-31).</summary>
+  private const double InsideJoint = 0.1;
+
+  /// <summary>
+  /// For a change with nextToJoint at a station where its region (regionIndex) meets another and the section is the other
+  /// one's: moves the change to a section just inside its own region, added when there is none. Returns those added.
+  /// </summary>
+  private static List<double> MoveInsideJoints(Corridor corridor, Baseline baseline, List<Change> changes)
+  {
+    var added = new List<double>();
+    var regions = baseline.BaselineRegions.Cast<BaselineRegion>().ToList();
+    for (var index = 0; index < changes.Count; index++)
+    {
+      var change = changes[index];
+      if (!change.NextToJoint) continue;
+      if (change.Region is not { } wanted) throw Bad($"nextToJoint at station {change.Station:0.###} needs regionIndex: which side of the joint to change. Nothing was changed.");
+      var has = SectionsAt(baseline, change.Station).Select(found => found.Region).ToList();
+      if (has.Contains(wanted)) continue; // the region has the section itself
+      if (wanted < 0 || wanted >= regions.Count) throw NotOfRegion(baseline, change.Station, wanted, has);
+      var region = regions[wanted];
+      var atStart = Same(region.StartStation, change.Station);
+      if (!atStart && !Same(region.EndStation, change.Station)) throw NotOfRegion(baseline, change.Station, wanted, has);
+      if (region.EndStation - region.StartStation < 3 * InsideJoint) throw Bad($"Region {wanted} is too short for a section next to its end. Nothing was changed.");
+      var station = change.Station + (atStart ? InsideJoint : -InsideJoint);
+      var near = region.SortedStations().Where(item => !Same(item, change.Station) && Math.Abs(item - station) <= 0.02).ToList();
+      if (near.Count > 0)
+      {
+        station = near[0];
+      }
+      else if (!added.Any(item => Same(item, station)))
+      {
+        region.AddStation(station, "Next to the joint");
+        added.Add(station);
+      }
+
+      changes[index] = change with { Station = station };
+    }
+
+    if (added.Count > 0) corridor.Rebuild();
+    return added;
+  }
+
   /// <summary>Whether two regions of the baseline both have a section at a station.</summary>
   private static bool Joint(Baseline baseline, double station) =>
     baseline.BaselineRegions.Cast<BaselineRegion>().Count(region => region.SortedStations().Any(item => Same(item, station))) > 1;
@@ -250,7 +295,7 @@ public static class CorridorOverrideCommands
     if (asked < 0 || asked >= regions.Count) return Bad($"Baseline '{baseline.Name}' has no region {asked} (0 to {regions.Count - 1}).");
     var own = regions[asked].SortedStations().Where(item => !Same(item, station)).OrderBy(item => Math.Abs(item - station)).Take(1).ToList();
     return Bad($"The section at station {station:0.###} belongs to region {string.Join(" and ", has)}, not {asked}. "
-      + (regions[asked].SortedStations().Any(item => Same(item, station)) ? "Where two regions meet, Civil 3D has one section for both, made by the first region's assembly. " : string.Empty)
+      + (regions[asked].SortedStations().Any(item => Same(item, station)) ? "Where two regions meet, Civil 3D has one section for both, made by the first region's assembly; nextToJoint=true changes a section just inside this region instead. " : string.Empty)
       + (own.Count > 0 ? $"Region {asked}'s nearest section of its own is at {own[0].ToString("0.###", CultureInfo.InvariantCulture)}. " : string.Empty) + "Nothing was changed.");
   }
 

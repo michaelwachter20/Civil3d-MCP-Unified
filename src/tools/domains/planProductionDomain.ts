@@ -10,9 +10,9 @@
  * publishes the same way as `sheet_publish_pdf`: AutoCAD's own batch plot
  * (-PUBLISH) in the background, each sheet with its own Page Setup, no viewer opened (PdfPublisher.cs, since 3.4.1:
  * the plugin's own plot engine crashed Civil 3D). It answers once the PDF is finished, or after about 100 s with
- * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `sheet_set_title_block`,
- * and `plan_profile_sheet_update_alignment` are declared `unsupported` and are in no exposure: Civil 3D has
- * no API for them, and the canonical tool's description says what to do instead. `plan_profile_sheet_create` makes sheets
+ * published false and a note while the job still runs. (The jobs domain's `publish_sheet_pdf` runs the same `publishSheetPdf`.) `plan_profile_sheet_update_alignment`
+ * is declared `unsupported` and is in no exposure: Civil 3D has
+ * no API for it, and the canonical tool's description says what to do instead. `plan_profile_sheet_create` makes sheets
  * along a road from a template's layout with ordinary layouts, viewports and profile views (PlanSheetCommands.cs), because
  * Civil 3D has no API for its Create View Frames and Create Sheets wizards; it saves nothing and writes no file.
  *
@@ -72,7 +72,7 @@ const planSheetShape = {
 /**
  * Every argument any `civil3d_plan_production` action takes, all optional except `action`: the one input schema MCP
  * clients see. The per-action `*ArgsSchema` objects below say what each action needs and validate the call.
- * The unsupported actions (title block, a view frame's alignment) are missing from the enum on purpose.
+ * The unsupported action (a view frame's alignment) is missing from the enum on purpose.
  */
 const canonicalPlanProductionInputShape = {
   ...planSheetShape,
@@ -94,7 +94,11 @@ const canonicalPlanProductionInputShape = {
     "section_sheets_create",
     "layout_create",
     "page_setup_edit",
+    "sheet_set_title_block",
   ]),
+  oldBlock: z.string().optional().describe("sheet_set_title_block: the block on the layout to swap; needed when it has more than one"),
+  newBlock: z.string().optional().describe("sheet_set_title_block: a block of this drawing, or of titleBlockPath"),
+  titleBlockPath: z.string().optional().describe("sheet_set_title_block: a .dwg or .dwt with the new title block; without newBlock its model space becomes the block"),
   name: z.string().optional(),
   description: z.string().optional(),
   sheetSetName: z.string().optional(),
@@ -176,13 +180,14 @@ const SheetGetPropertiesArgsSchema = z.object({
   sheetName: z.string(),
 });
 
-/** Always refused: Civil 3D has no call that changes a sheet's title block. */
+/** Another block in the place of the title block on layouts of the open drawing, with the same attributes' words. */
 const SheetSetTitleBlockArgsSchema = z.object({
   action: z.literal("sheet_set_title_block"),
-  sheetSetName: z.string(),
-  sheetName: z.string(),
-  titleBlockPath: z.string(),
-});
+  layoutNames: z.array(z.string().min(1)).min(1).max(200),
+  oldBlock: z.string().optional(),
+  newBlock: z.string().min(1).optional(),
+  titleBlockPath: z.string().min(1).optional(),
+}).refine((value) => value.newBlock !== undefined || value.titleBlockPath !== undefined, { message: "Give newBlock, titleBlockPath or both." });
 
 /** Sheets along an alignment, each a copy of a template's layout. */
 const PlanProfileSheetCreateArgsSchema = z.object({
@@ -420,16 +425,16 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     sheet_set_title_block: {
       action: "sheet_set_title_block",
       inputSchema: SheetSetTitleBlockArgsSchema,
-      responseSchema: z.object({ sheetName: z.string(), titleBlock: z.string(), updated: z.boolean() }),
+      responseSchema: z.object({ titleBlock: z.string(), updated: z.boolean(), layouts: z.array(z.object({ layoutName: z.string() }).passthrough()) }).passthrough(),
       capabilities: ["edit", "manage"],
       requiresActiveDrawing: true,
       safeForRetry: false,
       pluginMethods: ["setSheetTitleBlock"],
-      unsupported: "A sheet has no title block setting: the title block is a block on the sheet's layout. Insert or swap it on the layout.",
       execute: async (args) => await withApplicationConnection(
         async (appClient) => await appClient.sendCommand("setSheetTitleBlock", {
-          sheetSetName: args.sheetSetName,
-          sheetName: args.sheetName,
+          layoutNames: args.layoutNames,
+          oldBlock: args.oldBlock,
+          newBlock: args.newBlock,
           titleBlockPath: args.titleBlockPath,
         }),
       ),
@@ -701,7 +706,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
     {
       toolName: "civil3d_plan_production",
       displayName: "Civil 3D Plan Production",
-      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it; layout_create makes a new empty one on the paper asked for; page_setup_edit changes a layout's paper, plotter or plot style (what is on the sheet doesn't move). section_sheets_create puts the section views already in the drawing on sheets, in station order, as many on each as fit (dryRun first). sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. A sheet has no title block setting: the title block is a block on its layout.",
+      description: "Lists, creates, and publishes Civil 3D sheet sets, sheets, and sheet views through a single domain tool. sheet_set_export makes one PDF of a set whose sheets can be in several drawings; each is plotted from its saved file. PDFs are plotted with DWG To PDF on the paper of each sheet's size; the answer's pages give each sheet's paper, plotScale and its size read back from the PDF (pdfPageInches), and warnings say when a sheet is scaled, not full size, or not on its own size: tell the user every warning before the PDF is used. sheet_view_edit changes a viewport already on a layout (turn on or off, aim it at a drawing point, twist, scale, move, resize, freeze or thaw layers in it only, lock); what isn't given stays. layout_edit renames a layout tab or moves it; layout_create makes a new empty one on the paper asked for; page_setup_edit changes a layout's paper, plotter or plot style (what is on the sheet doesn't move). section_sheets_create puts the section views already in the drawing on sheets, in station order, as many on each as fit (dryRun first). sheet_points converts points between the drawing and the sheet through a viewport. view_frames_list reads the view frames (station ranges, sheets, match lines) and says where they leave gaps; plan_profile_sheet_create makes sheets along an alignment: a copy of a template's layout for each, the plan turned level along the road, a profile view of the same stations, match lines. It says which sheets first with dryRun, never saves, and the title blocks' fields stay as in the template. They are ordinary layouts: Civil 3D's own view frames come only from its Create View Frames wizard, and a view frame's alignment can't be changed afterwards. sheet_set_title_block swaps the title block on layoutNames for another block of the drawing or of a .dwg/.dwt, in the same place, all in one undo step: attributes with the same tag keep their words and fields, and the answer lists words that had no place. Look at the sheets afterwards.",
       inputShape: canonicalPlanProductionInputShape,
       supportedActions: [
         "sheet_set_list",
@@ -721,6 +726,7 @@ export const PLAN_PRODUCTION_DOMAIN_DEFINITION: DomainToolDefinition = {
         "section_sheets_create",
         "layout_create",
         "page_setup_edit",
+        "sheet_set_title_block",
       ],
       resolveAction: (rawArgs) => ({ action: String(rawArgs.action ?? ""), args: rawArgs }),
     },

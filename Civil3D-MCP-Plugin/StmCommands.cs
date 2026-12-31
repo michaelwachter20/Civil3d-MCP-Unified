@@ -85,7 +85,7 @@ public static class StmCommands
       {
         ["command"] = ImportCommand,
         ["status"] = "closed",
-        ["message"] = "The Import Data From Storm Sewers dialog was shown and closed. Civil 3D doesn't say whether the user went through with it or backed out (Esc): ask them. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
+        ["message"] = "The Import Data From Storm Sewers dialog was shown and closed. Whatever the user imported is in the drawing now (one undo step); check the pipes before relying on them.",
         ["notes"] = new List<string>
         {
           "The import command opens a dialog for importing Hydraflow Storm Sewers (.STM) analysis results back into Civil 3D.",
@@ -117,7 +117,7 @@ public static class StmCommands
       {
         ["command"] = AnalyzeCommand,
         ["status"] = "closed",
-        ["message"] = "The gravity network analysis dialog was shown and closed. Civil 3D doesn't say whether the user went through with it or backed out (Esc): ask them. Anything it changed in the drawing is one undo step.",
+        ["message"] = "The gravity network analysis dialog was shown and closed. Anything it changed in the drawing is one undo step.",
         ["notes"] = new List<string>
         {
           "Use this to perform detailed hydraulic analysis of gravity pipe networks.",
@@ -145,6 +145,7 @@ public static class StmCommands
       AiPermissions.RequireDrawingWrite(); // again: the user may have lowered the level while this waited
       var (doc, _) = CivilExecution.GetVerifiedActiveDocuments();
       var started = DateTime.UtcNow;
+      using var watch = ScriptChangeList.Start(doc.Database); // tells a finished window from an Esc
       bool Running() => (Convert.ToString(App.GetSystemVariable("CMDNAMES")) ?? string.Empty).Contains(commandName.TrimStart('_'), StringComparison.OrdinalIgnoreCase);
       try
       {
@@ -163,8 +164,27 @@ public static class StmCommands
 
       return CommandLineMonitor.OutcomesSince(started).Any(one => one.Outcome == "cancelled" && commandName.EndsWith(one.Command.TrimStart('_'), StringComparison.OrdinalIgnoreCase))
         ? Cancelled(commandName)
-        : answer();
+        : WithChanges(answer(), watch?.ReadBack(ScriptChangeList.DefaultItems));
     });
+  }
+
+  /// <summary>
+  /// Adds what changed in the drawing while the window was open. Civil 3D ends these commands the same way whether the
+  /// user finished or pressed Esc (seen live 2026-12-31), so this is what tells them apart where the drawing changes; an
+  /// export only writes a file, and shows nothing here.
+  /// </summary>
+  private static Dictionary<string, object?> WithChanges(Dictionary<string, object?> answer, Dictionary<string, object?>? changes)
+  {
+    int Count(string key) => changes?.GetValueOrDefault(key) is Dictionary<string, object?> group && group.GetValueOrDefault("count") is int count ? count : 0;
+    if (changes == null || !changes.ContainsKey("added")) return answer; // the watching failed: say nothing about it
+    var changed = Count("added") + Count("modified") + Count("erased") > 0;
+    answer["drawingChanged"] = changed;
+    if (changed) answer["changes"] = changes;
+    if ((string?)answer["command"] == ExportCommand) return answer;
+    answer["message"] += changed
+      ? " The drawing changed while it was open (changes says what), so the user went through with something: tell them what changed."
+      : " Nothing in the drawing changed, so the user backed out (Esc) or what they did changed nothing: ask them.";
+    return answer;
   }
 
   private static Dictionary<string, object?> Cancelled(string commandName) => new()

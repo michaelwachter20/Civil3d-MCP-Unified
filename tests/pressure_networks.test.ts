@@ -1,8 +1,8 @@
 // Guards the input shapes (zod) of the pressure-network tool actions (networks, pipes, fittings, cover, connect).
 // The input schemas are the REAL ones from src/tools/domains/pipeDomain.ts, reached through each alias tool as a call
 // is validated (tests/helpers/realSchemas.ts). The pressure-network answers are checked by a passthrough schema in src
-// (any object), so there is no response shape to test here; set_pressure_cover is unsupported and in no tool, and
-// connect_pressure_networks has no alias tool, so their action schemas are used directly.
+// (any object), so there is no response shape to test here; set_pressure_cover, add_pressure_run and
+// connect_pressure_networks have no alias tool, so their action schemas are used directly.
 // Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
@@ -13,6 +13,7 @@ const PressureNetworkCreateInputSchema = toolInput("civil3d_pressure_network_cre
 const PressurePipeAddInputSchema = toolInput("civil3d_pressure_pipe_add");
 const PressurePipeResizeInputSchema = toolInput("civil3d_pressure_pipe_resize");
 const PressureNetworkSetCoverInputSchema = actionInput(PIPE, "set_pressure_cover");
+const PressureRunAddInputSchema = actionInput(PIPE, "add_pressure_run");
 const PressureNetworkConnectInputSchema = actionInput(PIPE, "connect_pressure_networks");
 const PressureNetworkValidateInputSchema = toolInput("civil3d_pressure_network_validate");
 const PressureFittingAddInputSchema = toolInput("civil3d_pressure_fitting_add");
@@ -64,13 +65,27 @@ describe("PressurePipeAddInputSchema", () => {
 });
 
 describe("PressureNetworkSetCoverInputSchema", () => {
-  it("accepts minCoverDepth with optional max", () => {
-    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", minCoverDepth: 3.0 }).success).toBe(true);
-    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", minCoverDepth: 3.0, maxCoverDepth: 10.0 }).success).toBe(true);
+  it("takes a cover, for every run or some", () => {
+    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", cover: 4 }).success).toBe(true);
+    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", cover: 4, runNames: ["RUN-1"], coverAt: "cut_length" }).success).toBe(true);
   });
 
-  it("rejects missing minCoverDepth", () => {
+  it("rejects a missing or zero cover and an unknown place to hold it", () => {
     expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM" }).success).toBe(false);
+    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", cover: 0 }).success).toBe(false);
+    expect(PressureNetworkSetCoverInputSchema.safeParse({ networkName: "WM", cover: 4, coverAt: "fittings" }).success).toBe(false);
+  });
+});
+
+describe("add_pressure_run", () => {
+  it("takes points or a polyline, not both or neither", () => {
+    const run = { networkName: "WM", runName: "RUN-1", partName: "8 in", cover: 4 };
+    const points = [{ x: 0, y: 0 }, { x: 100, y: 0 }];
+    expect(PressureRunAddInputSchema.safeParse({ ...run, points }).success).toBe(true);
+    expect(PressureRunAddInputSchema.safeParse({ ...run, polylineHandle: "2A" }).success).toBe(true);
+    expect(PressureRunAddInputSchema.safeParse(run).success).toBe(false);
+    expect(PressureRunAddInputSchema.safeParse({ ...run, points, polylineHandle: "2A" }).success).toBe(false);
+    expect(PressureRunAddInputSchema.safeParse({ ...run, points: points.slice(1) }).success).toBe(false);
   });
 });
 

@@ -1,14 +1,13 @@
 // Pressure pipe networks (water, force mains): list, inspect, create, delete, assign a parts list, add pipes,
 // fittings and appurtenances, swap a pipe's size, and export a network's parts as JSON data.
 // JSON-RPC methods (CommandDispatcher.cs): listPressureNetworks, getPressureNetworkInfo, createPressureNetwork,
-// buildPressureNetwork (a new network and all its pipes in one transaction), deletePressureNetwork, assignPressurePartsList, setPressureNetworkCover, validatePressureNetwork,
+// buildPressureNetwork (a new network and all its pipes in one transaction), deletePressureNetwork, assignPressurePartsList, validatePressureNetwork,
 // exportPressureNetwork, connectPressureNetworks, addPressurePipe, getPressurePipeProperties, resizePressurePipe,
 // addPressureFitting, getPressureFittingProperties, addPressureAppurtenance. All are the *_pressure_* actions of
 // civil3d_pipe (src/tools/domains/pipeDomain.ts), plus civil3d_pressure_* alias tools when aliases are enabled.
 // Reads use CivilExecution.ReadAsync (main thread, no undo step); create, delete, assign and add/resize use WriteAsync
 // (command context, document lock, one transaction, one undo step). connectPressureNetworks runs Civil 3D's own merge
-// command with its windows answered (DialogRowPicker). setPressureNetworkCover always throws CIVIL3D.API_ERROR without
-// touching the drawing. No files are written.
+// command with its windows answered (DialogRowPicker). Pipe runs and their cover: PressureRunCommands.cs. No files are written.
 // Late-bound reads go through CivilObjectUtils helpers and Civil3DCompatibility (GetNamedMember); no reflection here.
 using System.Collections;
 using System.Text.Json.Nodes;
@@ -200,26 +199,6 @@ public static class PressureNetworkCommands
         ["assigned"] = true,
       };
     });
-  }
-
-  // -------------------------------------------------------------------------
-  // setPressureNetworkCover
-  // -------------------------------------------------------------------------
-
-  /// <summary>
-  /// Not supported: PressurePipeNetwork has no network-level cover setters. Reads <c>networkName</c> and
-  /// <c>minCoverDepth</c> (required, CIVIL3D.INVALID_INPUT without them) and <c>maxCoverDepth</c> (optional), then
-  /// always throws CIVIL3D.API_ERROR. The drawing isn't touched.
-  /// </summary>
-  public static Task<object?> SetPressureNetworkCoverAsync(JsonObject? parameters)
-  {
-    var networkName = PluginRuntime.GetRequiredString(parameters, "networkName");
-    var minCover = PluginRuntime.GetRequiredDouble(parameters, "minCoverDepth");
-    var maxCover = PluginRuntime.GetOptionalDouble(parameters, "maxCoverDepth");
-
-    throw new JsonRpcDispatchException(
-      "CIVIL3D.API_ERROR",
-      "Civil 3D PressurePipeNetwork does not expose network-level minimum or maximum cover setters. No pipe elevations were changed; apply reviewed cover criteria through a pipe-run workflow.");
   }
 
   // -------------------------------------------------------------------------
@@ -1018,7 +997,7 @@ public static class PressureNetworkCommands
 
   /// <summary>The pressure network named <paramref name="name"/> (case-insensitive), reopened for write when asked.
   /// Throws CIVIL3D.OBJECT_NOT_FOUND when there is none.</summary>
-  private static AcDbObject FindPressureNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
+  internal static AcDbObject FindPressureNetworkByName(object civilDoc, Transaction transaction, string name, OpenMode openMode)
   {
     foreach (var network in EnumeratePressureNetworks(civilDoc, transaction, OpenMode.ForRead))
     {
@@ -1232,7 +1211,7 @@ public static class PressureNetworkCommands
   /// (ignoring case) in the parts list. Throws CIVIL3D.OBJECT_NOT_FOUND when the network has no parts list, or when no
   /// part matches; that message lists up to 12 descriptions the list does have, so the AI can pick one.
   /// </summary>
-  private static PressurePartSize FindPressurePart(
+  internal static PressurePartSize FindPressurePart(
     Transaction transaction,
     ObjectId partsListId,
     string partName,

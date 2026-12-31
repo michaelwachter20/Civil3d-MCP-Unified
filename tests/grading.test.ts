@@ -1,6 +1,5 @@
 // Guards the input shapes (zod) of the grading-group, grading and feature-line actions, using the REAL schemas from
-// src/tools/domains/gradingDomain.ts (tests/helpers/realSchemas.ts). The group actions and those on gradings already made are unsupported and
-// in no tool, so their action schemas are checked directly. Pure schema tests: no Civil 3D, no plugin.
+// src/tools/domains/gradingDomain.ts (tests/helpers/realSchemas.ts). The group actions are unsupported and list and delete have no alias, so their action schemas are checked directly. Pure schema tests: no Civil 3D, no plugin.
 
 import { describe, it, expect } from "vitest";
 import { GRADING_DOMAIN_DEFINITION } from "../src/tools/domains/gradingDomain.js";
@@ -75,12 +74,8 @@ describe("civil3d_grading_group_surface_create input schema", () => {
 // ─── civil3d_grading_list ─────────────────────────────────────────────────
 
 describe("civil3d_grading_list input schema", () => {
-  it("accepts groupName", () => {
-    expect(GradingListSchema.safeParse({ groupName: "GG-1" }).success).toBe(true);
-  });
-
-  it("rejects empty object", () => {
-    expect(GradingListSchema.safeParse({}).success).toBe(false);
+  it("needs nothing", () => {
+    expect(GradingListSchema.safeParse({}).success).toBe(true);
   });
 });
 
@@ -91,6 +86,7 @@ describe("civil3d_grading_create input schema", () => {
 
   it("takes a side, a target, its value and a slope", () => {
     expect(GradingCreateSchema.safeParse(pad).success).toBe(true);
+    expect(GradingCreateSchema.safeParse({ ...pad, replaceHandle: "1A3F" }).success).toBe(true);
     expect(GradingCreateSchema.safeParse({ featureLineName: "8F06", side: "left", target: "surface", surfaceName: "EG", cutSlope: 2, fillSlope: 3, criteriaName: "Grade to Surface" }).success).toBe(true);
   });
 
@@ -106,10 +102,9 @@ describe("civil3d_grading_create input schema", () => {
 // ─── civil3d_grading_delete ───────────────────────────────────────────────
 
 describe("civil3d_grading_delete input schema", () => {
-  it("requires both groupName and handle", () => {
-    expect(GradingDeleteSchema.safeParse({ groupName: "GG-1", handle: "1A3F" }).success).toBe(true);
-    expect(GradingDeleteSchema.safeParse({ groupName: "GG-1" }).success).toBe(false);
-    expect(GradingDeleteSchema.safeParse({ handle: "1A3F" }).success).toBe(false);
+  it("requires the handle", () => {
+    expect(GradingDeleteSchema.safeParse({ handle: "1A3F" }).success).toBe(true);
+    expect(GradingDeleteSchema.safeParse({}).success).toBe(false);
   });
 });
 

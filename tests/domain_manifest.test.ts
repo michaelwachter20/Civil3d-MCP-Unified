@@ -172,8 +172,9 @@ describe("domain manifest migration", () => {
     expect(grading).toBeDefined();
     expect(grading!.operations).toContain("group_list");
     expect(grading!.operations).toContain("create");
-    // Civil 3D's API doesn't reach grading groups or gradings already made: those actions are unsupported and offered by no tool.
-    for (const unsupported of ["group_get", "group_create", "group_delete", "group_volume", "group_surface_create", "list", "get", "delete"]) {
+    expect(grading!.operations).toEqual(expect.arrayContaining(["list", "delete"]));
+    // Civil 3D's API doesn't reach grading groups: those actions are unsupported and offered by no tool.
+    for (const unsupported of ["group_get", "group_create", "group_delete", "group_volume", "group_surface_create", "get"]) {
       expect(grading!.operations).not.toContain(unsupported);
     }
     expect(grading!.operations).toContain("criteria_list");

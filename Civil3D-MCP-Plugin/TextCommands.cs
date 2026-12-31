@@ -286,14 +286,14 @@ public static class TextCommands
   private static string? LockedLayer(Transaction transaction, Entity entity) =>
     CivilObjectUtils.GetRequiredObject<LayerTableRecord>(transaction, entity.LayerId, OpenMode.ForRead).IsLocked ? $"layer '{entity.Layer}' is locked" : null;
 
-  private static string AttributeRaw(AttributeReference attribute)
+  internal static string AttributeRaw(AttributeReference attribute)
   {
     if (!attribute.IsMTextAttribute) return attribute.TextString;
     using var words = attribute.MTextAttribute;
     return words.Contents;
   }
 
-  private static void WriteAttribute(AttributeReference attribute, string after)
+  internal static void WriteAttribute(AttributeReference attribute, string after)
   {
     attribute.UpgradeOpen();
     if (attribute.IsMTextAttribute)

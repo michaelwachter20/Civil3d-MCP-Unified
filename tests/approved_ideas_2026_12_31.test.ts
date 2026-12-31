@@ -56,6 +56,7 @@ describe("actions built from the leftover ideas", () => {
     const at = { station: 100, subassembly: "Lane", parameter: "Width" };
     expect(takes(CORRIDOR, "overrides_set", { name: "COR", overrides: [{ ...at, value: 14 }] })).toBe(true);
     expect(takes(CORRIDOR, "overrides_set", { name: "COR", overrides: [{ ...at, clear: true }] })).toBe(true);
+    expect(takes(CORRIDOR, "overrides_set", { name: "COR", overrides: [{ ...at, value: 14, regionIndex: 1, nextToJoint: true }] })).toBe(true);
     expect(takes(CORRIDOR, "overrides_set", { name: "COR", overrides: [at] })).toBe(false);
     expect(takes(CORRIDOR, "overrides_set", { name: "COR", overrides: [{ ...at, value: 14, clear: true }] })).toBe(false);
     expect(takes(CORRIDOR, "overrides_set", { name: "COR" })).toBe(false);

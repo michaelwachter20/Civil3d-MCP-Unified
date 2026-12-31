@@ -561,7 +561,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_grading` | Gradings, criteria and feature lines, including draping a feature line on a surface |
+| `civil3d_grading` | Gradings (make, list, replace, delete), criteria and feature lines, including draping a feature line on a surface |
 | `civil3d_feature_line` | Lists and reads feature lines, exports them as 3D polylines |
 | `civil3d_feature_line_create` | Creates a feature line from 3D points |
 | `civil3d_grading_create` | Grades one side of a feature line to a distance, an elevation, a height above or below it, or a surface |
@@ -588,7 +588,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`), merging pressure networks (`connect_pressure_networks`), Storm Sewers .stm export (`export_storm_sewers`), a pipe's inverts or slope (`set_pipe_inverts`) |
+| `civil3d_pipe` | Gravity and pressure networks: read, create (a pressure network with all its pipes in one step), add pipes and structures, interference, catalog, HGL, hydraulics, sizing, profile views and the pipe run drawn in them (`add_to_profile_view`), pressure pipe runs at a set cover (`add_pressure_run`, `set_pressure_cover`), merging pressure networks (`connect_pressure_networks`), Storm Sewers .stm export (`export_storm_sewers`), a pipe's inverts or slope (`set_pipe_inverts`) |
 | `civil3d_pipe_catalog` | Parts lists and part names |
 | `civil3d_pipe_network` | Reads networks, pipes and structures; interference check |
 | `civil3d_pipe_network_edit` | Creates networks, adds pipes and structures |
@@ -654,7 +654,7 @@ In each table below the first row is the job-area tool listed by default; the ot
 
 | Tool | Description |
 |------|-------------|
-| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), sheets along a road from a template (`plan_profile_sheet_create`), sheets of section views (`section_sheets_create`), new layouts and page setups by paper name such as ARCH D (`layout_create`, `page_setup_edit`) |
+| `civil3d_plan_production` | Sheet sets, sheets, views and scales, PDF publishing, changes to a viewport or layout tab already there (`sheet_view_edit`, `layout_edit`), points between drawing and sheet (`sheet_points`), view frames and their coverage (`view_frames_list`), sheets along a road from a template (`plan_profile_sheet_create`), sheets of section views (`section_sheets_create`), new layouts and page setups by paper name such as ARCH D (`layout_create`, `page_setup_edit`), another title block on sheets (`sheet_set_title_block`) |
 | `civil3d_sheet_set_list` | Lists sheet sets |
 | `civil3d_sheet_set_create` | Creates a sheet set |
 | `civil3d_sheet_set_get_info` | Details of a sheet set |
@@ -909,8 +909,8 @@ Other actions: `get_topic` (one topic by id, `includeImages`), `search_videos` (
 ## Known limits
 
 - Civil 3D 2027 only, tested on the English build named above. Not plain AutoCAD.
-- Civil 3D's API doesn't reach grading groups, or gradings already made. The AI can make a grading along a feature line
-  and count gradings; you change or delete them, and make a surface from their group, in Civil 3D. In a drawing
+- Civil 3D's API doesn't reach grading groups. The AI can make, replace, list and delete gradings along a feature line;
+  you make a surface from their group in Civil 3D. In a drawing
   with several surfaces you may have to choose the target surface once in the Grading Creation Tools; a grading that
   ends on another surface is taken back.
 - The AI's sheets along a road are ordinary layouts, not Civil 3D view frames: if the road moves, they are made again.

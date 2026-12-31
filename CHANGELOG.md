@@ -102,9 +102,8 @@ too, so install both parts.
 - **The pressure network check works.** `validate_pressure_network` always refused. It lists pipe ends joined to nothing,
   ends that meet but aren't joined and, with `minCoverDepth` or `maxCoverDepth`, pipes outside those limits. It says what
   it didn't check, and never that a network is "valid".
-- **Tools that could only refuse are no longer listed:** superelevation `set` (`calculate` does it now),
-  `set_pressure_cover`, `sheet_set_title_block` and `plan_profile_sheet_update_alignment`. Civil 3D has no way to do the
-  last three from outside; the tool descriptions say what to use instead.
+- **Tools that could only refuse are no longer listed:** superelevation `set` (`calculate` does it now) and
+  `plan_profile_sheet_update_alignment`, which Civil 3D has no way to do from outside.
 - **"Create a corridor" creates one.** `civil3d_orchestrate` answered with advice on what a corridor needs. It now asks for
   what is missing and creates it; "what do I need for a corridor" still gives the advice.
 - **Newer packages**, one of them with a security fix (a build tool; it was never part of the release).
@@ -155,7 +154,7 @@ too, so install both parts.
   surfaces of one name, which Civil 3D allows.
 - **Errors from Civil 3D name the call that was refused.**
 - **The Storm Sewers and network analysis windows answer `closed`, not `completed`.** Civil 3D reports the same thing whether
-  the user went through with it or pressed Esc, so the AI is told to ask.
+  the user went through with it or pressed Esc.
 - **Overrides where two regions meet.** Civil 3D has one section there for both regions, made by the first one's assembly.
   `overrides_set` changed that section when asked for the second region's; it now says whose section it is and names
   the second region's nearest own station.
@@ -175,6 +174,19 @@ too, so install both parts.
   - **Only this drawing**: the AI may change one drawing and only read the others.
   - **Hide text and pictures**: no pictures of the view and no words out of texts, labels and block attributes; C# and
     AutoCAD commands, which could read them, are refused.
+- **Ways around limits of Civil 3D itself:**
+  - **Pressure pipe at a set cover.** `civil3d_pipe` `add_pressure_run` lays a pipe run along points or a polyline at the cover
+    you name below the reference surface; `set_pressure_cover` moves runs already there to another cover and has them follow
+    the ground. Every pipe's cover is read back, with a warning where uneven ground leaves less.
+  - **Change a grading already made.** `civil3d_grading` `list` finds the gradings, `create` with `replaceHandle` makes a new
+    one in place of an old one in one undo step (the old one is put back when the new one fails), `delete` takes one away.
+  - **Swap a title block.** `civil3d_plan_production` `sheet_set_title_block` puts another block of the drawing, or of a .dwg
+    or .dwt, in the place of the title block on any number of layouts. Attributes with the same tag keep their words and
+    fields; words with no place in the new one are listed.
+  - **Both sides of a joint between road regions.** `civil3d_corridor` `overrides_set` takes `nextToJoint` with a
+    `regionIndex`: the change goes on a section just inside that region, added when there is none.
+  - **Whether you finished or pressed Esc.** After the Storm Sewers import and network analysis windows close, the answer
+    says whether anything in the drawing changed, and what.
 - `civil3d_drawing` `attach_image` puts an aerial or scan where its world file says; `show_findings` opens a window with a
   list you click through, zooming to each place.
 - `civil3d_plan_production` `layout_create` and `page_setup_edit` set up layouts by paper name ("ARCH D", "24x36", "A1");
